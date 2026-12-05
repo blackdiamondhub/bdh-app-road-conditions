@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Road Conditions (mockup)</title>
+<!--
+  DESIGN MOCKUP for bdh-app-road-conditions issue #1. Not product code.
+  Query parameters: hub=sp|mi  trip=sumas|pullman  trips=1|2  state=clear|caution|closed|stale
+                    dir=fwd|rev (default: from the hub)  theme=day|night  cam=<camera id>  open=<segment id>
+                    nocode=1 (no WSDOT access code)
+-->
+<link rel="stylesheet" href="mock.css">
+</head>
+<body>
+<header class="hubbar" aria-hidden="true">
+  <span class="hb-home"><svg viewBox="0 0 24 24"><path d="M3 11 12 4l9 7M5 10v10h5v-6h4v6h5V10" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></span>
+  <span class="hb-title">Road Conditions</span>
+  <span class="hb-clock" id="hbClock"></span>
+</header>
+<main class="rc" id="app">
+  <h1 class="visually-hidden">Road Conditions</h1>
+</main>
+<div class="rc-viewer" id="viewer" hidden></div>
+<script src="data.js"></script>
+<script src="mock.js"></script>
+</body>
+</html>

@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Road Conditions settings (mockup)</title>
+<!-- DESIGN MOCKUP. Params: view=edit|new  code=missing|set|bad. Styles copied from bdh-sdk hub_settings/_layout.html. -->
+<style>
+  * { box-sizing: border-box; } html { background: #0d1420; }
+  body { margin: 0; font-family: Arial, sans-serif; color: #eef3fa; min-height: 100vh;
+    background: radial-gradient(1200px 600px at 15% -10%, #1b2d4a 0%, transparent 60%), linear-gradient(180deg, #121c2c, #0d1420); background-attachment: fixed; }
+  .hubbar { position: fixed; top: 0; left: 0; right: 0; height: 65px; z-index: 5; display: flex; align-items: center; gap: 16px; padding: 0 24px;
+    background: linear-gradient(180deg, rgb(29,43,69), rgb(18,28,44)); border-bottom: 1px solid #26354f; font-size: 22px; font-weight: 600; }
+  .hubbar .av { margin-left: auto; width: 40px; height: 40px; border-radius: 50%; background: #5ba4e6; color: #0c1622; display: grid; place-items: center; font-size: 18px; }
+  .hst { --card: #18243a; --card2: #1d2b45; --line: #26354f; --fg: #eef3fa; --mut: #8fa3bd; --dim: #6f86a3; --acc: #5ba4e6; --acc2: #7cc4ff; --red: #ff9a9a; --ok: #7fd8a4; --amb: #fb923c;
+    display: grid; grid-template-columns: 290px 1fr; gap: 20px; padding: 85px 16px 20px; }
+  .hst-nav { background: #121c2c; border: 1px solid var(--line); border-radius: 22px; padding: 10px 0 16px; align-self: start; }
+  .hst-grp { padding: 16px 22px 6px; font-size: 12px; letter-spacing: .14em; color: var(--dim); font-weight: 600; text-transform: uppercase; }
+  .hst-nav a { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 22px; color: var(--mut); text-decoration: none; font-size: 15.5px; }
+  .hst-nav a.on { background: #1d3352; color: var(--fg); box-shadow: inset 3px 0 0 var(--acc); font-weight: 600; }
+  .hst-nav a.sub { padding-left: 46px; }
+  .hst-main { min-width: 0; max-width: 900px; }
+  .crumb { color: var(--mut); font-size: 15px; margin: 4px 0 4px; } .crumb a { color: var(--acc2); text-decoration: none; display: inline-flex; align-items: center; min-height: 48px; min-width: 48px; }
+  .hst-head { display: flex; align-items: flex-start; gap: 16px; margin: 6px 0 18px; }
+  .hst-head img { width: 56px; height: 56px; }
+  .hst-head h2 { font-size: 34px; font-weight: 300; margin: 0; }
+  .hst-head p { margin: 4px 0 0; color: var(--mut); font-size: 15px; }
+  .hst-head .act { margin-left: auto; }
+  .hst-btn { min-height: 48px; padding: 0 22px; border-radius: 12px; border: 0; font: 600 15px Arial, sans-serif; background: var(--acc); color: #0c1622; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; }
+  .hst-btn.ghost { background: rgba(255,255,255,.05); color: var(--mut); }
+  .hst-btn:disabled { opacity: .4; }
+  .hst-card { background: var(--card); border: 1px solid var(--line); border-radius: 22px; margin-bottom: 18px; overflow: hidden; }
+  .hst-card h3 { margin: 0; padding: 16px 22px 12px; font-size: 12.5px; letter-spacing: .14em; color: var(--dim); font-weight: 600; text-transform: uppercase; border-bottom: 1px solid var(--line); }
+  .hst-row { display: flex; align-items: center; gap: 18px; padding: 14px 22px; border-bottom: 1px solid rgba(255,255,255,.05); min-height: 64px; }
+  .hst-row:last-child { border-bottom: 0; }
+  .hst-row .lbl { flex: 1; min-width: 0; }
+  .hst-row .lbl b { display: block; font-size: 16px; font-weight: 500; }
+  .hst-row .lbl small { display: block; color: var(--mut); font-size: 13.5px; margin-top: 3px; line-height: 1.4; }
+  .hst-row .lbl .err { color: var(--red); } .hst-row .lbl .okc { color: var(--ok); } .hst-row .lbl .amb { color: var(--amb); }
+  .hst-row .ctl { display: flex; align-items: center; gap: 10px; }
+  .hst-in { height: 48px; border-radius: 12px; border: 1px solid var(--line); background: var(--card2); color: var(--fg); padding: 0 14px; font-size: 15px; width: 320px; }
+  .hst-in.bad { border-color: var(--red); }
+  select.hst-in { appearance: none; background-image: linear-gradient(45deg, transparent 50%, #8fa3bd 50%), linear-gradient(135deg, #8fa3bd 50%, transparent 50%);
+    background-position: calc(100% - 20px) 21px, calc(100% - 14px) 21px; background-size: 6px 6px; background-repeat: no-repeat; }
+  .hst-link { color: inherit; text-decoration: none; }
+  .hst-link .go { color: var(--mut); font-size: 22px; }
+  .hst-link.sel { background: rgba(91,164,230,.08); box-shadow: inset 3px 0 0 var(--acc); }
+  .pill { display: inline-block; font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; padding: 3px 9px; border-radius: 999px; background: rgba(91,164,230,.16); color: var(--acc2); margin-left: 8px; vertical-align: 2px; }
+  .pill.warn { background: rgba(251,146,60,.14); color: var(--amb); }
+  .tico { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: #1d2b45; color: var(--acc2); flex: none; }
+  .tico svg { width: 22px; height: 22px; }
+  .hst-tog { position: relative; width: 58px; height: 34px; flex: none; }
+  .hst-tog span { position: absolute; inset: 0; border-radius: 999px; background: #2b3d5c; }
+  .hst-tog span::after { content: ""; position: absolute; top: 4px; left: 4px; width: 26px; height: 26px; border-radius: 50%; background: #eef3fa; }
+  .hst-tog.on span { background: var(--acc); } .hst-tog.on span::after { transform: translateX(24px); }
+  .secs { display: flex; flex-direction: column; gap: 6px; padding: 4px 22px 16px; }
+  .sec { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 6px 14px; border-radius: 12px; background: var(--card2); font-size: 14.5px; }
+  .sec .rd { font-weight: 600; min-width: 64px; }
+  .sec .pv { margin-left: auto; font-size: 12.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--ok); }
+  .sec .pv.no { color: var(--amb); }
+  .sec .km { color: var(--mut); }
+  .note { margin: 0 22px 16px; padding: 12px 16px; border-radius: 14px; font-size: 14.5px; line-height: 1.4; }
+  .note.amb { background: rgba(251,146,60,.10); color: var(--amb); }
+  .note.ok { background: rgba(127,216,164,.10); color: var(--ok); }
+  .foot-act { display: flex; gap: 10px; padding: 14px 22px; border-top: 1px solid var(--line); }
+  .hold { width: 100%; min-height: 48px; border-radius: 12px; border: 2px solid #b91c1c; background: rgba(185,28,28,.14); color: #ff9a9a; font: 600 15px Arial, sans-serif; }
+  .rm { padding: 14px 22px 18px; border-top: 1px solid var(--line); }
+  .rm p { margin: 0 0 10px; color: var(--mut); font-size: 14px; }
+  .sugg { margin-top: 6px; border: 1px solid var(--line); border-radius: 12px; background: #142036; overflow: hidden; width: 320px; }
+  .sugg div { min-height: 48px; display: flex; flex-direction: column; justify-content: center; padding: 4px 14px; font-size: 15px; border-top: 1px solid rgba(255,255,255,.05); }
+  .sugg div:first-child { border-top: 0; background: rgba(91,164,230,.12); }
+  .sugg small { color: var(--mut); font-size: 13px; }
+  @media (max-width: 760px) {
+    .hubbar { height: 56px; font-size: 19px; padding: 0 14px; }
+    .hst { grid-template-columns: 1fr; padding: 68px 8px 16px; }
+    .hst-nav { display: none; }
+    .hst-head h2 { font-size: 26px; } .hst-head img { width: 44px; height: 44px; }
+    .hst-head { flex-wrap: wrap; }
+    .hst-head .act { margin-left: 0; width: 100%; } .hst-head .act .hst-btn { width: 100%; justify-content: center; }
+    .hst-row { flex-wrap: wrap; padding: 12px 16px; }
+    .hst-row .ctl { width: 100%; } .hst-in, .sugg { width: 100%; }
+    .hst-row.tog { flex-wrap: nowrap; } .hst-row.tog .ctl { width: auto; }
+    .secs { padding: 4px 16px 14px; } .note { margin: 0 16px 14px; }
+    .foot-act { padding: 12px 16px; } .foot-act .hst-btn { flex: 1; justify-content: center; }
+    .rm { padding: 12px 16px 16px; }
+    .sec { flex-wrap: wrap; gap: 4px 10px; }
+  }
+</style>
+</head>
+<body>
+<header class="hubbar"><span>Settings</span><span class="av" aria-label="Signed in as Stefan">S</span></header>
+<div class="hst">
+  <nav class="hst-nav" aria-hidden="true">
+    <div class="hst-grp">Hub</div><a>General</a><a>Wall screens</a><a>Phone notifications</a>
+    <div class="hst-grp">Apps</div><a>All apps</a><a class="on">Road Conditions</a><a>Weather</a><a>Mountain Conditions</a>
+  </nav>
+  <main class="hst-main" id="m"></main>
+</div>
+<script>
+(function () {
+  const P = Object.fromEntries(new URLSearchParams(location.search));
+  const view = P.view || 'edit', code = P.code || 'missing';
+  const icon = 'icon.svg';
+  const road = '<svg viewBox="0 0 24 24"><path d="M8 21 11 3M16 21 13 3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M12 6v2M12 11v2M12 16v2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+  const wsdotNo = code !== 'set';
+  let h = `<div class="crumb"><a>Apps</a> › Road Conditions</div>
+  <div class="hst-head"><img src="${icon}" alt=""><div><h2>Road Conditions</h2><p>Trips on the Road Conditions page. Guests pick a trip and a direction; only admins add or change trips.</p></div>
+    <div class="act"><button class="hst-btn" type="button">+ Add trip</button></div></div>
+  <section class="hst-card"><h3>Trips</h3>
+    <a class="hst-row hst-link"><span class="tico">${road}</span><span class="lbl"><b>Sun Peaks – Sumas border<span class="pill">Shown first</span></b>
+      <small>Sun Peaks → Sumas border crossing · 342 km · Border: Sumas – Abbotsford-Huntingdon</small></span><span class="go">›</span></a>
+    <a class="hst-row hst-link${view === 'edit' ? ' sel' : ''}"><span class="tico">${road}</span><span class="lbl"><b>Mercer Island – Pullman${wsdotNo ? '<span class="pill warn">No road data</span>' : ''}</b>
+      <small>Mercer Island, WA → Pullman, WA · 290 mi · No border</small>
+      ${wsdotNo ? '<small class="amb">Washington sections show “No data for this section” until a WSDOT access code is added below.</small>' : ''}</span><span class="go">›</span></a>
+    ${view === 'new' ? `<a class="hst-row hst-link sel"><span class="tico">${road}</span><span class="lbl"><b>New trip</b><small>Not saved yet</small></span><span class="go">›</span></a>` : ''}
+  </section>`;
+
+  if (view === 'edit') {
+    h += `<section class="hst-card"><h3>Edit trip</h3>
+      <div class="hst-row"><span class="lbl"><b>Name</b><small>Shown on the trip picker.</small></span><span class="ctl"><input class="hst-in" value="Mercer Island – Pullman"></span></div>
+      <div class="hst-row"><span class="lbl"><b>From</b><small class="okc">Mercer Island, King County, Washington</small></span><span class="ctl"><input class="hst-in" value="Mercer Island, WA"></span></div>
+      <div class="hst-row"><span class="lbl"><b>To</b><small class="okc">Pullman, Whitman County, Washington</small></span><span class="ctl"><input class="hst-in" value="Pullman, WA"></span></div>
+      <div class="hst-row"><span class="lbl"><b>Border crossing</b><small>The route goes through the crossing you pick, and the page shows its wait. Only crossings with published waits are listed.</small></span>
+        <span class="ctl"><select class="hst-in"><option>None</option></select></span></div>
+      <div class="hst-row tog"><span class="lbl"><b>Show this trip first</b><small>Guests see this trip when they open the page. The direction still follows the end nearer this hub.</small></span><span class="ctl"><span class="hst-tog"><span></span></span></span></div>
+      <div class="hst-row"><span class="lbl"><b>Route</b><small>290 mi via I-90, SR 26 and US 195 · 6 sections</small></span></div>
+      <div class="secs">
+        ${[['I-90', 'Mercer Island → North Bend', 29], ['I-90', 'North Bend → Cle Elum · Snoqualmie Pass', 51], ['I-90', 'Cle Elum → Vantage', 47], ['SR 26', 'Vantage → Othello', 45], ['SR 26', 'Othello → Colfax', 82], ['US 195', 'Colfax → Pullman', 16]]
+          .map(s => `<div class="sec"><span class="rd">${s[0]}</span><span>${s[1]}</span><span class="km">${s[2]} mi</span><span class="pv${wsdotNo ? ' no' : ''}">${wsdotNo ? 'No data' : 'WSDOT'}</span></div>`).join('')}
+      </div>
+      ${wsdotNo ? '<div class="note amb">No road data for any section of this trip yet: Washington needs a WSDOT access code (Data sources, below). Superchargers still show.</div>' : ''}
+      <div class="foot-act"><button class="hst-btn" type="button" disabled>Save</button><button class="hst-btn ghost" type="button">Cancel</button></div>
+      <div class="rm"><p>Removes the trip from the page and from Juniper. Other trips stay.</p>
+        <button class="hold" type="button" >Hold to remove Mercer Island – Pullman</button></div>
+    </section>`;
+  } else {
+    h += `<section class="hst-card"><h3>New trip</h3>
+      <div class="hst-row"><span class="lbl"><b>Name</b><small>Shown on the trip picker.</small></span><span class="ctl"><input class="hst-in" value="Sun Peaks – Whistler"></span></div>
+      <div class="hst-row"><span class="lbl"><b>From</b><small class="okc">Sun Peaks, Thompson-Nicola, British Columbia</small></span><span class="ctl"><input class="hst-in" value="Sun Peaks, BC"></span></div>
+      <div class="hst-row"><span class="lbl"><b>To</b><small>Pick a place from the list.</small></span><span class="ctl" style="flex-direction:column;align-items:stretch"><input class="hst-in" value="Whistl">
+        <div class="sugg"><div>Whistler, BC<small>Squamish-Lillooet, British Columbia</small></div><div>Whistler Village, BC<small>Whistler, British Columbia</small></div></div></span></div>
+      <div class="hst-row"><span class="lbl"><b>Border crossing</b><small>The route goes through the crossing you pick, and the page shows its wait.</small></span><span class="ctl"><select class="hst-in"><option>None</option></select></span></div>
+      <div class="hst-row tog"><span class="lbl"><b>Show this trip first</b><small>Guests see this trip when they open the page.</small></span><span class="ctl"><span class="hst-tog"><span></span></span></span></div>
+      <div class="hst-row"><span class="lbl"><b>Route</b><small>Found when you save. Sections, cameras and passes come from the route.</small></span></div>
+      <div class="foot-act"><button class="hst-btn" type="button" disabled>Add trip</button><button class="hst-btn ghost" type="button">Cancel</button></div>
+    </section>`;
+  }
+
+  h += `<section class="hst-card"><h3>Data sources</h3>
+    <div class="hst-row"><span class="lbl"><b>DriveBC · British Columbia</b><small>Roads, cameras, weather stations and summit forecasts. No key needed.</small><small class="okc">Working · checked 1:05 PM</small></span></div>
+    <div class="hst-row"><span class="lbl"><b>WSDOT · Washington</b><small>Highway alerts, cameras and mountain passes. Needs a free access code from wsdot.wa.gov/traffic/api.</small>
+      ${code === 'missing' ? '<small class="amb">Not set up. Washington sections show “No data for this section”.</small>'
+        : code === 'bad' ? '<small class="err">Not saved: WSDOT didn’t accept this code. Washington sections still show no data.</small>'
+        : '<small class="okc">Working · checked 12:15 PM</small>'}</span>
+      <span class="ctl">${code === 'set' ? '<input class="hst-in" value="••••••••••••" style="width:200px" aria-label="WSDOT access code (saved)"><button class="hst-btn ghost" type="button">Replace</button>'
+        : `<input class="hst-in${code === 'bad' ? ' bad' : ''}" type="password" placeholder="Access code" ${code === 'bad' ? 'value="xxxxxxxxxxxx"' : ''} style="width:220px" aria-label="WSDOT access code"><button class="hst-btn" type="button">Save code</button>`}</span></div>
+    <div class="hst-row"><span class="lbl"><b>Border waits · CBP and CBSA</b><small>Any US–Canada crossing that publishes waits. No key needed.</small><small class="okc">Working · checked 1:05 PM</small></span></div>
+    <div class="hst-row"><span class="lbl"><b>Tesla Superchargers · supercharge.info</b><small>Sites, stalls and power along each trip. Checked daily; no live stall information.</small><small class="okc">Working · checked 6:00 AM</small></span></div>
+  </section>`;
+  document.getElementById('m').innerHTML = h;
+})();
+</script>
+</body>
+</html>
