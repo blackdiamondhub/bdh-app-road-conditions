@@ -146,7 +146,7 @@ def summary(args, now=None, wait=WAIT):
         now = max(now, datetime.now(timezone.utc))
     st = store.trip_state(trip, direction, now, loaded=loaded)
     answer = voice.spoken(store.trip_dict(trip), st, store.fmt(), now)
-    return ToolResult(answer=answer, show=f"/?trip={trip.pk}&dir={direction}")
+    return ToolResult(answer=answer, show=f"/?trip={trip.pk}&dir={direction}&view=compact")
 
 
 def run_tool(tool_id, args, mode=None):

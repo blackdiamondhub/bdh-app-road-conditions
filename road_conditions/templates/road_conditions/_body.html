@@ -1,0 +1,51 @@
+<span hidden id="rc-meta" data-night="{{ night|yesno:'1,0' }}" data-cold="{{ checking|yesno:'1,0' }}"></span>
+{% if not trip %}
+<section class="rc-empty">
+  <h2>No trips yet</h2>
+  <p>An admin can add a trip in Settings → Road Conditions.</p>
+</section>
+{% else %}
+<div class="rc-bar">
+  {% if toolbar.multi %}
+  <div class="rc-trips"><span class="rc-lbl-sm">Trip</span>
+    {% if toolbar.menu %}
+    <form method="get" class="rc-trip-menu">
+      <label class="visually-hidden" for="rc-trip-sel">Trip</label>
+      <select id="rc-trip-sel" name="trip" data-rc-autosubmit>
+        {% for t in toolbar.trips %}<option value="{{ t.id }}"{% if t.current %} selected{% endif %}>{{ t.name }}</option>{% endfor %}
+      </select></form>
+    {% else %}
+    <div class="rc-seg-ctl" role="group" aria-label="Trip">
+      {% for t in toolbar.trips %}<a href="?trip={{ t.id }}" role="button" aria-pressed="{{ t.current|yesno:'true,false' }}">{{ t.name }}</a>{% endfor %}
+    </div>
+    {% endif %}
+  </div>
+  {% else %}
+  <div class="rc-trip-name">{{ toolbar.name }}<small>{{ toolbar.distance }} · {{ toolbar.sections }} section{{ toolbar.sections|pluralize }}</small></div>
+  {% endif %}
+  <div class="rc-dir"><div class="rc-seg-ctl" role="group" aria-label="Direction">
+    <a href="?trip={{ trip_id }}&amp;dir=fwd" role="button" aria-pressed="{% if direction == 'fwd' %}true{% else %}false{% endif %}">{% include "road_conditions/_icon.html" with name="arrow" %}{{ toolbar.fwd_label }}</a>
+    <a href="?trip={{ trip_id }}&amp;dir=rev" role="button" aria-pressed="{% if direction == 'rev' %}true{% else %}false{% endif %}">{% include "road_conditions/_icon.html" with name="arrow" %}{{ toolbar.rev_label }}</a>
+  </div></div>
+</div>
+
+<section class="rc-banner {{ banner.cls }}" aria-live="polite" data-rc-state="{{ banner.cls }}">
+  <div class="rc-ic">{% include "road_conditions/_icon.html" with name=banner.icon %}</div>
+  <div><div class="rc-w">{{ banner.word }}</div><div class="rc-r">{{ banner.reason }}</div>
+    {% if banner.admin %}<div class="rc-admin">{{ banner.admin }}</div>{% endif %}</div>
+  <div class="rc-asof">{% if banner.as_of %}{{ banner.as_of_word }} <b>{{ banner.as_of }}</b>{% endif %}</div>
+</section>
+
+<div class="rc-main">
+  <div class="rc-route" aria-label="Route sections in driving order">
+    {% if border and direction == 'rev' %}{% include "road_conditions/_stop.html" %}{% endif %}
+    {% for r in rows %}{% include "road_conditions/_row.html" %}{% endfor %}
+    {% if border and direction == 'fwd' %}{% include "road_conditions/_stop.html" %}{% endif %}
+  </div>
+  <aside class="rc-side">
+    {% if pass %}{% include "road_conditions/_pass.html" %}{% endif %}
+    {% if border %}{% include "road_conditions/_border.html" %}{% endif %}
+  </aside>
+</div>
+<footer class="rc-foot"><span>{{ footer.sources }}</span><span>{{ footer.zone }}</span></footer>
+{% endif %}

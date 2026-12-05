@@ -93,7 +93,10 @@ def default_direction(trip, where=None):
     if where is None:
         from bdh_sdk import location
 
-        where = location.location()
+        try:
+            where = location.location()
+        except Exception:  # noqa: BLE001
+            where = None
     if where is None or not getattr(where, "has_coordinates", False):
         return "fwd"
     to_origin = haversine(where.latitude, where.longitude, trip.origin_lat, trip.origin_lon)
@@ -308,7 +311,15 @@ def borders_for(trip, data):
 def fmt():
     from bdh_sdk import location, units
 
-    return text.Fmt(units.system() == units.IMPERIAL, location.tzinfo())
+    try:
+        imperial = units.system() == units.IMPERIAL
+    except Exception:  # noqa: BLE001 - the broker being away mustn't break the page
+        imperial = False
+    try:
+        tz = location.tzinfo()
+    except Exception:  # noqa: BLE001
+        tz = timezone.utc
+    return text.Fmt(imperial, tz)
 
 
 def trip_state(trip, direction, now=None, loaded=None):

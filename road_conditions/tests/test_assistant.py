@@ -71,7 +71,7 @@ class ToolTests(TestCase):
             res = assistant.summary({"direction": "to Sun Peaks"}, now=CAPTURED, wait=0)
         wait.assert_not_called()
         self.assertIsInstance(res, ToolResult)
-        self.assertEqual(res.show, f"/?trip={t.pk}&dir=rev")
+        self.assertEqual(res.show, f"/?trip={t.pk}&dir=rev&view=compact")
         self.assertIsInstance(res.answer["say"], str)
         self.assertTrue(res.answer["say"])
 
