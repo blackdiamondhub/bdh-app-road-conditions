@@ -1,0 +1,192 @@
+"""Display and spoken text, in hub units and hub time.
+
+Everything a guest reads is built here from structured fields. Agency free
+text is never used except in the labelled detail view.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from .providers.base import parse_iso
+
+MINUS = "\u2212"
+DIR_WORDS = {"N": "northbound", "S": "southbound", "E": "eastbound", "W": "westbound"}
+_ONES = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+         "sixteen seventeen eighteen nineteen").split()
+_TENS = "_ _ twenty thirty forty fifty sixty seventy eighty ninety".split()
+
+
+def number_words(n):
+    """0–199 in words ("minus" handled by the caller)."""
+    n = int(n)
+    if n < 20:
+        return _ONES[n]
+    if n < 100:
+        return _TENS[n // 10] + ("" if n % 10 == 0 else "-" + _ONES[n % 10])
+    rest = n - 100
+    return "one hundred" + ("" if rest == 0 else " " + number_words(rest))
+
+
+class Fmt:
+    """Formatting for one hub: units and time zone."""
+
+    def __init__(self, imperial=False, tz=timezone.utc):
+        self.imperial = bool(imperial)
+        self.tz = tz
+
+    # ── numbers ──
+    def dist(self, metres, short=False):
+        if metres is None:
+            return ""
+        if self.imperial:
+            v = metres / 1609.344
+            unit = "mi"
+        else:
+            v = metres / 1000
+            unit = "km"
+        if v < 1:
+            return f"under 1 {unit}"
+        return f"{round(v)} {unit}"
+
+    def off_route(self, metres):
+        if metres < 200:
+            return "On the route"
+        v = metres / 1609.344 if self.imperial else metres / 1000
+        return f"{v:.1f} {'mi' if self.imperial else 'km'} off route"
+
+    def temp_value(self, c):
+        if c is None:
+            return None
+        return round(c * 9 / 5 + 32) if self.imperial else round(c)
+
+    def temp(self, c, unit=True):
+        v = self.temp_value(c)
+        if v is None:
+            return "–"
+        text = (MINUS + str(-v)) if v < 0 else str(v)
+        return text + ("°F" if self.imperial and unit else "°C" if unit else "°")
+
+    def temp_spoken(self, c):
+        v = self.temp_value(c)
+        if v is None:
+            return None
+        words = ("minus " if v < 0 else "") + number_words(abs(v))
+        return words + (" degree" if abs(v) == 1 and v >= 0 else " degrees")
+
+    def elev(self, metres):
+        if metres is None:
+            return ""
+        if self.imperial:
+            return f"{round(metres * 3.28084):,} ft"
+        return f"{round(metres):,} m"
+
+    # ── times ──
+    def local(self, dt):
+        if isinstance(dt, str):
+            dt = parse_iso(dt)
+        return dt.astimezone(self.tz) if dt else None
+
+    def time(self, dt):
+        d = self.local(dt)
+        if d is None:
+            return ""
+        return f"{d.hour % 12 or 12}:{d.minute:02d} {'AM' if d.hour < 12 else 'PM'}"
+
+    def time_spoken(self, dt):
+        d = self.local(dt)
+        if d is None:
+            return ""
+        h = d.hour % 12 or 12
+        return f"{h} {'AM' if d.hour < 12 else 'PM'}" if d.minute == 0 else f"{h}:{d.minute:02d} {'AM' if d.hour < 12 else 'PM'}"
+
+    def day_time(self, dt, now):
+        """"3:00 PM" today, else "Mon 7:00 AM"."""
+        d, n = self.local(dt), self.local(now)
+        if d is None:
+            return ""
+        if d.date() == n.date():
+            return self.time(d)
+        return f"{d.strftime('%a')} {self.time(d)}"
+
+    def zone_note(self, now=None):
+        """Footer note: "Times are UTC-7." when the zone's abbreviation is ambiguous, else "Times are PST (UTC-8).\""""
+        d = (now or datetime.now(timezone.utc)).astimezone(self.tz)
+        off = d.utcoffset()
+        mins = int(off.total_seconds() // 60) if off is not None else 0
+        sign = "-" if mins < 0 else "+"
+        h, m = divmod(abs(mins), 60)
+        utc = f"UTC{sign}{h}" + (f":{m:02d}" if m else "")
+        abbr = d.tzname() or ""
+        key = getattr(self.tz, "key", "")
+        ambiguous = (not abbr or abbr[0] in "+-" or abbr.startswith("UTC")
+                     or (abbr == "MST" and key in ("America/Vancouver", "America/Phoenix")))
+        if mins == 0 and not key:
+            return "Times are UTC."
+        return f"Times are {utc}." if ambiguous else f"Times are {abbr} ({utc})."
+
+
+def where(section):
+    return section.get("where") or section.get("label") or "the road"
+
+
+def ends(section, direction):
+    """(from, to) labels in the travel direction."""
+    return (section["from"], section["to"]) if direction == "fwd" else (section["to"], section["from"])
+
+
+def place_phrase(rng, sec, direction, fmt, line_event):
+    """Where an event is on section ``sec``, in the travel direction, using our own section names.
+
+    ``rng`` is clipped to the section first, so a long event reads correctly
+    in every row it touches. Lines: "for 45 km from Merritt", "for 12 km,
+    20 km past Merritt" or "for 3 km, 4 km before Hope". Points: "at
+    Merritt", "20 km past Merritt" or "4 km before Hope".
+    """
+    lo, hi = max(rng[0], sec["start"]), min(rng[1], sec["end"])
+    if hi < lo:
+        lo = hi = min(max(rng[0], sec["start"]), sec["end"])
+    a, b = (sec["from"], sec["to"]) if direction == "fwd" else (sec["to"], sec["from"])
+    c_near, c_far = (lo, hi) if direction == "fwd" else (hi, lo)
+    d_start = abs(c_near - (sec["start"] if direction == "fwd" else sec["end"]))
+    d_end = abs((sec["end"] if direction == "fwd" else sec["start"]) - c_far)
+    length = hi - lo
+    if line_event and length >= 1000:
+        if d_start < 1500:
+            return f"for {fmt.dist(length)} from {a}"
+        if d_end < 1500:
+            return f"for {fmt.dist(length)} to {b}"
+        if d_end < d_start:
+            return f"for {fmt.dist(length)}, {fmt.dist(d_end)} before {b}"
+        return f"for {fmt.dist(length)}, {fmt.dist(d_start)} past {a}"
+    if d_start < 1500:
+        return f"at {a}"
+    if d_end < 1500:
+        return f"at {b}"
+    return f"{fmt.dist(d_end)} before {b}" if d_end < d_start else f"{fmt.dist(d_start)} past {a}"
+
+
+def event_text(ev, sec, direction, fmt, now):
+    """The one-line headline for an event row, built from structured fields only."""
+    rng = ev["range"]
+    line_event = rng[1] - rng[0] >= 1000
+    place = place_phrase(rng, sec, direction, fmt, line_event)
+    cause = ev.get("cause") or "Road report"
+    if ev.get("closed"):
+        way = "both ways" if ev.get("applies") == "both" else DIR_WORDS.get(ev.get("direction"), "this way")
+        text = f"Closed {way} {place}: {cause.lower()}"
+    elif ev.get("chain") == "all":
+        text = f"Chains or traction tires required {place}"
+    else:
+        text = f"{cause} {place}"
+    nxt = parse_iso(ev.get("next_update")) if ev.get("next_update") else None
+    if nxt and nxt > now:
+        text += f". Next update {fmt.day_time(nxt, now)}"
+    return text
+
+
+def future_prefix(start, fmt, now):
+    return f"From {fmt.day_time(start, now)}: "
+
+
+def surface_word(text):
+    return (text or "").strip().rstrip(".").capitalize()
