@@ -65,17 +65,24 @@ def shots():
 
 CHECK = """() => {
   const out = [], vw = document.documentElement.clientWidth;
+  // Inside a sideways scroll strip that itself fits: reachable by swiping, not an overflow.
+  const scrolled = e => { for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) {
+    const o = getComputedStyle(p).overflowX;
+    if (o === 'auto' || o === 'scroll') return p.getBoundingClientRect().right <= vw + 1; } return false; };
+  // A form control whose <label> is a 48 px target (the hub's toggles) is big enough.
+  const bigLabel = e => [...(e.labels || [])].some(l => { const b = l.getBoundingClientRect(); return b.height >= 47.5 && b.width >= 47.5; });
   if (document.documentElement.scrollWidth > vw + 1) out.push('page scrolls sideways ' + document.documentElement.scrollWidth);
   for (const e of document.querySelectorAll('body *')) {
     const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
     if (!r.width || cs.visibility === 'hidden' || e.closest('[hidden]')) continue;
+    if (r.width <= 1 || r.height <= 1) continue;  // screen-reader-only (visually-hidden, live regions)
     const id = e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + (typeof e.className === 'string' && e.className ? '.' + e.className.trim().split(/\\s+/).join('.') : '');
-    if (r.right > vw + 1) out.push('overflow ' + id + ' ' + Math.round(r.right));
+    if (r.right > vw + 1 && !scrolled(e)) out.push('overflow ' + id + ' ' + Math.round(r.right));
     if (e.scrollWidth > e.clientWidth + 1 && e.clientWidth > 0 && cs.overflowX !== 'visible' && cs.overflowX !== 'auto'
         && cs.overflowX !== 'scroll' && !e.closest('[data-ellipsis]') && cs.textOverflow !== 'ellipsis')
       out.push('clip ' + id);
     if (e.matches('button, a[href], [role=button], select, input:not([type=hidden]), summary')
-        && !e.matches('.visually-hidden, [tabindex="-1"]') && (r.height < 47.5 || r.width < 47.5))
+        && !e.matches('.visually-hidden, [tabindex="-1"]') && (r.height < 47.5 || r.width < 47.5) && !bigLabel(e))
       out.push('small ' + id + ' ' + Math.round(r.width) + 'x' + Math.round(r.height) + ' ' + (e.textContent || '').trim().slice(0, 30));
   }
   return [...new Set(out)];

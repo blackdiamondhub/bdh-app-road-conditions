@@ -23,10 +23,12 @@ body.rc-page .content-wrapper { padding: 0; }
 .rc { padding: 10px 24px 6px; }
 
 /* Toolbar: trip picker (only with 2+ trips) and direction. */
-.rc-bar { display: flex; align-items: center; gap: 16px; margin-bottom: 10px; min-height: 56px; }
+.rc-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-bottom: 10px; min-height: 56px; }
 .rc-trip-name { font-size: 22px; font-weight: 600; }
 .rc-trip-name small { display: block; font-size: 15px; font-weight: 400; color: var(--dim); margin-top: 2px; }
-.rc-trips { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rc-trips { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+.rc-trips .rc-seg-ctl { flex-wrap: wrap; border-radius: 26px; max-width: 100%; min-width: 0; }
+.rc-trips .rc-seg-ctl a { white-space: normal; min-width: 0; padding-top: 6px; padding-bottom: 6px; }
 .rc-seg-ctl { display: inline-flex; padding: 4px; border-radius: 999px; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.14); }
 .rc-seg-ctl a { color: var(--mut); font: 600 19px Arial, sans-serif; text-decoration: none;
   min-height: 48px; padding: 0 22px; border-radius: 999px; white-space: nowrap; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; }

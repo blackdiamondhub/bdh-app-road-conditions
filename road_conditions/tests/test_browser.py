@@ -35,7 +35,7 @@ window.__dialogs = [];
 OVERFLOW = """
 const out = [], vw = document.documentElement.clientWidth;
 if (document.documentElement.scrollWidth > vw + 1) out.push('page scrolls sideways: ' + document.documentElement.scrollWidth);
-for (const el of document.querySelectorAll('.rc-banner, .rc-seg, .rc-side > *, .rc-bar, .rc-foot')) {
+for (const el of document.querySelectorAll('.rc-banner, .rc-seg, .rc-side > *, .rc-bar, .rc-trips, .rc-foot')) {
   const r = el.getBoundingClientRect();
   if (r.right > vw + 1) out.push((el.className || el.tagName) + ' ends at ' + Math.round(r.right));
   if (el.scrollWidth > el.clientWidth + 1) out.push((el.className || el.tagName) + ' overflows by ' + (el.scrollWidth - el.clientWidth));
@@ -136,6 +136,16 @@ class BrowserTests(StaticLiveServerTestCase):
         self.assertEqual(d.switch_to.active_element.get_attribute("data-cam"), cam)
 
     def test_no_overflow_from_601_to_1920(self):
+        # Two trips with long names, so the trip picker is in the toolbar and has to wrap.
+        from road_conditions import segments
+
+        route = segments.route_from_osrm(H.load("osrm_pullman.json"))
+        f = store.seed_fields()
+        f.update(name="Mercer Island ↔ Washington State University, Pullman", origin_label="Mercer Island",
+                 origin_lat=47.57, origin_lon=-122.22, dest_label="Pullman", dest_lat=46.73, dest_lon=-117.18,
+                 crossing="", shown_first=False, position=1, route=route, route_source="osrm",
+                 sections=segments.build_sections(route, "Mercer Island", "Pullman"))
+        store.commit_trip(None, None, f)
         d = self.driver
         problems = []
         for width in range(601, 1921, 80):
