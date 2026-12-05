@@ -13,6 +13,8 @@ a.rcs-btn:hover { color: inherit; }
   background-position: calc(100% - 20px) 21px, calc(100% - 14px) 21px; background-size: 6px 6px; background-repeat: no-repeat; }
 .rcs .hst-row { min-height: 64px; }
 .rcs .hst-row .lbl { cursor: default; margin: 0; }
+/* The toggle's label is its touch target (the hub's switch itself is 58x34). */
+.rcs .rcs-tog-row label.lbl { cursor: pointer; min-height: 48px; display: flex; flex-direction: column; justify-content: center; }
 .rcs .lbl .okc { color: var(--ok); }
 .rcs .lbl .amb { color: var(--amb); }
 .rcs .lbl .err { color: var(--red); }

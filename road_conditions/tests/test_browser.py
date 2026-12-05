@@ -135,6 +135,11 @@ class BrowserTests(StaticLiveServerTestCase):
         self.until(lambda drv: not self.css("#rc-viewer").is_displayed(), "the viewer to close")
         self.assertEqual(d.switch_to.active_element.get_attribute("data-cam"), cam)
 
+        # A camera image that fails to load says so instead of leaving an empty tile.
+        d.execute_script("document.querySelector('.rc-thumb[data-cam] img').src = arguments[0];",
+                         self.live_server_url + reverse("road_conditions_index") + "cam/no-such-camera")
+        self.until(lambda drv: drv.find_elements("css selector", ".rc-thumb.rc-noimg"), "the image-unavailable state")
+
     def test_no_overflow_from_601_to_1920(self):
         # Two trips with long names, so the trip picker is in the toolbar and has to wrap.
         from road_conditions import segments

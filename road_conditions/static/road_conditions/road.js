@@ -29,6 +29,14 @@
     idleTimer = setTimeout(collapseAll, IDLE_COLLAPSE);
   }
 
+  // ---- camera images: a failed load says so instead of leaving an empty tile ----
+  document.addEventListener('error', function (e) {
+    var t = e.target;
+    if (t && t.tagName === 'IMG' && t.getAttribute('src') && t.parentNode.matches('.rc-thumb, .rc-vw-imgwrap')) {
+      t.parentNode.classList.add('rc-noimg');
+    }
+  }, true);
+
   // ---- camera viewer ----
   function cams() { return Array.prototype.slice.call(document.querySelectorAll('.rc-thumb[data-cam]')); }
   function label(el) { return el ? el.dataset.name : ''; }
