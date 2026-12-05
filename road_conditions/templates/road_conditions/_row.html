@@ -7,6 +7,8 @@
     <span class="rc-ev none">{% include "road_conditions/_icon.html" with name="nodata" %}<span>No data for this section</span></span>
     {% elif r.state == "checking" %}
     <span class="rc-ev none">{% include "road_conditions/_icon.html" with name="checking" %}<span>Checking roads…</span></span>
+    {% elif r.down and not r.lines %}
+    <span class="rc-ev unknown">{% include "road_conditions/_icon.html" with name="unknown" %}<span>Road reports unavailable</span></span>
     {% elif not r.lines %}
     <span class="rc-ev none">{% include "road_conditions/_icon.html" with name="open" %}<span>{% if r.stale %}No closures or warnings in the last report{% else %}No closures, warnings or roadwork{% endif %}</span></span>
     {% else %}

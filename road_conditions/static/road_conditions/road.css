@@ -75,7 +75,7 @@ body.rc-page .content-wrapper { padding: 0; }
 .rc-chip.nodata, .rc-chip.unknown, .rc-chip.checking { color: var(--mut); }
 .rc-ev { display: flex; gap: 8px; align-items: flex-start; font-size: 20px; line-height: 1.3; margin-top: 6px; }
 .rc-ev svg { width: 20px; height: 20px; flex: none; margin-top: 2px; }
-.rc-ev.caution { color: var(--warn); } .rc-ev.closed { color: var(--bad); font-weight: 700; } .rc-ev.info { color: var(--mut); } .rc-ev.none { color: var(--dim); }
+.rc-ev.caution { color: var(--warn); } .rc-ev.closed { color: var(--bad); font-weight: 700; } .rc-ev.info { color: var(--mut); } .rc-ev.none { color: var(--dim); } .rc-ev.unknown { color: var(--mut); }
 .rc-ev.rc-stale-line { color: #e8eef5; font-size: 17px; }
 .rc-ev .rc-other { color: var(--dim); }
 .rc-more-line { display: none; }

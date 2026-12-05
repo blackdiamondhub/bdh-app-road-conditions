@@ -51,6 +51,20 @@ class _Base(TestCase):
 
 
 class PageTests(_Base):
+    def test_road_reports_down_still_shows_cameras(self):
+        # DriveBC events never read (e.g. rate-limited at start): Unknown, but cameras and the pass stay.
+        store._match_cache.clear()
+        data, meta, _ = variants.build("open")
+        meta["drivebc.events"]["checked_at"] = None
+        with mock.patch.multiple("road_conditions.store", load_feeds=mock.Mock(return_value=(data, meta, [])),
+                                 wsdot_code=mock.Mock(return_value="")):
+            html = self.client.get("/").content.decode()
+        self.assertIn('data-rc-state="unknown"', html)
+        self.assertIn("Road reports unavailable", html)
+        self.assertIn("rc-thumb", html)
+        self.assertNotIn("No data for this section", html)
+        self.assertNotIn("WSDOT access code", html)
+
     def test_every_variant_renders(self):
         for name in variants.VARIANTS:
             with self.subTest(name):

@@ -139,7 +139,7 @@ def rows(trip, st, fmt, now, direction):
                        "detail": ln.get("detail") or "", "source": ln.get("source") or cfg.get("provider", ""),
                        "other": ln["other"]} for ln in mine],
             "first": mine[0] if mine else None, "more": max(0, len(mine) - 1),
-            "note": r.get("note"), "stale": r.get("stale", False) or r["state"] == "stale",
+            "note": r.get("note"), "down": r.get("down", False), "stale": r.get("stale", False) or r["state"] == "stale",
             "as_of": fmt.time(r["as_of"]) if r.get("as_of") else "",
             "facts": _facts(sec, m, r, fmt, now),
             "chargers": [_charger_view(c, fmt) for c in chargers[sec["idx"]]],
@@ -171,9 +171,10 @@ def pass_card(trip, st, fmt, now, direction, row_views):
         p, ps = sec["pass"], r["pass_state"]
         m = st["matched"]["sections"][sec["idx"]]
         if r["state"] == "nodata":
+            needs_key = (REGIONS.get(sec["region"]) or {}).get("needs_key")
             return {"name": p["name"], "nodata": True,
-                    "note": "No pass report. Washington conditions need a WSDOT access code; an admin can add it "
-                            "in Settings → Road Conditions."}
+                    "note": ("No pass report. Washington conditions need a WSDOT access code; an admin can add it "
+                             "in Settings → Road Conditions.") if needs_key else "No pass report for this section."}
         view = next(v for v in row_views if v["idx"] == sec["idx"])
         cam = None
         if view["cams"]:

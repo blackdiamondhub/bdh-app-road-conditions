@@ -85,15 +85,18 @@ def _section(sec, sections, m, feeds, direction, now, fmt, starting):
         row.update(state="nodata", note=f"{cfg['provider']} not set up")
         return row
     checked = ev_feed.get("checked_at")
-    if checked is None:
-        row.update(state="checking" if starting else "nodata",
-                   note=None if starting else "No data for this section")
+    if checked is None and starting:
+        row.update(state="checking")
         return row
+    # Never read after the start-up minute: the provider covers this section but its road reports are down.
+    # That is Unknown, not "No data": cameras, stations and the pass still show.
+    down = checked is None
+    row["down"] = down
     row["as_of"] = checked
-    stale = now - checked > EVENTS_STALE
+    stale = not down and now - checked > EVENTS_STALE
 
     lines = []
-    for ev in m["events"]:
+    for ev in [] if down else m["events"]:
         if ev.get("info_only"):
             continue
         mine = ev.get("applies", "both") in ("both", direction)
@@ -131,6 +134,8 @@ def _section(sec, sections, m, feeds, direction, now, fmt, starting):
         row["state"] = "caution"
     elif stale:
         row["state"] = "stale"
+    elif down:
+        row.update(state="unknown", note="Road reports unavailable")
     elif pass_state and not pass_state["fresh"]:
         row["state"] = "unknown"
     row["stale"] = stale
@@ -210,6 +215,12 @@ def _banner(trip, sections, rows, causes, unplaced, direction, now, fmt, startin
         who = "Road reports" if region == "BC" else "Washington road reports"
         return "unknown", "Not updating", (f"{who} haven’t updated since {fmt.time(r['as_of'])}. "
                                            f"Check {SITES.get(region, 'the provider')} before you leave.")
+    down = [r for r in rows if r.get("down")]
+    if down:
+        region = down[0]["section"]["region"]
+        who = "Road reports" if region == "BC" else "Washington road reports"
+        return "unknown", "Unknown", (f"{who} aren’t available right now. "
+                                      f"Check {SITES.get(region, 'the provider')} before you leave.")
     if nodata:
         r = nodata[0]
         return "unknown", "Unknown", f"No road data for {T.where(r['section'])}: {r['note'] or 'no provider'}."

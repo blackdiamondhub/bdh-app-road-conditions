@@ -106,7 +106,18 @@ class StateRuleTests(unittest.TestCase):
         meta["drivebc.events"]["checked_at"] = None
         self.assertEqual(run(H.sumas, data, meta, starting=True)["state"], "checking")
         st = run(H.sumas, data, meta, starting=False)
-        self.assertEqual((st["state"], st["word"]), ("unknown", "No road data"))
+        # Road reports down is Unknown, not "No data": the provider covers the trip, the rest still shows.
+        self.assertEqual((st["state"], st["word"]), ("unknown", "Unknown"))
+        self.assertEqual(st["reason"], "Road reports aren’t available right now. Check DriveBC.ca before you leave.")
+        self.assertTrue(all(r["state"] == "unknown" and r["down"] for r in st["rows"]))
+        self.assertEqual({r["note"] for r in st["rows"]}, {"Road reports unavailable"})
+
+    def test_road_reports_down_keeps_cameras_and_a_freezing_summit_caution(self):
+        data, meta, _ = V.build("caution")
+        meta["drivebc.events"]["checked_at"] = None
+        st = run(H.sumas, data, meta)
+        self.assertEqual(st["state"], "caution")
+        self.assertTrue(any(r["state"] == "unknown" and r["down"] for r in st["rows"]))
 
     def test_future_event_is_info_only(self):
         data, meta, _ = V.build("open")
