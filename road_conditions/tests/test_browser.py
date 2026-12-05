@@ -130,6 +130,11 @@ class BrowserTests(StaticLiveServerTestCase):
         self.until(lambda drv: self.css("#rc-viewer").is_displayed(), "the camera viewer")
         self.assertTrue(self.css("#rc-vw-title").text)
         self.assertEqual(d.switch_to.active_element.get_attribute("class").split()[0], "rc-vw-close")
+        # The first camera has no "previous" button; the image must still take the middle column, not the nav column.
+        box = d.execute_script("var r = document.querySelector('.rc-vw-imgwrap').getBoundingClientRect();"
+                               "return [r.left, r.width, window.innerWidth];")
+        self.assertGreater(box[1], box[2] / 2, f"viewer image area too narrow: {box}")
+        self.assertAlmostEqual(box[0] + box[1] / 2, box[2] / 2, delta=4, msg=f"viewer image not centred: {box}")
         self.shot("2-viewer")
         d.switch_to.active_element.send_keys("\ue00c")  # Escape
         self.until(lambda drv: not self.css("#rc-viewer").is_displayed(), "the viewer to close")

@@ -144,8 +144,14 @@ async def run(out_dir, only):
             ctx, page, errors = await open_page(browser, hub, size, path, admin)
             if action:
                 await act(page, action)
-            await page.screenshot(path=str(out_dir / f"{name}.png"), full_page=full)
             problems = await page.evaluate(CHECK)
+            if full:
+                # The SDK shell scrolls inside <body> (html, body { height: 100% }), so Playwright's full-page
+                # capture paints only the first viewport. Grow the viewport to the content instead.
+                tall = await page.evaluate("Math.max(document.body.scrollHeight, document.documentElement.scrollHeight)")
+                await page.set_viewport_size({"width": size[0], "height": max(size[1], tall)})
+                await page.wait_for_timeout(300)
+            await page.screenshot(path=str(out_dir / f"{name}.png"))
             problems += [f"error {e}" for e in errors]
             report["shots"][name] = problems
             bad += bool(problems)
