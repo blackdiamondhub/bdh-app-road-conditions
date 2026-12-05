@@ -1,0 +1,47 @@
+name: Feed shape check
+
+# Daily check that the DriveBC, Open511, WSDOT, CBP, CBSA and supercharge.info
+# feeds still have the shape the app's parsers expect. A failed run is the
+# alert (GitHub mails on failure). There is no pull_request trigger: the WSDOT
+# code is only used here, on a schedule or by hand, in one step's env, and
+# nothing is uploaded. The output is counts and field names only.
+on:
+  schedule:
+    # 6 AM Sun Peaks (UTC-7).
+    - cron: "0 13 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: road-conditions-feed-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        # The providers and the checker import neither Django nor bdh-sdk.
+        run: pip install -q "requests>=2.31" "ijson>=3.2"
+      - name: Check live feeds
+        env:
+          WSDOT_ACCESS_CODE: ${{ secrets.WSDOT_ACCESS_CODE }}
+        run: python -m road_conditions.feedcheck
+
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Keep this public-repository schedule enabled during quiet periods
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow enable feed-check.yml --repo "$GITHUB_REPOSITORY"
