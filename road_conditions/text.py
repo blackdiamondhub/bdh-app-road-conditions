@@ -188,5 +188,14 @@ def future_prefix(start, fmt, now):
     return f"From {fmt.day_time(start, now)}: "
 
 
+SURFACE_ADJ = {"snow": "snowy", "ice": "icy", "slush": "slushy", "frost": "frosty", "water": "wet"}
+
+
 def surface_word(text):
     return (text or "").strip().rstrip(".").capitalize()
+
+
+def surface_adj(text):
+    """"Snow" → "snowy", "Wet" → "wet": a road surface that reads after "and"."""
+    low = (text or "").strip().rstrip(".").lower()
+    return SURFACE_ADJ.get(low, low)

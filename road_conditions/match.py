@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import math
 
+from . import geo
 from .geo import densify, haversine
 from .segments import passes, section_at, spans_at
 
@@ -24,6 +25,7 @@ STATION_REACH = 1000
 SUMMIT_REACH = 8000
 CHARGER_REACH = 3000
 ON_ROUTE = 200
+CHORD_MIN = 2000      # direction is judged over at least 2 km of route
 DIR_COMPONENT = 0.38   # cos(67.5°): within ±22.5° of perpendicular the direction is ambiguous → both
 
 _ORIENT = {"N": 0, "NE": 45, "E": 90, "SE": 135, "S": 180, "SW": 225, "W": 270, "NW": 315}
@@ -102,7 +104,21 @@ def event_applies(ev, rng, line):
         return "both"
     if d not in ("N", "S", "E", "W"):
         return "both"
-    return applies(d, line.bearing_at((rng[0] + rng[1]) / 2))
+    return applies(d, chord_bearing(line, rng[0], rng[1]))
+
+
+def chord_bearing(line, a, b, min_span=CHORD_MIN):
+    """The route's overall heading from chainage ``a`` to ``b`` (at least ``min_span`` long).
+
+    A local bearing over a few hundred metres swings wildly on switchbacks and
+    interchanges, so direction is judged on the chord across the event.
+    """
+    if b - a < min_span:
+        mid = (a + b) / 2
+        a, b = max(0.0, mid - min_span / 2), min(line.length, mid + min_span / 2)
+    lat1, lon1 = line.point_at(a)
+    lat2, lon2 = line.point_at(b)
+    return geo.bearing(lat1, lon1, lat2, lon2)
 
 
 def match_trip(trip_roads, sections, line, data):
@@ -164,7 +180,8 @@ def match_trip(trip_roads, sections, line, data):
         if p:
             hit = line.project(p["lat"], p["lon"], SUMMIT_REACH, near=mid)
             by[s["idx"]]["pass_at"] = round(hit[0], 1) if hit else round(mid, 1)
-            by[s["idx"]]["pass_bearing"] = round(line.bearing_at(hit[0] if hit else mid), 1)
+            c = hit[0] if hit else mid
+            by[s["idx"]]["pass_bearing"] = round(chord_bearing(line, c, c), 1)
             near_pass = [(c, st) for c, st in mine
                          if haversine(st["lat"], st["lon"], p["lat"], p["lon"]) <= SUMMIT_REACH]
             if near_pass:

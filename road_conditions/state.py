@@ -140,7 +140,8 @@ def _section(sec, sections, m, feeds, direction, now, fmt, starting):
 def _pass(sec, p, m, direction, now, fmt, lines):
     """Pass readings for this section; adds caution/closed lines. Returns the pass card state."""
     name = p["name"]
-    out = {"name": name, "fresh": False, "kind": None, "reading": None, "restrictions": [], "reported_at": None}
+    out = {"name": name, "fresh": False, "kind": None, "reading": None, "restrictions": [], "reported_at": None,
+           "at": m.get("pass_at")}
     if sec["region"] == "WA" and p.get("wsdot"):
         reports = m.get("pass_reports") or []
         rep = reports[0] if reports else None
@@ -179,7 +180,7 @@ def _pass(sec, p, m, direction, now, fmt, lines):
                 (st.get("surface") or "").lower() in WINTER_SURFACES:
             lines.append({"kind": "caution", "other": False, "id": st["id"] + ":road", "at": sec["start"],
                           "has_place": True, "source": "DriveBC",
-                          "text": f"Road {fmt.temp(st['road_c'])} and {st['surface'].lower()} at {name}",
+                          "text": f"Road {fmt.temp(st['road_c'])} and {T.surface_adj(st['surface'])} at {name}",
                           "detail": "", "cause": "Freezing road"})
     return out
 
