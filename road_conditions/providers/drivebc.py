@@ -8,10 +8,11 @@ parser checks the shape and fails closed (the last good snapshot stays).
 from __future__ import annotations
 
 import re
+import time
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from .base import (ProviderError, feed, in_bbox, iso, number, parse_iso, road_key)
+from .base import (ProviderError, feed, in_bbox, iso, number, parse_iso, parse_json, road_key)
 
 PROVIDER = "drivebc"
 CREDIT = "DriveBC (Open Government Licence – British Columbia)"
@@ -41,16 +42,62 @@ def fetch_events(ctx):
         params["bbox"] = ",".join(f"{v:.4f}" for v in ctx.bbox)
     pages = []
     offset = 0
-    for _ in range(MAX_PAGES):
-        body = ctx.http.json("drivebc.events", OPEN511, {**params, "offset": offset})
-        events = read_page(body, offset)
-        pages.append(events)
-        # Open511 answers an offset past the end with HTTP 500 (error 1008), not an
-        # empty page, so a short page is the end. Full pages always ask for the next.
-        if len(events) < PAGE_LIMIT:
+    for i in range(MAX_PAGES + 1):  # MAX_PAGES pages plus the terminal check
+        if i and getattr(ctx, "page_delay", 0):
+            time.sleep(ctx.page_delay)
+        status, raw = ctx.http.fetch("drivebc.events", OPEN511, {**params, "offset": offset}, ok=(200, 500))
+        if status == 500:
+            if offset and _past_end(raw):
+                return parse_events(pages, ctx.bbox, ctx.now)
+            raise ProviderError("drivebc.events", "HTTP 500")
+        events = read_page(parse_json("drivebc.events", raw), offset)
+        if not events:
+            # The terminal check: a request at offset = total received came back empty.
             return parse_events(pages, ctx.bbox, ctx.now)
+        pages.append(events)
         offset += len(events)
     raise ProviderError("drivebc.events", f"no end after {MAX_PAGES} pages")
+
+
+_PROSE_START = re.compile(r"Starting (\d{1,2}):(\d\d) ([AP]M) (PCT|PDT|PST) on \w+ (\w+) (\d+), (\d{4})")
+
+
+def prose_start_check(raw_events):
+    """``(checked, wrong)``: events whose prose start time disagrees with a UTC reading of the interval.
+
+    Used only to *verify* NAIVE_INTERVAL_ZONE (tests and the daily feed check),
+    never to read a schedule.
+    """
+    checked = wrong = 0
+    for e in raw_events:
+        m = _PROSE_START.search(e.get("description") or "")
+        iv = ((e.get("schedule") or {}).get("intervals") or [])
+        if not m or not iv or "/" not in iv[0]:
+            continue
+        hour = int(m[1]) % 12 + (12 if m[3] == "PM" else 0)
+        try:
+            local = datetime.strptime(f"{m[5]} {m[6]} {m[7]} {hour}:{m[2]}", "%B %d %Y %H:%M")
+            start = datetime.fromisoformat(iv[0].split("/")[0])
+        except ValueError:
+            continue
+        offset = -8 if m[4] == "PST" else -7  # "PCT" is DriveBC's name for BC's permanent UTC-7
+        checked += 1
+        if start.tzinfo is None and start != local - timedelta(hours=offset):
+            wrong += 1
+    return checked, wrong
+
+
+def _past_end(raw):
+    """Open511 BC answers an offset past the last event with HTTP 500 and ``error_code`` 1008.
+
+    Only that exact answer counts as the end of the list (checked live
+    2026-12-05); any other 500 fails the read.
+    """
+    try:
+        body = parse_json("drivebc.events", raw)
+    except ProviderError:
+        return False
+    return isinstance(body, dict) and str(body.get("error_code")) == "1008"
 
 
 def read_page(body, offset):

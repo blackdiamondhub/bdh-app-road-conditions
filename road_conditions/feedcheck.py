@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from datetime import datetime, timezone
 
-from .providers import FEEDS, FetchContext, Http, ProviderError
+from .providers import FEEDS, FetchContext, Http, ProviderError, drivebc
 
 # Both seeded corridors (Sun Peaks–Sumas and Mercer Island–Pullman), padded.
 BBOX = (-122.9, 46.3, -116.8, 51.1)
@@ -43,13 +44,50 @@ def check(key, ctx):
         missing = sum(1 for r in records if r.get(field) in (None, ""))
         if missing > len(records) * 0.2:
             return f"{missing} of {len(records)} records lack {field}"
+    if key.startswith("border.") and not any(r.get("crossing") == "sumas" for r in records):
+        return "Sumas / Abbotsford-Huntingdon missing"
+    if key == "drivebc.events":
+        return _events_extra(ctx, len(records))
     return None
+
+
+def _events_extra(ctx, full_count):
+    """Paging at 100 per page must find the same events, and naive intervals must still be UTC."""
+    saved = drivebc.PAGE_LIMIT
+    drivebc.PAGE_LIMIT = 100
+    try:
+        paged = len(_patient(lambda: drivebc.fetch_events(ctx))["records"])
+    finally:
+        drivebc.PAGE_LIMIT = saved
+    if abs(paged - full_count) > max(3, full_count // 20):
+        return f"paging at 100 found {paged} events, one page found {full_count}"
+    raw = _patient(lambda: ctx.http.json("drivebc.events", drivebc.OPEN511,
+                                         {"format": "json", "status": "ACTIVE", "limit": saved, "offset": 0}))
+    checked, wrong = drivebc.prose_start_check(raw.get("events") or [])
+    if checked < 5:
+        return f"only {checked} events state a start time; can't confirm the interval zone"
+    if wrong:
+        return f"{wrong} of {checked} interval starts don't read as UTC (zone convention changed?)"
+    return None
+
+
+def _patient(read):
+    """Open511 answers bursts (several requests within ~30 s) with 429. The app makes 2 per 5 min;
+    this check makes more, so it pauses first and retries once after two minutes."""
+    time.sleep(30)
+    try:
+        return read()
+    except ProviderError as exc:
+        if "429" not in exc.reason:
+            raise
+        time.sleep(120)
+        return read()
 
 
 def main(argv=None):
     code = os.environ.get("WSDOT_ACCESS_CODE", "").strip()
     ctx = FetchContext(bbox=BBOX, secrets={"wsdot_access_code": code} if code else {}, http=Http(),
-                       now=datetime.now(timezone.utc))
+                       now=datetime.now(timezone.utc), page_delay=20.0)
     failures = 0
     for key, f in sorted(FEEDS.items()):
         if f.needs_key and not ctx.secrets.get(f.needs_key):

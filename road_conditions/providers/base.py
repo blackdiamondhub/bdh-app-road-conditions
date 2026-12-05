@@ -59,7 +59,7 @@ class FetchContext:
     secrets: dict = field(default_factory=dict)
     http: "Http" = None
     now: datetime = None
-
+    page_delay: float = 0.0            # seconds between paged requests (the feed check sets 1 s)
     def __post_init__(self):
         if self.http is None:
             self.http = Http()
@@ -104,6 +104,11 @@ class Http:
     def get(self, feed_key, url, params=None, *, accept="application/json", max_bytes=MAX_FEED_BYTES,
             timeout=READ_TIMEOUT):
         """The body as bytes, or :class:`ProviderError` (status or error class only)."""
+        return self.fetch(feed_key, url, params, accept=accept, max_bytes=max_bytes, timeout=timeout)[1]
+
+    def fetch(self, feed_key, url, params=None, *, ok=(200,), accept="application/json",
+              max_bytes=MAX_FEED_BYTES, timeout=READ_TIMEOUT):
+        """``(status, body)`` for a status in ``ok``; anything else is a :class:`ProviderError`."""
         import requests
 
         url = with_query(url, params)
@@ -118,7 +123,7 @@ class Http:
                 if resp.status_code in (429, 503):
                     raise ProviderError(feed_key, f"HTTP {resp.status_code}",
                                         retry_after=_retry_after(resp.headers.get("Retry-After")))
-                if resp.status_code != 200:
+                if resp.status_code not in ok:
                     raise ProviderError(feed_key, f"HTTP {resp.status_code}")
                 chunks, size = [], 0
                 try:
@@ -129,7 +134,7 @@ class Http:
                         chunks.append(chunk)
                 except requests.RequestException as exc:
                     raise ProviderError(feed_key, type(exc).__name__) from None
-                return b"".join(chunks)
+                return resp.status_code, b"".join(chunks)
             finally:
                 resp.close()
 

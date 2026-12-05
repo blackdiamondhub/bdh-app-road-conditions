@@ -66,22 +66,74 @@ class Open511Tests(unittest.TestCase):
         with self.assertRaises(ProviderError):
             drivebc.parse_events([evs], None, NOW)
 
-    def test_short_page_ends_the_read(self):
+    def _fake(self, total, clamp=None, end="1008"):
+        sample = self.body["events"][0]
         calls = []
 
         class FakeHttp:
-            def json(self, key, url, params):
-                calls.append(params["offset"])
-                n = drivebc.PAGE_LIMIT if params["offset"] == 0 else 3
-                evs = [{**self_ev, "id": f"drivebc.ca/X-{params['offset'] + i}"} for i in range(n)]
-                return {"events": evs, "pagination": {"offset": str(params["offset"])}}
+            def fetch(self, key, url, params, ok=(200,)):
+                off, lim = params["offset"], clamp or params["limit"]
+                calls.append(off)
+                n = max(0, min(lim, total - off))
+                if n == 0 and off and end == "1008":
+                    return 500, b'{"error": "Error processing OP5 event data", "error_code": 1008}'
+                if n == 0 and off and end == "other500":
+                    return 500, b'{"error": "boom"}'
+                evs = [{**sample, "id": f"drivebc.ca/X-{off + i}"} for i in range(n)]
+                return 200, json.dumps({"events": evs, "pagination": {"offset": str(off)}}).encode()
 
-        self_ev = self.body["events"][0]
-        ctx = type("C", (), {"http": FakeHttp(), "bbox": None, "now": NOW})()
-        out = drivebc.fetch_events(ctx)
-        self.assertEqual(calls, [0, drivebc.PAGE_LIMIT])
-        self.assertEqual(len(out["records"]), drivebc.PAGE_LIMIT + 3)
+        return FakeHttp(), calls
 
+    def _ctx(self, http):
+        return type("C", (), {"http": http, "bbox": None, "now": NOW})()
+
+    def test_terminal_check_after_the_last_page(self):
+        http, calls = self._fake(177)
+        out = drivebc.fetch_events(self._ctx(http))
+        self.assertEqual(calls, [0, 177])
+        self.assertEqual(len(out["records"]), 177)
+
+    def test_clamped_server_keeps_paging(self):
+        http, calls = self._fake(250, clamp=100)
+        out = drivebc.fetch_events(self._ctx(http))
+        self.assertEqual(calls, [0, 100, 200, 250])
+        self.assertEqual(len(out["records"]), 250)
+
+    def test_empty_terminal_page_also_ends(self):
+        http, calls = self._fake(120, end="empty")
+        self.assertEqual(len(drivebc.fetch_events(self._ctx(http))["records"]), 120)
+
+    def test_other_500_fails(self):
+        http, _ = self._fake(120, end="other500")
+        with self.assertRaises(ProviderError):
+            drivebc.fetch_events(self._ctx(http))
+
+    def test_page_cap(self):
+        http, _ = self._fake(10_000, clamp=100)
+        with self.assertRaises(ProviderError):
+            drivebc.fetch_events(self._ctx(http))
+
+    def test_every_prose_start_time_agrees_with_utc_intervals(self):
+        # Open511 says offsetless intervals are in the jurisdiction's zone (America/Vancouver),
+        # but DriveBC writes them in UTC: every event whose prose gives a start time agrees.
+        import re
+        from datetime import datetime as dt
+
+        checked = 0
+        for e in self.body["events"]:
+            m = re.search(r"Starting (\d{1,2}):(\d\d) ([AP]M) (PCT|PDT|PST) on \w+ (\w+) (\d+), (\d{4})",
+                          e["description"])
+            iv = e["schedule"].get("intervals") or []
+            if not m or not iv:
+                continue
+            hour = int(m[1]) % 12 + (12 if m[3] == "PM" else 0)
+            local = dt.strptime(f"{m[5]} {m[6]} {m[7]} {hour}:{m[2]}", "%B %d %Y %H:%M")
+            offset = -8 if m[4] == "PST" else -7
+            ev = self.events["drivebc:" + e["id"].split("/")[-1]]
+            self.assertEqual(ev["intervals"][0][0],
+                             (local - timedelta(hours=offset)).replace(tzinfo=timezone.utc).isoformat(), e["id"])
+            checked += 1
+        self.assertGreater(checked, 100)
 
 class DriveBCOtherTests(unittest.TestCase):
     def test_webcams(self):
