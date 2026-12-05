@@ -205,12 +205,13 @@ _NEGATE = {"no", "not", "without"}
 
 
 def winter_surface(text):
-    """Snow, slush, ice or compact snow on the road, ignoring "no ice" / "free of snow"."""
+    """Snow, slush, ice or compact snow on the road, ignoring "no snow or ice" / "free of snow"."""
     if not text:
         return False
     for m in _WINTER.finditer(text):
-        before = re.findall(r"[a-z]+", text[:m.start()].lower())[-2:]
-        if any(w in _NEGATE for w in before) or before[-1:] == ["free"] or before == ["free", "of"]:
+        clause = re.split(r"[.;,:]", text[:m.start()].lower())[-1]
+        before = re.findall(r"[a-z]+", clause)[-4:]
+        if any(w in _NEGATE or w == "free" for w in before):
             continue
         return True
     return False

@@ -8,7 +8,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 USER_AGENT = "bdh-app-road-conditions/0.1 (+https://github.com/blackdiamondhub/bdh-app-road-conditions)"
 CONNECT_TIMEOUT = 5
@@ -106,10 +106,11 @@ class Http:
         """The body as bytes, or :class:`ProviderError` (status or error class only)."""
         import requests
 
+        url = with_query(url, params)
         host = urlsplit(url).hostname or ""
         with self._lock(host):
             try:
-                resp = self.session.get(url, params=params, timeout=(CONNECT_TIMEOUT, timeout),
+                resp = self.session.get(url, timeout=(CONNECT_TIMEOUT, timeout),
                                         headers={"Accept": accept}, allow_redirects=False, stream=True)
             except requests.RequestException as exc:
                 raise ProviderError(feed_key, type(exc).__name__) from None
@@ -141,7 +142,7 @@ class Http:
         import requests
 
         try:
-            resp = self.session.get(url, params=params, timeout=(CONNECT_TIMEOUT, timeout),
+            resp = self.session.get(with_query(url, params), timeout=(CONNECT_TIMEOUT, timeout),
                                     headers={"Accept": "application/json"}, allow_redirects=False, stream=True)
         except requests.RequestException as exc:
             raise ProviderError(feed_key, type(exc).__name__) from None
@@ -152,6 +153,13 @@ class Http:
                                 if resp.status_code in (429, 503) else None)
         resp.raw.decode_content = True
         return resp
+
+
+def with_query(url, params):
+    """``url`` plus ``params``, keeping commas literal: Open511 rejects ``bbox=a%2Cb%2C...``."""
+    if not params:
+        return url
+    return url + ("&" if "?" in url else "?") + urlencode(params, safe=",")
 
 
 def parse_json(feed_key, body):

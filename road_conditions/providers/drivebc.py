@@ -41,11 +41,13 @@ def fetch_events(ctx):
         params["bbox"] = ",".join(f"{v:.4f}" for v in ctx.bbox)
     pages = []
     offset = 0
-    for _ in range(MAX_PAGES + 1):
+    for _ in range(MAX_PAGES):
         body = ctx.http.json("drivebc.events", OPEN511, {**params, "offset": offset})
         events = read_page(body, offset)
         pages.append(events)
-        if not events:
+        # Open511 answers an offset past the end with HTTP 500 (error 1008), not an
+        # empty page, so a short page is the end. Full pages always ask for the next.
+        if len(events) < PAGE_LIMIT:
             return parse_events(pages, ctx.bbox, ctx.now)
         offset += len(events)
     raise ProviderError("drivebc.events", f"no end after {MAX_PAGES} pages")
@@ -80,6 +82,9 @@ def parse_events(pages, bbox, now):
                 skipped += 1
                 continue
             geom = ev["geom"]
+            if geom is None and ev.get("broken"):
+                skipped += 1
+                continue
             if geom is not None and bbox and not _geom_in_bbox(geom, bbox):
                 continue
             if geom is not None and ev.get("broken"):
