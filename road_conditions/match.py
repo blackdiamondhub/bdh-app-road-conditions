@@ -1,0 +1,209 @@
+"""Tie feed records to a trip's sections.
+
+Everything is matched to the road by chainage, not by raw distance: a
+record counts only if it projects onto the route close enough *and* sits on
+the same road number as the route at that point (records with no road
+number match on geometry alone).
+
+The result (:func:`match_trip`) is JSON-able and direction-neutral; each
+event carries ``applies`` = ``fwd`` / ``rev`` / ``both`` relative to the
+route's own direction (origin → destination).
+"""
+from __future__ import annotations
+
+import math
+
+from .geo import densify, haversine
+from .segments import passes, section_at, spans_at
+
+CAMERA_REACH = 250
+EVENT_LINE_REACH = 200
+EVENT_POINT_REACH = 300
+EVENT_MIN_OVERLAP = 500
+STATION_REACH = 1000
+SUMMIT_REACH = 8000
+CHARGER_REACH = 3000
+ON_ROUTE = 200
+DIR_COMPONENT = 0.38   # cos(67.5°): within ±22.5° of perpendicular the direction is ambiguous → both
+
+_ORIENT = {"N": 0, "NE": 45, "E": 90, "SE": 135, "S": 180, "SW": 225, "W": 270, "NW": 315}
+
+
+def _road_ok(keys, section, chainage):
+    """A record on road(s) ``keys`` may sit on the route at ``chainage``."""
+    if not keys:
+        return True
+    here = spans_at(section, chainage)
+    return bool(set(keys) & set(here))
+
+
+def applies(direction, bearing):
+    """``fwd``/``rev``/``both`` for a compass direction letter against the route's forward bearing."""
+    b = math.radians(bearing)
+    comp = {"N": math.cos(b), "S": -math.cos(b), "E": math.sin(b), "W": -math.sin(b)}.get(direction)
+    if comp is None:
+        return "both"
+    if comp > DIR_COMPONENT:
+        return "fwd"
+    if comp < -DIR_COMPONENT:
+        return "rev"
+    return "both"
+
+
+def place_event(ev, line, sections):
+    """``(c0, c1)`` chainage range of an event on the route, or None if it isn't on it."""
+    geom = ev.get("geom")
+    if not geom:
+        return None
+    keys = ev.get("roads") or []
+    if geom["type"] == "Point":
+        lon, lat = geom["coordinates"]
+        hit = line.project(lat, lon, EVENT_POINT_REACH)
+        if hit and _road_ok(keys, section_at(sections, hit[0]), hit[0]):
+            return (hit[0], hit[0])
+        return None
+    coords = geom["coordinates"]
+    if geom.get("endpoints"):
+        # WSDOT: a line is just its two ends; each must land on the route.
+        hits = []
+        for lon, lat in coords:
+            hit = line.project(lat, lon, EVENT_POINT_REACH, near=hits[-1] if hits else None)
+            if hit and _road_ok(keys, section_at(sections, hit[0]), hit[0]):
+                hits.append(hit[0])
+        if not hits:
+            return None
+        return (min(hits), max(hits))
+    pts, length = densify(coords, 100)
+    if not pts:
+        return None
+    step = length / max(1, len(pts) - 1)
+    matched, near = [], None
+    for lat, lon in pts:
+        hit = line.project(lat, lon, EVENT_LINE_REACH, near=near)
+        if hit and _road_ok(keys, section_at(sections, hit[0]), hit[0]):
+            matched.append(hit[0])
+            near = hit[0]
+    overlap = max(0.0, (len(matched) - 1) * step) if len(matched) > 1 else (step if matched else 0)
+    if not matched or overlap < min(EVENT_MIN_OVERLAP, 0.5 * length):
+        return None
+    return (min(matched), max(matched))
+
+
+def event_applies(ev, rng, line):
+    d = ev.get("direction") or "B"
+    if d in ("I", "D"):
+        mp = ev.get("milepost") or [None, None]
+        if rng[1] - rng[0] > 50 and mp[0] is not None and mp[1] is not None and mp[0] != mp[1]:
+            start_lon, start_lat = ev["geom"]["coordinates"][0]
+            hit = line.project(start_lat, start_lon, EVENT_POINT_REACH)
+            start_is_low = hit is not None and abs(hit[0] - rng[0]) < abs(hit[0] - rng[1])
+            increasing_fwd = (mp[1] > mp[0]) == start_is_low
+            return "fwd" if (d == "I") == increasing_fwd else "rev"
+        return "both"
+    if d not in ("N", "S", "E", "W"):
+        return "both"
+    return applies(d, line.bearing_at((rng[0] + rng[1]) / 2))
+
+
+def match_trip(trip_roads, sections, line, data):
+    """Match every snapshot in ``data`` (feed key → ``{"records": [...]}``) to the sections.
+
+    ``trip_roads`` is the set of road numbers on the route (for unplaced events).
+    """
+    out = {"sections": {s["idx"]: {"cameras": [], "events": [], "station": None, "summit": None,
+                                   "pass_reports": [], "forecasts": [], "chargers": [], "surfaces": []}
+                        for s in sections},
+           "unplaced": []}
+    regions = {s["region"] for s in sections}
+    by = out["sections"]
+
+    for key in ("drivebc.events", "wsdot.alerts"):
+        region = "BC" if key.startswith("drivebc") else "WA"
+        if region not in regions:
+            continue
+        for ev in (data.get(key) or {}).get("records", []):
+            rng = place_event(ev, line, sections)
+            if rng is None:
+                if not ev.get("geom") and not ev.get("info_only") and \
+                        (not ev.get("roads") or set(ev["roads"]) & trip_roads):
+                    out["unplaced"].append(ev["id"])
+                continue
+            entry = dict(ev, range=[round(rng[0], 1), round(rng[1], 1)], applies=event_applies(ev, rng, line))
+            entry.pop("geom", None)
+            for s in sections:
+                if rng[1] >= s["start"] and rng[0] <= s["end"] and \
+                        (rng[0] != rng[1] or section_at(sections, rng[0]) is s):
+                    if entry.get("surface"):
+                        by[s["idx"]]["surfaces"].append({"text": entry["surface"], "id": entry["id"]})
+                    by[s["idx"]]["events"].append(entry)
+
+    for key in ("drivebc.webcams", "wsdot.cameras"):
+        for cam in (data.get(key) or {}).get("records", []):
+            hit = line.project(cam["lat"], cam["lon"], CAMERA_REACH)
+            if not hit:
+                continue
+            sec = section_at(sections, hit[0])
+            if sec and _road_ok([cam["road"]] if cam.get("road") else [], sec, hit[0]):
+                by[sec["idx"]]["cameras"].append(dict(cam, at=round(hit[0], 1), off=round(hit[1])))
+    for m in by.values():
+        m["cameras"].sort(key=lambda c: c["at"])
+
+    stations = [s for key in ("drivebc.stations", "wsdot.weather") for s in (data.get(key) or {}).get("records", [])]
+    placed = []
+    for st in stations:
+        hit = line.project(st["lat"], st["lon"], STATION_REACH)
+        if hit:
+            placed.append((hit[0], st))
+    for s in sections:
+        mid = (s["start"] + s["end"]) / 2
+        mine = [(c, st) for c, st in placed if s["start"] <= c <= s["end"]]
+        if mine:
+            c, st = min(mine, key=lambda p: abs(p[0] - mid))
+            by[s["idx"]]["station"] = dict(st, at=round(c, 1))
+        p = s.get("pass")
+        if p:
+            hit = line.project(p["lat"], p["lon"], SUMMIT_REACH, near=mid)
+            by[s["idx"]]["pass_at"] = round(hit[0], 1) if hit else round(mid, 1)
+            by[s["idx"]]["pass_bearing"] = round(line.bearing_at(hit[0] if hit else mid), 1)
+            near_pass = [(c, st) for c, st in mine
+                         if haversine(st["lat"], st["lon"], p["lat"], p["lon"]) <= SUMMIT_REACH]
+            if near_pass:
+                c, st = max(near_pass, key=lambda q: (q[1].get("elevation") or -1,
+                                                      -haversine(q[1]["lat"], q[1]["lon"], p["lat"], p["lon"])))
+                by[s["idx"]]["summit"] = dict(st, at=round(c, 1))
+            reports = {r["id"]: r for r in (data.get("wsdot.passes") or {}).get("records", [])}
+            by[s["idx"]]["pass_reports"] = [reports[i] for i in p.get("wsdot", []) if i in reports]
+        hef_ids = (p or {}).get("hef", []) + (s.get("forecast_only") or {}).get("hef", [])
+        if hef_ids:
+            hef = {h["id"]: h for h in (data.get("drivebc.hef") or {}).get("records", [])}
+            by[s["idx"]]["forecasts"] = [hef[i] for i in hef_ids if i in hef]
+
+    for site in (data.get("superchargers") or {}).get("records", []):
+        hit = line.project(site["lat"], site["lon"], CHARGER_REACH)
+        if not hit:
+            continue
+        sec = section_at(sections, hit[0])
+        if sec:
+            by[sec["idx"]]["chargers"].append(dict(site, at=round(hit[0], 1), off=round(hit[1]),
+                                                    on_route=hit[1] < ON_ROUTE))
+    for m in by.values():
+        m["chargers"].sort(key=lambda c: c["at"])
+    return out
+
+
+def pick_cameras(cameras, bearing):
+    """One camera per group: the orientation closest to the travel ``bearing``."""
+    groups = {}
+    for cam in cameras:
+        groups.setdefault(cam.get("group") or cam["id"], []).append(cam)
+    chosen = []
+    for cams in groups.values():
+        def diff(c):
+            o = _ORIENT.get((c.get("orientation") or "").upper())
+            return 360 if o is None else abs((o - bearing + 180) % 360 - 180)
+        chosen.append(min(cams, key=lambda c: (diff(c), c["id"])))
+    return sorted(chosen, key=lambda c: c["at"])
+
+
+def pass_points():
+    return passes()

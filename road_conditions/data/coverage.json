@@ -1,0 +1,26 @@
+{
+  "type": "FeatureCollection",
+  "note": "Rough provider coverage areas (GeoJSON lon/lat). Sections are split where the route crosses an edge. The BC/WA edge follows the 49th parallel and Haro/Juan de Fuca straits.",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {"region": "BC", "name": "British Columbia"},
+      "geometry": {"type": "Polygon", "coordinates": [[
+        [-123.32, 49.0], [-114.06, 49.0], [-114.68, 49.6], [-115.6, 50.6], [-116.3, 51.45],
+        [-118.4, 52.88], [-120.0, 53.8], [-120.0, 60.0], [-139.05, 60.0], [-137.5, 58.9],
+        [-135.5, 57.7], [-134.2, 54.7], [-133.6, 51.6], [-128.6, 49.9], [-125.4, 48.5],
+        [-124.8, 48.45], [-123.4, 48.25], [-123.0, 48.55], [-123.25, 48.8], [-123.32, 49.0]
+      ]]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"region": "WA", "name": "Washington"},
+      "geometry": {"type": "Polygon", "coordinates": [[
+        [-123.32, 49.0], [-123.25, 48.8], [-123.0, 48.55], [-123.4, 48.25], [-124.8, 48.45],
+        [-124.85, 47.9], [-124.3, 46.9], [-124.1, 46.25], [-123.4, 46.2], [-122.77, 45.65],
+        [-122.25, 45.55], [-121.2, 45.65], [-119.6, 45.92], [-118.98, 46.0], [-117.0, 46.0],
+        [-117.04, 46.43], [-117.04, 49.0], [-123.32, 49.0]
+      ]]}
+    }
+  ]
+}
