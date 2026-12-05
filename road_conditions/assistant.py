@@ -80,7 +80,7 @@ def find_direction(trip, said, where=None):
         return "rev" if default == "fwd" else "fwd"   # back towards the end nearer the hub
     said_words = words(said)
     origin, dest = set(words(trip.origin_label)), set(words(trip.dest_label))
-    if trip.crossing:
+    if trip.crossing and not trip.route.get("crossing_mid"):
         if trip.route.get("crossing_at_end", True):
             dest |= BORDER_WORDS | {trip.crossing}
         else:

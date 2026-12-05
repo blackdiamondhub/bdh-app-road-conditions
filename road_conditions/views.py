@@ -83,6 +83,3 @@ def camera(request, cam_id):
     resp["Content-Security-Policy"] = "default-src 'none'"
     return resp
 
-
-def settings_page(request):
-    return HttpResponse("Road Conditions settings")

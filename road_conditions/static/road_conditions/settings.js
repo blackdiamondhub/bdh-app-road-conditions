@@ -1,0 +1,285 @@
+/* Road Conditions settings: place search, route preview, save/remove and the
+ * WSDOT code. ES5; no native dialogs (results show in the page). */
+(function () {
+    'use strict';
+    var root = document.getElementById('rcs');
+    if (!root) return;
+    var csrf = (root.querySelector('[name=csrfmiddlewaretoken]') || {}).value || '';
+    var msg = document.getElementById('rcs-msg');
+
+    function say(text, tone) {
+        if (!text) { msg.hidden = true; return; }
+        msg.textContent = text;
+        msg.className = 'hst-note rcs-msg ' + (tone || 'bad');
+        msg.hidden = false;
+        msg.scrollIntoView({block: 'nearest'});
+    }
+
+    function post(url, body) {
+        return fetch(url, {
+            method: 'POST', credentials: 'same-origin',
+            headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf},
+            body: JSON.stringify(body)
+        }).then(function (r) {
+            return r.json().catch(function () { return {}; }).then(function (j) { j._status = r.status; return j; });
+        });
+    }
+
+    // ── trip form ──
+    var form = document.getElementById('rcs-form');
+    if (form) {
+        var data = document.getElementById('rcs-trip-data');
+        var trip = data ? JSON.parse(data.textContent) : null;
+        var st = {
+            origin: trip ? trip.origin : null, dest: trip ? trip.dest : null, token: null, building: false,
+            placesChanged: false
+        };
+        var nameEl = document.getElementById('rcs-name');
+        var crossEl = document.getElementById('rcs-crossing');
+        var firstEl = document.getElementById('rcs-first');
+        var saveBtn = document.getElementById('rcs-save');
+        var sumEl = document.getElementById('rcs-route-sum');
+        var secsEl = document.getElementById('rcs-secs');
+        var noteEl = document.getElementById('rcs-note');
+        var start = snapshot();
+
+        function snapshot() {
+            return JSON.stringify([nameEl.value.trim(), st.origin, st.dest, crossEl.value, firstEl.checked]);
+        }
+        function refresh() {
+            var dirty = snapshot() !== start;
+            var ok = nameEl.value.trim() && st.origin && st.dest && !st.building &&
+                (!st.placesChanged || st.token);
+            saveBtn.disabled = !(dirty && ok);
+        }
+
+        function renderSecs(p) {
+            secsEl.innerHTML = '';
+            (p.sections || []).forEach(function (s) {
+                var row = document.createElement('div');
+                row.className = 'rcs-sec';
+                [['rd', s.road], ['wh', s.what], ['km', s.dist], ['pv' + (s.no_data ? ' no' : ''), s.provider]]
+                    .forEach(function (c) {
+                        var span = document.createElement('span');
+                        span.className = c[0];
+                        span.textContent = c[1];
+                        row.appendChild(span);
+                    });
+                secsEl.appendChild(row);
+            });
+            noteEl.textContent = p.note || '';
+            noteEl.className = 'rcs-note amb';
+            noteEl.hidden = !p.note;
+        }
+
+        var previewSeq = 0;
+        function preview() {
+            st.token = null;
+            st.placesChanged = true;
+            if (!st.origin || !st.dest) { refresh(); return; }
+            var seq = ++previewSeq;
+            st.building = true;
+            sumEl.className = '';
+            sumEl.textContent = 'Finding the route…';
+            secsEl.innerHTML = '';
+            noteEl.hidden = true;
+            refresh();
+            post(root.dataset.preview, {
+                trip_id: trip ? trip.id : null, revision: trip ? trip.revision : null,
+                origin: st.origin, dest: st.dest, crossing: crossEl.value
+            }).then(function (j) {
+                if (seq !== previewSeq) return;
+                st.building = false;
+                if (j._status === 200 && j.token) {
+                    st.token = j.token;
+                    sumEl.textContent = j.summary;
+                    renderSecs(j);
+                } else {
+                    sumEl.className = 'err';
+                    sumEl.textContent = j.error || 'Couldn’t build the route. Try again.';
+                }
+                refresh();
+            }, function () {
+                if (seq !== previewSeq) return;
+                st.building = false;
+                sumEl.className = 'err';
+                sumEl.textContent = 'Couldn’t reach the hub. Try again.';
+                refresh();
+            });
+        }
+
+        // place search
+        Array.prototype.forEach.call(form.querySelectorAll('.rcs-place'), function (row) {
+            var end = row.getAttribute('data-end');
+            var input = row.querySelector('input');
+            var list = row.querySelector('.rcs-sugg');
+            var detail = row.querySelector('.rcs-detail');
+            var timer = null, ctrl = null, items = [], active = -1;
+
+            function close() { list.hidden = true; input.setAttribute('aria-expanded', 'false'); active = -1; }
+            function choose(p) {
+                st[end] = {label: p.label, lat: p.lat, lon: p.lon};
+                input.value = p.label;
+                detail.textContent = p.detail ? p.label + ', ' + p.detail : p.label;
+                detail.className = 'rcs-detail okc';
+                close();
+                preview();
+            }
+            function mark() {
+                Array.prototype.forEach.call(list.children, function (b, i) {
+                    b.setAttribute('aria-selected', i === active ? 'true' : 'false');
+                });
+            }
+            function show(places, error) {
+                list.innerHTML = '';
+                items = places || [];
+                if (error || !items.length) {
+                    var none = document.createElement('div');
+                    none.className = 'none';
+                    none.textContent = error || 'No places found.';
+                    list.appendChild(none);
+                }
+                items.forEach(function (p, i) {
+                    var b = document.createElement('button');
+                    b.type = 'button';
+                    b.setAttribute('role', 'option');
+                    b.id = input.id + '-opt-' + i;
+                    b.textContent = p.label;
+                    if (p.detail) {
+                        var sm = document.createElement('small');
+                        sm.textContent = p.detail;
+                        b.appendChild(sm);
+                    }
+                    b.addEventListener('mousedown', function (e) { e.preventDefault(); });
+                    b.addEventListener('click', function () { choose(p); });
+                    list.appendChild(b);
+                });
+                list.hidden = false;
+                input.setAttribute('aria-expanded', 'true');
+                active = -1;
+            }
+            input.addEventListener('input', function () {
+                st[end] = null;
+                detail.textContent = 'Pick a place from the list.';
+                detail.className = 'rcs-detail';
+                st.placesChanged = true;
+                st.token = null;
+                refresh();
+                clearTimeout(timer);
+                if (ctrl) { ctrl.abort(); ctrl = null; }
+                var q = input.value.trim();
+                if (q.length < 3) { close(); return; }
+                timer = setTimeout(function () {
+                    ctrl = window.AbortController ? new AbortController() : null;
+                    fetch(root.dataset.search + '?q=' + encodeURIComponent(q),
+                        {credentials: 'same-origin', signal: ctrl ? ctrl.signal : undefined})
+                        .then(function (r) { return r.json().then(function (j) { j._status = r.status; return j; }); })
+                        .then(function (j) {
+                            if (input.value.trim() !== q) return;
+                            show(j.places, j._status === 200 ? null : (j.error || 'Place search didn’t answer.'));
+                        }, function (e) {
+                            if (e && e.name === 'AbortError') return;
+                            show([], 'Place search didn’t answer.');
+                        });
+                }, 500);
+            });
+            input.addEventListener('keydown', function (e) {
+                if (list.hidden || !items.length) return;
+                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    active = (active + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+                    mark();
+                } else if (e.key === 'Enter' && active >= 0) {
+                    e.preventDefault();
+                    choose(items[active]);
+                } else if (e.key === 'Escape') {
+                    close();
+                }
+            });
+            input.addEventListener('blur', function () { setTimeout(close, 150); });
+        });
+
+        crossEl.addEventListener('change', function () { preview(); });
+        nameEl.addEventListener('input', refresh);
+        firstEl.addEventListener('change', refresh);
+
+        form.addEventListener('submit', function (e) {
+            e.preventDefault();
+            if (saveBtn.disabled) return;
+            saveBtn.disabled = true;
+            post(root.dataset.save, {
+                trip_id: trip ? trip.id : null, revision: trip ? trip.revision : null,
+                name: nameEl.value.trim(), shown_first: firstEl.checked, token: st.placesChanged ? st.token : null
+            }).then(function (j) {
+                if (j._status === 200 && j.ok) {
+                    window.location.href = root.dataset.home + '?trip=' + j.id;
+                    return;
+                }
+                say(j.error || 'Not saved. Try again.');
+                refresh();
+            }, function () {
+                say('Not saved: couldn’t reach the hub. Try again.');
+                refresh();
+            });
+        });
+
+        var rm = document.getElementById('rcs-remove');
+        if (rm && trip && window.bdh && window.bdh.hold) {
+            window.bdh.hold(rm, function () {
+                return post(root.dataset['delete'], {trip_id: trip.id, revision: trip.revision}).then(function (j) {
+                    if (j._status === 200 && j.ok) {
+                        setTimeout(function () { window.location.href = root.dataset.home; }, 900);
+                        return {state: 'ok', label: 'Removed'};
+                    }
+                    say(j.error || 'Not removed. Try again.');
+                    return 'err';
+                }, function () { return 'maybe'; });
+            });
+        }
+        refresh();
+    }
+
+    // ── WSDOT code ──
+    var codeForm = document.getElementById('rcs-code-form');
+    if (codeForm) {
+        var codeEl = document.getElementById('rcs-code');
+        var codeBtn = document.getElementById('rcs-code-save');
+        var status = document.getElementById('rcs-status-wsdot');
+        var replace = document.getElementById('rcs-code-replace');
+        var saved = document.getElementById('rcs-code-saved');
+        codeEl.addEventListener('input', function () {
+            codeBtn.disabled = !codeEl.value.trim();
+            codeEl.classList.remove('bad');
+        });
+        if (replace) {
+            replace.addEventListener('click', function () {
+                saved.hidden = true;
+                codeForm.hidden = false;
+                codeEl.focus();
+            });
+        }
+        codeForm.addEventListener('submit', function (e) {
+            e.preventDefault();
+            var code = codeEl.value.trim();
+            if (!code) return;
+            codeBtn.disabled = true;
+            codeBtn.textContent = 'Checking…';
+            post(root.dataset.wsdot, {code: code}).then(function (j) {
+                codeBtn.textContent = 'Save code';
+                if (j._status === 200 && j.ok) {
+                    window.location.reload();
+                    return;
+                }
+                status.textContent = j.error || 'Not saved. Try again.';
+                status.className = 'rcs-status ' + (j.tone === 'info' ? 'dim' : 'err');
+                if (j.tone !== 'info') codeEl.classList.add('bad');
+                codeBtn.disabled = false;
+            }, function () {
+                codeBtn.textContent = 'Save code';
+                status.textContent = 'Not saved: couldn’t reach the hub. Try again.';
+                status.className = 'rcs-status dim';
+                codeBtn.disabled = false;
+            });
+        });
+    }
+})();

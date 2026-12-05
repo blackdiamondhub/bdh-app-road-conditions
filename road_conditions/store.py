@@ -71,7 +71,8 @@ def crossing(key):
 def _end_name(trip, end, region_other):
     """How a crossing end is spoken: "the US border" leaving Canada, "the Canadian border" leaving the US."""
     label = trip.dest_label if end == "dest" else trip.origin_label
-    if not trip.crossing or trip.route.get("crossing_at_end", True) != (end == "dest"):
+    if not trip.crossing or trip.route.get("crossing_mid") \
+            or trip.route.get("crossing_at_end", True) != (end == "dest"):
         return label
     return "the US border" if region_other == "BC" else "the Canadian border"
 
