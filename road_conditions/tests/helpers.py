@@ -1,0 +1,102 @@
+"""Fixture loading shared by the tests (no Django needed)."""
+from __future__ import annotations
+
+import copy
+import gzip
+import json
+from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+from pathlib import Path
+
+FIX = Path(__file__).resolve().parent / "fixtures"
+# Fixtures were captured 2026-12-05 12:37–12:55 PT (20:37–20:55 UTC).
+CAPTURED = datetime(2026, 12, 5, 20, 40, tzinfo=timezone.utc)
+
+
+def raw(name):
+    with gzip.open(FIX / (name + ".gz"), "rb") as fh:
+        return fh.read()
+
+
+@lru_cache(maxsize=None)
+def _json(name):
+    return json.loads(raw(name).decode("utf-8"))
+
+
+def load(name):
+    return copy.deepcopy(_json(name))
+
+
+def text(name):
+    return raw(name).decode("utf-8-sig")
+
+
+@lru_cache(maxsize=1)
+def _feed_data():
+    from road_conditions.providers import border, drivebc, superchargers, wsdot
+
+    now = CAPTURED
+    data = {
+        "drivebc.events": drivebc.parse_events([load("open511_events.json")["events"]], None, now),
+        "drivebc.webcams": drivebc.parse_webcams(load("drivebc_webcams.json"), None),
+        "drivebc.stations": drivebc.parse_stations(load("drivebc_weather_current.json"), None),
+        "drivebc.hef": drivebc.parse_hef(load("drivebc_weather_hef.json")),
+        "wsdot.alerts": wsdot.parse_alerts(load("wsdot_alerts.json"), None),
+        "wsdot.passes": wsdot.parse_passes(load("wsdot_passes.json")),
+        "wsdot.cameras": wsdot.parse_cameras(load("wsdot_cameras.json"), None),
+        "wsdot.weather": wsdot.parse_weather(load("wsdot_weather.json"), None),
+        "border.cbp": border.parse_cbp(load("cbp_bwtnew.json"), now),
+        "border.cbsa": border.parse_cbsa(text("cbsa_bwt.csv"), now),
+    }
+    with gzip.open(FIX / "supercharge_allSites.json.gz", "rb") as fh:
+        data["superchargers"] = superchargers.parse_sites(fh, None)
+    return data
+
+
+def feed_data():
+    return copy.deepcopy(_feed_data())
+
+
+def feeds_meta(checked=CAPTURED, wsdot=True, **overrides):
+    from road_conditions.providers import FEEDS
+
+    meta = {}
+    for key, f in FEEDS.items():
+        configured = wsdot or not f.needs_key
+        meta[key] = {"checked_at": checked if configured else None, "configured": configured, "error": None}
+    meta.update(overrides)
+    return meta
+
+
+def sumas():
+    from road_conditions import segments
+
+    seed = segments.seed()
+    return {"name": seed["name"], "origin": "Sun Peaks", "dest": "the US border", "crossing": "sumas",
+            "crossing_at_end": True}, copy.deepcopy(seed["sections"]), segments.line_of(seed["route"])
+
+
+def pullman(namer=None):
+    from road_conditions import segments
+
+    route = segments.route_from_osrm(load("osrm_pullman.json"))
+    sections = segments.build_sections(route, "Mercer Island", "Pullman", namer=namer)
+    return {"name": "Mercer Island – Pullman", "origin": "Mercer Island", "dest": "Pullman", "crossing": None}, \
+        sections, segments.line_of(route)
+
+
+def roads(sections):
+    return {k for s in sections for sp in s["spans"] for k in sp[2]}
+
+
+def borders(data):
+    out = {}
+    for key, into in (("border.cbp", "US"), ("border.cbsa", "CA")):
+        for r in data[key]["records"]:
+            if r["crossing"] == "sumas":
+                out[into] = r
+    return out
+
+
+def at(minutes):
+    return CAPTURED + timedelta(minutes=minutes)
