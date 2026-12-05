@@ -31,6 +31,8 @@ def _load(name):
 
 
 class _Base(TestCase):
+    client_class = H.AppClient
+
     def setUp(self):
         store._match_cache.clear()
         for p in (mock.patch("bdh_sdk.location.location", return_value=SUN_PEAKS),

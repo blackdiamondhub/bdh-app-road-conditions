@@ -8,6 +8,8 @@ from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
 
+from django.test import Client as _Client
+
 FIX = Path(__file__).resolve().parent / "fixtures"
 # Fixtures were captured 2026-12-05 12:37–12:55 PT (20:37–20:55 UTC).
 CAPTURED = datetime(2026, 12, 5, 20, 40, tzinfo=timezone.utc)
@@ -100,3 +102,18 @@ def borders(data):
 
 def at(minutes):
     return CAPTURED + timedelta(minutes=minutes)
+
+
+def app_url(path="/"):
+    """``path`` under wherever the app's URLs are mounted ("/" here, "/road_conditions/" in the hub)."""
+    from django.urls import reverse
+
+    return reverse("road_conditions_index") + path.lstrip("/")
+
+
+class AppClient(_Client):
+    """A test client whose paths are relative to the app's mount point, so the same
+    tests run under ``tests_settings`` and inside the hub (app CI)."""
+
+    def generic(self, method, path, *args, **kwargs):
+        return super().generic(method, app_url(path), *args, **kwargs)

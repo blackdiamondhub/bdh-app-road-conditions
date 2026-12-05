@@ -1,0 +1,148 @@
+"""The guest page in a real browser on the recorded fixtures (app CI's Selenium job).
+
+Page loads, the direction flips, a row expands, the camera viewer opens and
+Esc closes it with focus back on the thumbnail, nothing overflows from 601 to
+1920 px, and no native dialog is ever called.
+"""
+from __future__ import annotations
+
+import base64
+import os
+import pathlib
+from unittest import mock
+
+from django.contrib.staticfiles.testing import StaticLiveServerTestCase
+from django.test import tag
+from django.urls import reverse
+
+from road_conditions import store
+
+from . import helpers as H
+from .test_views import SUN_PEAKS, _load
+
+SHOTS = os.environ.get("RC_SHOTS")
+# A 1x1 grey PNG stands in for every camera still.
+PIXEL = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNoAAAAggCBd81ytgAAAABJRU5ErkJggg==")
+
+# Records native dialog calls instead of showing them.
+NO_DIALOGS = """
+window.__dialogs = [];
+['alert', 'confirm', 'prompt'].forEach(function (n) {
+  window[n] = function () { window.__dialogs.push(n); return null; };
+});"""
+
+OVERFLOW = """
+const out = [], vw = document.documentElement.clientWidth;
+if (document.documentElement.scrollWidth > vw + 1) out.push('page scrolls sideways: ' + document.documentElement.scrollWidth);
+for (const el of document.querySelectorAll('.rc-banner, .rc-seg, .rc-side > *, .rc-bar, .rc-foot')) {
+  const r = el.getBoundingClientRect();
+  if (r.right > vw + 1) out.push((el.className || el.tagName) + ' ends at ' + Math.round(r.right));
+  if (el.scrollWidth > el.clientWidth + 1) out.push((el.className || el.tagName) + ' overflows by ' + (el.scrollWidth - el.clientWidth));
+}
+return out;"""
+
+
+@tag("selenium")
+class BrowserTests(StaticLiveServerTestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        from selenium import webdriver
+
+        options = webdriver.ChromeOptions()
+        for arg in ("--headless=new", "--no-sandbox", "--disable-dev-shm-usage", "--window-size=1920,1080"):
+            options.add_argument(arg)
+        cls.driver = webdriver.Chrome(options=options)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.driver.quit()
+        super().tearDownClass()
+
+    def setUp(self):
+        from selenium.webdriver.support.ui import WebDriverWait
+
+        store._match_cache.clear()
+        for p in (mock.patch("bdh_sdk.location.location", return_value=SUN_PEAKS),
+                  mock.patch("road_conditions.views._now", return_value=H.CAPTURED),
+                  mock.patch("road_conditions.store.now_utc", return_value=H.CAPTURED),
+                  mock.patch("road_conditions.worker.starting", return_value=False),
+                  mock.patch("road_conditions.worker.refresh_now"),
+                  mock.patch("road_conditions.camproxy.image", return_value=(PIXEL, "image/png", None)),
+                  _load("open")):
+            p.start()
+            self.addCleanup(p.stop)
+        # A live-server test flushes the tables, the seeded trip with them.
+        if not store.trips():
+            store.commit_trip(None, None, store.seed_fields())
+        self.driver.set_window_size(1920, 1080)
+        self.driver.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {"source": NO_DIALOGS})
+        self.wait = WebDriverWait(self.driver, 15)
+
+    def tearDown(self):
+        self.assertEqual(self.driver.execute_script("return window.__dialogs || []"), [], "native dialog used")
+
+    def shot(self, name):
+        if SHOTS:
+            pathlib.Path(SHOTS).mkdir(parents=True, exist_ok=True)
+            self.driver.save_screenshot(str(pathlib.Path(SHOTS) / f"{name}.png"))
+
+    def css(self, selector):
+        return self.driver.find_element("css selector", selector)
+
+    def until(self, cond, what):
+        from selenium.common.exceptions import TimeoutException
+
+        try:
+            return self.wait.until(cond)
+        except TimeoutException:
+            self.shot("failure")
+            body = self.driver.find_element("tag name", "body").text
+            raise AssertionError(f"timed out waiting for {what}; page says:\n{body[:2000]}") from None
+
+    def open_page(self, query=""):
+        self.driver.get(self.live_server_url + reverse("road_conditions_index") + query)
+        self.until(lambda d: d.find_elements("css selector", ".rc-banner"), "the banner")
+
+    def test_page_direction_row_and_camera_viewer(self):
+        d = self.driver
+        self.open_page()
+        self.assertEqual(self.css(".rc-banner").get_attribute("data-rc-state"), "open")
+        self.assertIn("Coquihalla", self.css(".rc-route").text)
+        self.shot("1-page")
+
+        # Flip direction: the other pill becomes pressed and the border stop moves to the other end.
+        pressed = self.css('.rc-dir [aria-pressed="true"]').text
+        self.css('.rc-dir [aria-pressed="false"]').click()
+        self.until(lambda drv: self.css('.rc-dir [aria-pressed="true"]').text != pressed, "the flipped direction")
+        self.assertIn("dir=", d.current_url)
+
+        # A row expands and says so.
+        what = self.css(".rc-seg .rc-what")
+        what.click()
+        self.assertEqual(what.get_attribute("aria-expanded"), "true")
+
+        # The camera viewer opens, Esc closes it and focus returns to the thumbnail.
+        thumb = self.css(".rc-thumb[data-cam]")
+        cam = thumb.get_attribute("data-cam")
+        thumb.click()
+        self.until(lambda drv: self.css("#rc-viewer").is_displayed(), "the camera viewer")
+        self.assertTrue(self.css("#rc-vw-title").text)
+        self.assertEqual(d.switch_to.active_element.get_attribute("class").split()[0], "rc-vw-close")
+        self.shot("2-viewer")
+        d.switch_to.active_element.send_keys("\ue00c")  # Escape
+        self.until(lambda drv: not self.css("#rc-viewer").is_displayed(), "the viewer to close")
+        self.assertEqual(d.switch_to.active_element.get_attribute("data-cam"), cam)
+
+    def test_no_overflow_from_601_to_1920(self):
+        d = self.driver
+        problems = []
+        for width in range(601, 1921, 80):
+            d.set_window_size(width, 1000)
+            self.open_page()
+            problems += [f"{width}px: {p}" for p in d.execute_script(OVERFLOW)]
+        d.set_window_size(1920, 1000)
+        self.open_page()
+        problems += [f"1920px: {p}" for p in d.execute_script(OVERFLOW)]
+        self.assertEqual(problems, [])

@@ -1,0 +1,215 @@
+"""Screenshots and layout checks of the real app (SDK runtime) on builder.mi.
+
+Run in mcr.microsoft.com/playwright/python:v1.49.0-noble with the app wheel, bdh-sdk[runtime]
+and playwright==1.49.0 installed:
+
+    python tools/shoot.py --out /shots [--only NAME ...]
+
+Starts ``tools/serve.py`` for a Sun Peaks hub (metric, BC time) and a Mercer Island
+hub (imperial, two trips), signs every request like the hub, and for each shot
+checks: no sideways overflow, no clipped text (except ``[data-ellipsis]``),
+every visible control at least 48x48, no page errors. Then sweeps 601-1920 px in
+20 px steps (plus each breakpoint +-1) for the page and Settings. Prints one line
+per shot and writes ``report.json`` next to the PNGs; exits 1 on any problem.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.parse
+from pathlib import Path
+
+from bdh_sdk.identity import signed_headers
+
+HERE = Path(__file__).resolve().parent
+PORTS = {"sp": 8811, "mi": 8812}
+ADMIN = {"u": "1", "n": "admin", "staff": True}
+WALL, PHONE = (1920, 1080), (390, 844)
+DESKS = ((1680, 1000), (1440, 900), (1280, 800))
+STATES = ("open", "caution", "closed", "unknown", "stale_border")
+PAGE = "/road_conditions/"
+SETTINGS = "/road_conditions/settings/"
+BREAKS = (600, 601, 760, 761, 1100, 1101)
+
+
+def shots():
+    """(name, hub, size, path, control, full_page, admin, action)."""
+    out = []
+    for state in ("live", *STATES):
+        out.append((f"wall-day-{state}", "sp", WALL, PAGE, {"variant": state, "night": False}, False, False, None))
+        out.append((f"wall-night-{state}", "sp", WALL, PAGE, {"variant": state, "night": True}, False, False, None))
+        for w, h in DESKS:
+            out.append((f"desk{w}-{state}", "sp", (w, h), PAGE, {"variant": state, "night": False}, True, False, None))
+        out.append((f"phone-{state}", "sp", PHONE, PAGE, {"variant": state, "night": False}, True, False, None))
+    for size, tag in ((WALL, "wall-day"), (DESKS[1], "desk1440"), (PHONE, "phone")):
+        out.append((f"{tag}-mi-no_wsdot", "mi", size, PAGE, {"variant": "no_wsdot", "night": False},
+                    size != WALL, False, None))
+        out.append((f"{tag}-mi-live", "mi", size, PAGE, {"variant": "live", "night": False},
+                    size != WALL, False, None))
+    out.append(("wall-day-caution-expanded", "sp", WALL, PAGE, {"variant": "caution", "night": False}, True,
+                False, "expand"))
+    out.append(("wall-day-live-camera", "sp", WALL, PAGE, {"variant": "live", "night": False}, False, False, "camera"))
+    out.append(("phone-live-camera", "sp", PHONE, PAGE, {"variant": "live", "night": False}, False, False, "camera"))
+    for hub in ("sp", "mi"):
+        for size, tag in ((DESKS[1], "1440"), (PHONE, "phone")):
+            out.append((f"settings-{tag}-{hub}", hub, size, SETTINGS, {"variant": "live"}, True, True, None))
+            out.append((f"settings-{tag}-{hub}-new", hub, size, SETTINGS + "?trip=new", {"variant": "live"}, True,
+                        True, None))
+    return out
+
+
+CHECK = """() => {
+  const out = [], vw = document.documentElement.clientWidth;
+  if (document.documentElement.scrollWidth > vw + 1) out.push('page scrolls sideways ' + document.documentElement.scrollWidth);
+  for (const e of document.querySelectorAll('body *')) {
+    const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
+    if (!r.width || cs.visibility === 'hidden' || e.closest('[hidden]')) continue;
+    const id = e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + (typeof e.className === 'string' && e.className ? '.' + e.className.trim().split(/\\s+/).join('.') : '');
+    if (r.right > vw + 1) out.push('overflow ' + id + ' ' + Math.round(r.right));
+    if (e.scrollWidth > e.clientWidth + 1 && e.clientWidth > 0 && cs.overflowX !== 'visible' && cs.overflowX !== 'auto'
+        && cs.overflowX !== 'scroll' && !e.closest('[data-ellipsis]') && cs.textOverflow !== 'ellipsis')
+      out.push('clip ' + id);
+    if (e.matches('button, a[href], [role=button], select, input:not([type=hidden]), summary')
+        && !e.matches('.visually-hidden, [tabindex="-1"]') && (r.height < 47.5 || r.width < 47.5))
+      out.push('small ' + id + ' ' + Math.round(r.width) + 'x' + Math.round(r.height) + ' ' + (e.textContent || '').trim().slice(0, 30));
+  }
+  return [...new Set(out)];
+}"""
+
+
+def write_control(hub, control):
+    Path(f"/tmp/rc-{hub}.json").write_text(json.dumps(control))
+
+
+async def signer(route):
+    req = route.request
+    u = urllib.parse.urlsplit(req.url)
+    if u.hostname != "127.0.0.1":
+        await route.continue_()
+        return
+    path = u.path + (f"?{u.query}" if u.query else "")
+    ident = ADMIN if os.environ.get("RC_SHOOT_ADMIN") == "1" else None
+    headers = dict(req.headers)
+    headers.update(signed_headers("shoot", req.method, path, identity=ident))
+    await route.continue_(headers=headers)
+
+
+async def open_page(browser, hub, size, path, admin):
+    os.environ["RC_SHOOT_ADMIN"] = "1" if admin else "0"
+    ctx = await browser.new_context(viewport={"width": size[0], "height": size[1]}, device_scale_factor=1)
+    await ctx.route("**/*", signer)
+    page = await ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda x: errors.append(str(x)))
+    page.on("console", lambda m: m.type == "error" and errors.append(m.text))
+    page.on("dialog", lambda d: errors.append("native dialog: " + d.type))
+    await page.goto(f"http://127.0.0.1:{PORTS[hub]}{path}")
+    await page.wait_for_load_state("networkidle")
+    await page.wait_for_timeout(400)
+    return ctx, page, errors
+
+
+async def act(page, action):
+    if action == "expand":
+        await page.click(".rc-seg .rc-what >> nth=2")
+    elif action == "camera":
+        await page.click(".rc-thumb[data-cam] >> nth=0")
+        await page.wait_for_timeout(1500)
+    await page.wait_for_timeout(300)
+
+
+async def run(out_dir, only):
+    from playwright.async_api import async_playwright
+
+    report = {"shots": {}, "sweep": {}}
+    bad = 0
+    async with async_playwright() as p:
+        browser = await p.chromium.launch()
+        for name, hub, size, path, control, full, admin, action in shots():
+            if only and name not in only:
+                continue
+            write_control(hub, control)
+            ctx, page, errors = await open_page(browser, hub, size, path, admin)
+            if action:
+                await act(page, action)
+            await page.screenshot(path=str(out_dir / f"{name}.png"), full_page=full)
+            problems = await page.evaluate(CHECK)
+            problems += [f"error {e}" for e in errors]
+            report["shots"][name] = problems
+            bad += bool(problems)
+            print(f"{name:34s} {'OK' if not problems else 'PROBLEMS'}", *("\n    " + x for x in problems[:20]))
+            await ctx.close()
+        if not only:
+            widths = sorted(set(range(601, 1921, 20)) | {b + d for b in BREAKS for d in (-1, 0, 1)} | {1920})
+            for label, hub, path, control, admin in (
+                    ("page-open", "sp", PAGE, {"variant": "open", "night": False}, False),
+                    ("page-closed", "sp", PAGE, {"variant": "closed", "night": False}, False),
+                    ("page-mi-no_wsdot", "mi", PAGE, {"variant": "no_wsdot", "night": False}, False),
+                    ("settings-sp", "sp", SETTINGS, {"variant": "live"}, True),
+                    ("settings-mi-new", "mi", SETTINGS + "?trip=new", {"variant": "live"}, True)):
+                write_control(hub, control)
+                ctx, page, errors = await open_page(browser, hub, (1920, 1000), path, admin)
+                fails = {}
+                for w in widths:
+                    if w < 601:
+                        continue
+                    await page.set_viewport_size({"width": w, "height": 1000})
+                    await page.wait_for_timeout(60)
+                    problems = [x for x in await page.evaluate(CHECK) if not x.startswith("small ")]
+                    if problems:
+                        fails[w] = problems[:5]
+                report["sweep"][label] = {"widths": len([w for w in widths if w >= 601]), "failures": fails}
+                bad += bool(fails)
+                print(f"sweep {label:24s} {len(widths)} widths, {len(fails)} with problems",
+                      *(f"\n    {w}: {v}" for w, v in list(fails.items())[:6]))
+                await ctx.close()
+        await browser.close()
+    (out_dir / "report.json").write_text(json.dumps(report, indent=1))
+    return bad
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", default="shots")
+    ap.add_argument("--only", nargs="*")
+    args = ap.parse_args()
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    procs = []
+    for hub, port in PORTS.items():
+        write_control(hub, {"variant": "live"})
+        procs.append(subprocess.Popen([sys.executable, str(HERE / "serve.py"), "--hub", hub, "--port", str(port),
+                                       "--control", f"/tmp/rc-{hub}.json"]))
+    try:
+        _wait_ready()
+        # Give live mode its first poll of every feed (the chargers list is the slow one).
+        time.sleep(int(os.environ.get("RC_WARMUP", "60")))
+        bad = asyncio.run(run(out_dir, args.only))
+    finally:
+        for proc in procs:
+            proc.terminate()
+    sys.exit(1 if bad else 0)
+
+
+def _wait_ready():
+    import urllib.request
+
+    deadline = time.time() + 60
+    for port in PORTS.values():
+        while True:
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/_bdh/health", timeout=2)
+                break
+            except Exception:  # noqa: BLE001 - not up yet
+                if time.time() > deadline:
+                    raise SystemExit(f"serve.py on {port} didn't start")
+                time.sleep(1)
+
+
+if __name__ == "__main__":
+    main()

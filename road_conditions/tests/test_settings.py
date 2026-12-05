@@ -10,7 +10,7 @@ from unittest import mock
 from zoneinfo import ZoneInfo
 
 import requests
-from django.test import Client, RequestFactory, TestCase
+from django.test import RequestFactory, TestCase
 
 from road_conditions import routing, settings_views, store
 from road_conditions.models import ProviderCheck, RouteDraft, Trip
@@ -54,6 +54,8 @@ def _guest():
 
 
 class _Base(TestCase):
+    client_class = H.AppClient
+
     def setUp(self):
         store._match_cache.clear()
         store.forget_secret_cache()
@@ -117,7 +119,11 @@ class AccessTests(_Base):
     def test_real_admin_identity_passes(self):
         req = RequestFactory().get("/settings/")
         req.user = SimpleNamespace(is_authenticated=True, is_active=True, is_staff=True)
-        self.assertEqual(settings_views.settings_page(req).status_code, 200)
+        self.assertTrue(settings_views.is_admin(req))
+        req.user = _guest()
+        self.assertFalse(settings_views.is_admin(req))
+        req.user = SimpleNamespace(is_authenticated=True, is_active=False, is_staff=True)
+        self.assertFalse(settings_views.is_admin(req))
 
     def test_mutations_refuse_get(self):
         self.admin()
@@ -127,7 +133,7 @@ class AccessTests(_Base):
 
     def test_missing_csrf_is_refused(self):
         self.admin()
-        strict = Client(enforce_csrf_checks=True)
+        strict = H.AppClient(enforce_csrf_checks=True)
         body = {"trip_id": self.sumas.pk, "revision": self.sumas.revision, "name": "Changed"}
         for url in MUTATIONS:
             with self.subTest(url):
@@ -154,7 +160,8 @@ class PageTests(_Base):
 
     def test_extends_the_sdk_settings_shell(self):
         html = self.html()
-        self.assertIn("hst hst-embedded", html)
+        # The SDK's settings shell (the hub's own when the tests run inside the hub).
+        self.assertIn('class="hst', html)
         self.assertIn("<h2>Road Conditions</h2>", html)
         self.assertIn("road_conditions/settings.css", html)
 
