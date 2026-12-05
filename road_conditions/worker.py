@@ -32,6 +32,7 @@ TICK = 15                 # seconds between due checks
 POOL = 4
 CAM_SWEEP = 3600
 
+SCHEMA_POLL = 1.0
 _wake = threading.Event()
 _start_lock = threading.Lock()
 _started_at = None
@@ -107,7 +108,32 @@ def wait_for(keys, timeout):
         return _done.wait_for(lambda: all(_completed.get(k, 0) > seen[k] for k in keys), timeout)
 
 
+def schema_ready():
+    """True once this app's migrations are applied.
+
+    The runtime starts the app (and so this poller) before it runs ``migrate``;
+    a tick before that finds no tables.
+    """
+    from django.db import connection
+    from django.db.migrations.executor import MigrationExecutor
+
+    try:
+        ex = MigrationExecutor(connection)
+        targets = [n for n in ex.loader.graph.leaf_nodes() if n[0] == "road_conditions"]
+        return not ex.migration_plan(targets)
+    except Exception:  # noqa: BLE001 - the database isn't there yet either
+        return False
+
+
+def wait_for_schema(sleep=time.sleep, ready=None):
+    ready = ready or schema_ready
+    while not ready():
+        close_old_connections()
+        sleep(SCHEMA_POLL)
+
+
 def _loop():
+    wait_for_schema()
     last_sweep = 0.0
     while True:
         _wake.clear()

@@ -204,6 +204,15 @@ class WorkerTests(TestCase):
         with mock.patch.dict("os.environ", {"BDH_ROAD_CONDITIONS_WORKER": "0"}):
             self.assertFalse(worker.should_start(["/x/bdh_sdk/runtime/__main__.py"]))
 
+    def test_poller_waits_for_migrations(self):
+        # The runtime starts the app before it migrates: the first tick must not hit missing tables.
+        self.assertTrue(worker.schema_ready())
+        answers, naps = iter([False, False, True]), []
+        worker.wait_for_schema(sleep=naps.append, ready=lambda: next(answers))
+        self.assertEqual(naps, [worker.SCHEMA_POLL] * 2)
+        with mock.patch("django.db.migrations.executor.MigrationExecutor.migration_plan", return_value=[("x", 0)]):
+            self.assertFalse(worker.schema_ready())
+
     def test_failure_backs_off_and_keeps_last_good(self):
         store.save_snapshot("border.cbp", {"records": ["good"]}, CAPTURED, 1, None)
 

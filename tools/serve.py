@@ -52,6 +52,7 @@ def main():
     from django.core.management import call_command
 
     call_command("migrate", interactive=False, verbosity=0)
+    call_command("collectstatic", interactive=False, verbosity=0)  # the image build does this
 
     from road_conditions import store, views
     from road_conditions.tests import helpers as H
