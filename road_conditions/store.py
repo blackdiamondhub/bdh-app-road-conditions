@@ -1,0 +1,363 @@
+"""Trips, the corridor revision and feed snapshots in SQLite, plus the page/voice pipeline.
+
+Rules the reviewer asked to be checkable here:
+
+* A refresh reads the corridor revision and bbox together (one row) at fetch
+  start and stores both with its snapshot. :func:`save_snapshot` never lets
+  an older corridor's result replace a newer one, and :func:`load_feeds`
+  ignores a corridor-bound snapshot whose revision isn't current.
+* Trip edits go through :func:`commit_trip` / :func:`delete_trip`, which bump
+  the trip revision with ``UPDATE … WHERE revision = base`` and the corridor
+  revision in the same transaction.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import threading
+import zlib
+from datetime import datetime, timezone
+from functools import lru_cache
+
+from django.db import transaction
+from django.db.models import F
+
+from . import match, segments, state, text
+from .geo import Line, decode_polyline, haversine
+from .models import Corridor, FeedSnapshot, ProviderCheck, Trip
+from .providers import FEEDS, REGIONS, border
+
+log = logging.getLogger(__name__)
+
+APP_ID = "road_conditions"
+WSDOT_SECRET = "wsdot_access_code"
+CORRIDOR_PAD = 10_000            # metres around every trip's route
+SECRET_TTL = 60                  # seconds a "WSDOT set up?" answer is reused
+
+
+class StaleRevision(Exception):
+    """The trip changed (or went away) since the editor loaded it."""
+
+
+def now_utc():
+    return datetime.now(timezone.utc)
+
+
+# ── trips ──
+
+def trips():
+    return list(Trip.objects.all())
+
+
+def get_trip(trip_id):
+    return Trip.objects.filter(pk=trip_id).first()
+
+
+@lru_cache(maxsize=32)
+def _line(trip_id, revision, polyline):
+    return Line(decode_polyline(polyline))
+
+
+def line_of(trip):
+    return _line(trip.pk, trip.revision, trip.route["polyline"])
+
+
+def crossing(key):
+    if not key:
+        return None
+    return next((c for c in border.crossings() if c["id"] == key), None)
+
+
+def _end_name(trip, end, region_other):
+    """How a crossing end is spoken: "the US border" leaving Canada, "the Canadian border" leaving the US."""
+    label = trip.dest_label if end == "dest" else trip.origin_label
+    if not trip.crossing or trip.route.get("crossing_at_end", True) != (end == "dest"):
+        return label
+    return "the US border" if region_other == "BC" else "the Canadian border"
+
+
+def trip_dict(trip):
+    """The small dict ``state`` and ``voice`` take."""
+    secs = trip.sections
+    first, last = (secs[0]["region"], secs[-1]["region"]) if secs else (None, None)
+    return {
+        "id": trip.pk, "name": trip.name,
+        "origin": _end_name(trip, "origin", last), "dest": _end_name(trip, "dest", first),
+        "origin_label": trip.origin_label, "dest_label": trip.dest_label,
+        "crossing": trip.crossing or None, "crossing_at_end": trip.route.get("crossing_at_end", True),
+    }
+
+
+def default_direction(trip, where=None):
+    """Away from the trip end nearer the hub (from Sun Peaks: to the border; from Mercer Island: to Sun Peaks)."""
+    if where is None:
+        from bdh_sdk import location
+
+        where = location.location()
+    if where is None or not getattr(where, "has_coordinates", False):
+        return "fwd"
+    to_origin = haversine(where.latitude, where.longitude, trip.origin_lat, trip.origin_lon)
+    to_dest = haversine(where.latitude, where.longitude, trip.dest_lat, trip.dest_lon)
+    return "rev" if to_dest < to_origin else "fwd"
+
+
+# ── corridor ──
+
+def _corridor_bbox(lines):
+    boxes = [ln.padded_bbox(CORRIDOR_PAD) for ln in lines]
+    if not boxes:
+        return None
+    return [round(min(b[0] for b in boxes), 4), round(min(b[1] for b in boxes), 4),
+            round(max(b[2] for b in boxes), 4), round(max(b[3] for b in boxes), 4)]
+
+
+def corridor():
+    """``(rev, bbox)`` from one committed row."""
+    row = Corridor.objects.filter(pk=1).values_list("rev", "bbox").first()
+    if row is None:
+        return 0, None
+    return row[0], tuple(row[1]) if row[1] else None
+
+
+def _bump_corridor():
+    """Inside a transaction: recompute the bbox from the stored trips and bump the revision."""
+    bbox = _corridor_bbox([line_of(t) for t in Trip.objects.all()])
+    updated = Corridor.objects.filter(pk=1).update(rev=F("rev") + 1, bbox=bbox)
+    if not updated:
+        Corridor.objects.create(pk=1, rev=1, bbox=bbox)
+
+
+def commit_trip(trip_id, base_revision, fields):
+    """Create (``trip_id`` None) or update a trip with its route and sections in one transaction.
+
+    An update only lands when the stored revision still equals
+    ``base_revision``; otherwise :class:`StaleRevision` and nothing changes.
+    """
+    with transaction.atomic():
+        if trip_id is None:
+            trip = Trip.objects.create(revision=1, **fields)
+        else:
+            n = Trip.objects.filter(pk=trip_id, revision=base_revision).update(
+                revision=F("revision") + 1, **fields)
+            if n != 1:
+                raise StaleRevision()
+            trip = Trip.objects.get(pk=trip_id)
+        if fields.get("shown_first"):
+            Trip.objects.exclude(pk=trip.pk).filter(shown_first=True).update(
+                shown_first=False, revision=F("revision") + 1)
+        _bump_corridor()
+    _changed()
+    return trip
+
+
+def delete_trip(trip_id, base_revision):
+    with transaction.atomic():
+        n, _ = Trip.objects.filter(pk=trip_id, revision=base_revision).delete()
+        if n != 1:
+            raise StaleRevision()
+        if not Trip.objects.filter(shown_first=True).exists():
+            first = Trip.objects.order_by("position", "id").first()
+            if first:
+                Trip.objects.filter(pk=first.pk).update(shown_first=True, revision=F("revision") + 1)
+        _bump_corridor()
+    _changed()
+
+
+def reorder(ids_with_revisions):
+    """``[(id, revision), ...]`` in the new order; any stale revision refuses the whole move."""
+    with transaction.atomic():
+        for pos, (tid, rev) in enumerate(ids_with_revisions):
+            if Trip.objects.filter(pk=tid, revision=rev).update(position=pos, revision=F("revision") + 1) != 1:
+                raise StaleRevision()
+    _changed()
+
+
+def _changed():
+    from . import worker
+
+    _match_cache.clear()
+    worker.refresh_now(corridor_only=True)
+
+
+# ── snapshots ──
+
+_snap_cache: dict = {}      # key → (checked_at, rev, data)
+_snap_lock = threading.Lock()
+
+
+def _pack(data):
+    return zlib.compress(json.dumps(data, separators=(",", ":")).encode("utf-8"), 6)
+
+
+def _unpack(blob):
+    return json.loads(zlib.decompress(bytes(blob)).decode("utf-8"))
+
+
+def save_snapshot(key, data, checked_at, rev, bbox):
+    """Store a complete read made against corridor ``rev``. False when a newer one is already stored."""
+    blob = _pack(data)
+    with transaction.atomic():
+        old = FeedSnapshot.objects.filter(key=key).values_list("corridor_rev", "checked_at").first()
+        if old and (old[0] > rev or (old[0] == rev and old[1] >= checked_at)):
+            return False
+        FeedSnapshot.objects.update_or_create(key=key, defaults={
+            "checked_at": checked_at, "corridor_rev": rev, "bbox": list(bbox) if bbox else None,
+            "payload": blob, "size": len(blob)})
+    with _snap_lock:
+        _snap_cache[key] = (checked_at, rev, data)
+    return True
+
+
+def _snapshot(key):
+    row = FeedSnapshot.objects.filter(key=key).values_list("checked_at", "corridor_rev").first()
+    if row is None:
+        return None
+    with _snap_lock:
+        hit = _snap_cache.get(key)
+    if hit and hit[0] == row[0] and hit[1] == row[1]:
+        return hit
+    blob = FeedSnapshot.objects.filter(key=key).values_list("payload", flat=True).first()
+    try:
+        data = _unpack(blob)
+    except (ValueError, zlib.error):
+        log.error("snapshot %s unreadable", key)
+        return None
+    with _snap_lock:
+        _snap_cache[key] = (row[0], row[1], data)
+    return row[0], row[1], data
+
+
+_secret_cache = {"at": 0.0, "value": None}
+
+
+def wsdot_code(refresh=False):
+    """The WSDOT access code from the app vault ("" when unset). Never logged."""
+    import time
+
+    from bdh_sdk import secrets
+
+    if refresh or time.monotonic() - _secret_cache["at"] > SECRET_TTL:
+        try:
+            value = secrets.get(WSDOT_SECRET, "", app=APP_ID) or ""
+        except Exception as exc:  # noqa: BLE001 - the vault being down mustn't break the page
+            log.error("vault read failed (%s)", type(exc).__name__)
+            value = _secret_cache["value"] or ""
+        _secret_cache.update(at=time.monotonic(), value=value)
+    return _secret_cache["value"] or ""
+
+
+def forget_secret_cache():
+    _secret_cache.update(at=0.0, value=None)
+
+
+def load_feeds():
+    """``(data, meta, outdated)`` for ``state``: current snapshots only.
+
+    A corridor-bound snapshot from an older corridor revision counts as
+    missing (its sections show Checking) and is listed in ``outdated``.
+    """
+    rev, _ = corridor()
+    have_code = bool(wsdot_code())
+    checks = {c.key: c for c in ProviderCheck.objects.all()}
+    data, meta, outdated = {}, {}, []
+    for key, f in FEEDS.items():
+        configured = have_code or not f.needs_key
+        snap = _snapshot(key) if configured else None
+        if snap and f.corridor and snap[1] != rev:
+            outdated.append(key)
+            snap = None
+        chk = checks.get(key)
+        data[key] = snap[2] if snap else {"records": []}
+        meta[key] = {"checked_at": snap[0] if snap else None, "configured": configured,
+                     "error": chk.error if chk and not chk.ok else None}
+    return data, meta, outdated
+
+
+# ── the pipeline ──
+
+_match_cache: dict = {}
+
+
+def _version(meta):
+    return tuple(sorted((k, v["checked_at"].isoformat() if v["checked_at"] else "") for k, v in meta.items()))
+
+
+def matched(trip, data, meta):
+    key = (trip.pk, trip.revision, _version(meta))
+    hit = _match_cache.get(key)
+    if hit is None:
+        secs = trip.sections
+        roads = {k for s in secs for sp in s["spans"] for k in sp[2]}
+        hit = match.match_trip(roads, secs, line_of(trip), data)
+        if len(_match_cache) > 16:
+            _match_cache.clear()
+        _match_cache[key] = hit
+    return hit
+
+
+def borders_for(trip, data):
+    out = {}
+    if not trip.crossing:
+        return out
+    for key, into in (("border.cbp", "US"), ("border.cbsa", "CA")):
+        out[into] = next((r for r in data.get(key, {}).get("records", []) if r.get("crossing") == trip.crossing),
+                         None)
+    return out
+
+
+def fmt():
+    from bdh_sdk import location, units
+
+    return text.Fmt(units.system() == units.IMPERIAL, location.tzinfo())
+
+
+def trip_state(trip, direction, now=None, loaded=None):
+    """Everything the page, fragment and voice need for one trip and direction."""
+    from . import worker
+
+    now = now or now_utc()
+    data, meta, outdated = loaded or load_feeds()
+    if outdated:
+        worker.refresh_now(corridor_only=True)
+    m = matched(trip, data, meta)
+    starting = bool(outdated) or worker.starting(now)
+    st = state.evaluate(trip_dict(trip), trip.sections, m, meta, direction, now, fmt(),
+                        borders_for(trip, data) if trip.crossing else None, starting=starting)
+    st["matched"] = m
+    st["meta"] = meta
+    return st
+
+
+def regions_needing_setup(trip):
+    """Provider names this trip needs but which aren't configured ("WSDOT")."""
+    have_code = bool(wsdot_code())
+    out = []
+    for s in trip.sections:
+        cfg = REGIONS.get(s["region"])
+        if cfg and cfg.get("needs_key") and not have_code and cfg["provider"] not in out:
+            out.append(cfg["provider"])
+    return out
+
+
+def camera(cam_id):
+    """The matched camera record ``cam_id`` on any current trip, else None (the proxy's allowlist)."""
+    data, meta, _ = load_feeds()
+    for t in trips():
+        for sec in matched(t, data, meta)["sections"].values():
+            for cam in sec["cameras"]:
+                if cam["id"] == cam_id:
+                    return cam
+    return None
+
+
+def seed_fields():
+    """The bundled Sun Peaks ↔ Sumas trip (no routing call)."""
+    seed = segments.seed()
+    route = dict(seed["route"], crossing_at_end=True)
+    return {
+        "name": seed["name"], "origin_label": seed["origin"]["name"], "origin_lat": seed["origin"]["lat"],
+        "origin_lon": seed["origin"]["lon"], "dest_label": seed["dest"]["name"],
+        "dest_lat": seed["dest"]["lat"], "dest_lon": seed["dest"]["lon"], "crossing": seed["crossing"] or "",
+        "shown_first": True, "position": 0, "route": route, "sections": seed["sections"],
+        "route_source": "bundled", "built_at": now_utc(),
+    }

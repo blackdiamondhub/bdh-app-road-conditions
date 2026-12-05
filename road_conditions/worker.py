@@ -1,5 +1,193 @@
-"""Feed poller. Filled in with the store (commit 5); a no-op until then."""
+"""The feed poller: one thread per app process, started from ``apps.ready``.
+
+Each feed is read on its own interval (``Feed.interval_s``) through a small
+pool. A per-feed lock means a slow read is never overlapped by the next one
+(a due feed that is still running is skipped). Failures back off 5 → 10 → 15
+minutes or honour ``Retry-After``; the last good snapshot stays in place.
+
+A refresh reads the corridor revision and bbox together at fetch start and
+stores them with the result, so a read that straddles a trip edit can't
+become current for the new corridor (see ``store``).
+"""
+from __future__ import annotations
+
+import logging
+import os
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+
+from django.db import close_old_connections
+
+from . import state, store
+from .models import ProviderCheck
+from .providers import FEEDS, FetchContext, Http, ProviderError
+from .providers.base import backoff
+
+log = logging.getLogger(__name__)
+
+TICK = 15                 # seconds between due checks
+POOL = 4
+CAM_SWEEP = 3600
+
+_wake = threading.Event()
+_start_lock = threading.Lock()
+_started_at = None
+_feed_locks = {key: threading.Lock() for key in FEEDS}
+_done = threading.Condition()
+_completed = {}           # feed key → count of finished reads (ok or not)
+_force = set()
+_force_lock = threading.Lock()
+_pool = None
+_http = None
+
+
+def should_start(argv=None):
+    if os.environ.get("BDH_ROAD_CONDITIONS_WORKER", "").lower() in ("0", "false", "off"):
+        return False
+    argv = sys.argv if argv is None else argv
+    if not argv:
+        return False
+    parts = argv[0].replace("\\", "/").split("/")
+    if parts[-3:] == ["bdh_sdk", "runtime", "__main__.py"]:
+        return True
+    if "daphne" in os.path.basename(argv[0]):
+        return True
+    return (len(argv) > 1 and argv[1] == "runserver"
+            and (os.environ.get("RUN_MAIN") == "true" or "--noreload" in argv))
 
 
 def maybe_start():
+    if should_start():
+        start()
+        return True
     return False
+
+
+def start():
+    global _started_at, _pool, _http
+    with _start_lock:
+        if _started_at is not None:
+            return
+        _started_at = datetime.now(timezone.utc)
+        _pool = ThreadPoolExecutor(POOL, thread_name_prefix="rc-feed")
+        _http = Http()
+    threading.Thread(target=_loop, name="rc-poller", daemon=True).start()
+
+
+def running():
+    return _started_at is not None
+
+
+def starting(now):
+    """True for the first minute after start while no events read has finished."""
+    return (_started_at is not None and now - _started_at < state.CHECKING_FOR
+            and not any(_completed.get(k) for k in ("drivebc.events", "wsdot.alerts")))
+
+
+def refresh_now(keys=None, corridor_only=False):
+    """Make feeds due now (all, ``keys``, or every corridor-bound feed) and wake the poller."""
+    if keys is None:
+        keys = [k for k, f in FEEDS.items() if f.corridor or not corridor_only]
+    with _force_lock:
+        _force.update(keys)
+    _wake.set()
+
+
+def wait_for(keys, timeout):
+    """Block up to ``timeout`` s until every feed in ``keys`` finishes a read started after this call."""
+    if not running() or timeout <= 0:
+        return False
+    with _done:
+        seen = {k: _completed.get(k, 0) for k in keys}
+    refresh_now(keys)
+    with _done:
+        return _done.wait_for(lambda: all(_completed.get(k, 0) > seen[k] for k in keys), timeout)
+
+
+def _loop():
+    last_sweep = 0.0
+    while True:
+        _wake.clear()
+        try:
+            _tick()
+            if time.monotonic() - last_sweep > CAM_SWEEP:
+                last_sweep = time.monotonic()
+                from . import camproxy
+
+                camproxy.sweep()
+        except Exception as exc:  # noqa: BLE001 - the poller must survive anything
+            log.error("poller tick failed (%s)", type(exc).__name__)
+        finally:
+            close_old_connections()
+        _wake.wait(TICK)
+
+
+def _tick():
+    now = datetime.now(timezone.utc)
+    have_code = bool(store.wsdot_code())
+    with _force_lock:
+        forced = set(_force)
+        _force.clear()
+    due = dict(ProviderCheck.objects.values_list("key", "next_at"))
+    for key, f in FEEDS.items():
+        if f.needs_key and not have_code:
+            continue
+        next_at = due.get(key)
+        if key in forced or next_at is None or next_at <= now:
+            if _feed_locks[key].acquire(blocking=False):
+                _pool.submit(_run, key)
+
+
+def _run(key):
+    try:
+        run_feed(key, _http)
+    except Exception as exc:  # noqa: BLE001
+        log.error("%s: read failed (%s)", key, type(exc).__name__)
+    finally:
+        _feed_locks[key].release()
+        close_old_connections()
+        with _done:
+            _completed[key] = _completed.get(key, 0) + 1
+            _done.notify_all()
+
+
+def run_feed(key, http, now=None):
+    """Read one feed and store it. Returns True when a snapshot was stored."""
+    f = FEEDS[key]
+    rev, bbox = store.corridor()                  # one committed row: revision and bbox together
+    started = now or datetime.now(timezone.utc)
+    secrets = {}
+    if f.needs_key:
+        code = store.wsdot_code()
+        if not code:
+            return False
+        secrets[f.needs_key] = code
+    ctx = FetchContext(bbox=bbox if f.corridor else None, secrets=secrets, http=http, now=started)
+    try:
+        data = f.fetch(ctx)
+    except ProviderError as exc:
+        _failed(key, exc.reason, exc.retry_after)
+        return False
+    except Exception as exc:  # noqa: BLE001 - a parser bug is a failed read, never a crash
+        _failed(key, f"{type(exc).__name__} in the parser", None)
+        return False
+    stored = store.save_snapshot(key, data, started, rev, bbox if f.corridor else None)
+    ProviderCheck.objects.update_or_create(key=key, defaults={
+        "checked_at": started, "ok": True, "error": "", "failures": 0,
+        "next_at": started + timedelta(seconds=f.interval_s)})
+    return stored
+
+
+def _failed(key, reason, retry_after):
+    now = datetime.now(timezone.utc)
+    chk, _ = ProviderCheck.objects.get_or_create(key=key)
+    chk.failures += 1
+    chk.ok = False
+    chk.checked_at = now
+    chk.error = reason[:120]
+    chk.next_at = now + timedelta(seconds=backoff(chk.failures, retry_after))
+    chk.save()
+    log.warning("%s: %s (retry in %ds)", key, chk.error, (chk.next_at - now).total_seconds())
