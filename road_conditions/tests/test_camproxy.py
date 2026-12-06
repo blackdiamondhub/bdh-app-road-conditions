@@ -345,13 +345,15 @@ class VersionTests(TestCase):
 
     def test_view_404s_and_labels_the_time(self):
         from django.test import Client
+        from django.urls import reverse
+        url = reverse("road_conditions_cam", args=["drivebc:1"])   # the hub mounts the app under a prefix
         img = jpeg(640, 480)
         camproxy.image(self.old, CAPTURED, resolve=PUBLIC, opener=opener(FakeResp(img)))
         with mock.patch("road_conditions.store.camera", return_value=self.new), \
                 mock.patch("road_conditions.camproxy.download", side_effect=Rejected("HTTP 503")):
             c = Client()
-            self.assertEqual(c.get(f"/cam/drivebc:1?v={camproxy.version(self.new)}").status_code, 404)
-            resp = c.get(f"/cam/drivebc:1?v={camproxy.version(self.old)}")
+            self.assertEqual(c.get(f"{url}?v={camproxy.version(self.new)}").status_code, 404)
+            resp = c.get(f"{url}?v={camproxy.version(self.old)}")
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp["X-Image-Time"], "2026-12-05T20:35:00+00:00")
 

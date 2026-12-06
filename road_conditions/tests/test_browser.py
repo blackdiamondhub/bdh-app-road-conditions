@@ -161,7 +161,7 @@ class BrowserTests(StaticLiveServerTestCase):
         # Move the page clock past the expiry, as if the hub had stopped answering for 31 minutes.
         d.execute_script("document.getElementById('rc-meta').dataset.now = String(arguments[0]);"
                          "document.querySelectorAll('[data-expires]').forEach(function (e) {"
-                         "  e.dataset.expires = String(Date.now() - 1000); });"
+                         "  e.dataset.expires = String(Date.now() - 600000); });"
                          "document.dispatchEvent(new Event('visibilitychange'));", expires + 60_000)
         self.until(lambda drv: self.css(".rc-banner").get_attribute("data-rc-state") == "unknown", "the banner to expire")
         self.assertIn("Not updating", self.css(".rc-banner").text)
