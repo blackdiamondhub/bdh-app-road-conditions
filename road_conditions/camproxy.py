@@ -216,13 +216,23 @@ def proxy_for(host, env=None):
     if "://" not in url:
         url = "http://" + url
     parts = urlsplit(url)
+    try:
+        port = parts.port or 3128
+    except ValueError:
+        raise Rejected("unsupported proxy") from None
     if parts.scheme != "http" or not parts.hostname:
         raise Rejected("unsupported proxy")
+    # The supervisor hands apps a numeric proxy address. A name would need a lookup that no
+    # deadline can interrupt (and the app may have no DNS), so it is refused, not resolved.
+    try:
+        proxy_ip = ipaddress.ip_address(parts.hostname)
+    except ValueError:
+        raise Rejected("proxy must be an IP address") from None
     auth = None
     if parts.username:
         raw = f"{unquote(parts.username)}:{unquote(parts.password or '')}"
         auth = "Basic " + base64.b64encode(raw.encode()).decode()
-    return Proxy(parts.hostname, parts.port or 3128, auth)
+    return Proxy(str(proxy_ip), port, auth)
 
 
 def _bypass(host, no_proxy):
@@ -237,10 +247,14 @@ MAX_PROXY_HEADER = 8192
 
 def _connect_tunnel(proxy, host, left, on_socket):
     """A socket to ``host:443`` tunnelled through ``proxy`` (HTTP CONNECT), not yet TLS."""
-    sock = socket.create_connection((proxy.host, proxy.port), timeout=min(CONNECT_TIMEOUT, left()))
+    # One numeric address, one attempt, no name lookup: the connect can't outlive the deadline.
+    family = socket.AF_INET6 if ipaddress.ip_address(proxy.host).version == 6 else socket.AF_INET
+    sock = socket.socket(family, socket.SOCK_STREAM)
     if on_socket:
         on_socket(sock)
     try:
+        sock.settimeout(min(CONNECT_TIMEOUT, left()))
+        sock.connect((proxy.host, proxy.port))
         lines = [f"CONNECT {host}:443 HTTP/1.1", f"Host: {host}:443", f"User-Agent: {USER_AGENT}"]
         if proxy.auth:
             lines.append(f"Proxy-Authorization: {proxy.auth}")
@@ -360,7 +374,7 @@ def download(url, resolve=socket.getaddrinfo, opener=tls_opener, clock=time.mono
         except ProxyRefused as exc:
             raise Rejected(f"proxy refused {exc}") from None
         except (OSError, ssl.SSLError, http.client.HTTPException) as exc:
-            raise Rejected("too slow" if dog.fired else type(exc).__name__) from None
+            raise Rejected("too slow" if dog.fired or clock() >= deadline else type(exc).__name__) from None
         if resp.status != 200:
             raise Rejected(f"HTTP {resp.status}")       # 3xx included: no redirects
         declared = (resp.getheader("Content-Type") or "").split(";")[0].strip().lower()
@@ -381,7 +395,7 @@ def download(url, resolve=socket.getaddrinfo, opener=tls_opener, clock=time.mono
             try:
                 chunk = read(65536)
             except (OSError, ValueError, http.client.HTTPException) as exc:
-                raise Rejected("too slow" if dog.fired else type(exc).__name__) from None
+                raise Rejected("too slow" if dog.fired or clock() >= deadline else type(exc).__name__) from None
             if not chunk:
                 break
             size += len(chunk)

@@ -12,10 +12,12 @@ leaf for www.drivebc.ca signed by it.
 """
 from __future__ import annotations
 
+import os
 import socket
 import ssl
 import tempfile
 import threading
+import time
 from pathlib import Path
 from unittest import mock
 
@@ -44,24 +46,31 @@ def no_dns(host, *args, **kw):
 
 
 class _Server:
-    """A listening socket on 127.0.0.1 with one thread per connection."""
+    """A listening socket on 127.0.0.1 with one thread per connection; ``close`` stops and joins them all."""
 
     def __init__(self, handle):
-        self.handle, self.accepted = handle, 0
+        self.handle, self.accepted, self.threads = handle, 0, []
+        self.stop = threading.Event()
         self.sock = socket.socket()
         self.sock.bind(("127.0.0.1", 0))
         self.sock.listen(8)
+        self.sock.settimeout(0.05)  # so the accept loop sees ``stop`` (closing doesn't wake accept on Linux)
         self.port = self.sock.getsockname()[1]
-        threading.Thread(target=self._loop, daemon=True).start()
+        self.thread = threading.Thread(target=self._loop, daemon=True)
+        self.thread.start()
 
     def _loop(self):
-        while True:
+        while not self.stop.is_set():
             try:
                 conn, _ = self.sock.accept()
+            except socket.timeout:
+                continue
             except OSError:
                 return
             self.accepted += 1
-            threading.Thread(target=self._one, args=(conn,), daemon=True).start()
+            t = threading.Thread(target=self._one, args=(conn,), daemon=True)
+            self.threads.append(t)
+            t.start()
 
     def _one(self, conn):
         try:
@@ -73,7 +82,14 @@ class _Server:
             conn.close()
 
     def close(self):
+        self.stop.set()
+        self.thread.join(2)
         self.sock.close()
+        for t in self.threads:
+            t.join(6)
+
+    def alive(self):
+        return [t for t in [self.thread, *self.threads] if t.is_alive()]
 
 
 def _read_head(conn):
@@ -152,26 +168,34 @@ class ConnectProxy(_Server):
         up.close()
 
 
-def test_ctx():
-    """Full verification (chain + host name) against the test CA instead of the system store."""
-    ctx = ssl.create_default_context(cafile=str(CA))
-    assert ctx.verify_mode == ssl.CERT_REQUIRED and ctx.check_hostname
-    return ctx
-
-
 class ProxyTunnelTests(TestCase):
+    """The shipping SSL context throughout: the test CA is trusted only through SSL_CERT_FILE."""
+
     def setUp(self):
-        self.origin = Origin()
-        self.proxy = ConnectProxy(self.origin.port)
-        self.addCleanup(self.origin.close)
-        self.addCleanup(self.proxy.close)
+        self.servers = []
+        self.origin = self.server(Origin())
+        self.proxy = self.server(ConnectProxy(self.origin.port))
         env = {"HTTPS_PROXY": f"http://127.0.0.1:{self.proxy.port}", "HTTP_PROXY": f"http://127.0.0.1:{self.proxy.port}",
-               "NO_PROXY": "127.0.0.1,localhost"}
+               "NO_PROXY": "127.0.0.1,localhost", "SSL_CERT_FILE": str(CA), "SSL_CERT_DIR": str(FIX / "no-such-dir")}
         for p in (mock.patch.dict("os.environ", env),
-                  mock.patch("socket.getaddrinfo", side_effect=no_dns),
-                  mock.patch.object(camproxy, "_tls_context", test_ctx)):
+                  mock.patch("socket.getaddrinfo", side_effect=no_dns)):
             p.start()
             self.addCleanup(p.stop)
+
+    def server(self, srv):
+        self.servers.append(srv)
+        return srv
+
+    def tearDown(self):
+        # Every listener and connection thread must be gone: cleanup is part of what's tested.
+        for srv in self.servers:
+            srv.close()
+        self.assertEqual([t for srv in self.servers for t in srv.alive()], [], "test server threads left running")
+
+    def test_shipping_context_verifies(self):
+        ctx = camproxy._tls_context()
+        self.assertEqual(ctx.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(ctx.check_hostname)
 
     def test_no_dns_image_served_through_connect(self):
         with self.assertRaises(socket.gaierror):           # the app really has no DNS here
@@ -197,10 +221,14 @@ class ProxyTunnelTests(TestCase):
         self.assertEqual(self.origin.paths, [])
 
     def test_untrusted_ca_rejected(self):
-        with mock.patch.object(camproxy, "_tls_context", ssl.create_default_context), \
-                self.assertRaises(Rejected) as cm:
-            camproxy.download("https://www.drivebc.ca/images/123.jpg")
+        # The real default trust store, which doesn't hold the test CA.
+        with mock.patch.dict("os.environ"):
+            for k in ("SSL_CERT_FILE", "SSL_CERT_DIR"):
+                os.environ.pop(k, None)
+            with self.assertRaises(Rejected) as cm:
+                camproxy.download("https://www.drivebc.ca/images/123.jpg")
         self.assertIn("SSL", str(cm.exception))
+        self.assertEqual(self.origin.paths, [])
 
     def test_proxy_refusal_rejected(self):
         self.proxy.answer = b"403 Forbidden"
@@ -216,18 +244,66 @@ class ProxyTunnelTests(TestCase):
                 camproxy.download(url)
         self.assertEqual(self.proxy.accepted, 0)
 
-    def test_silent_proxy_hits_the_deadline(self):
-        silent = _Server(lambda conn: conn.recv(65536) and threading.Event().wait(3))
-        self.addCleanup(silent.close)
-        t = [0.0]
+    def stalling_proxy(self, reply=b""):
+        """A proxy that reads the CONNECT, optionally sends ``reply``, then says nothing more until the client hangs up."""
+        seen, closed = [], threading.Event()
 
-        def clock():
-            t[0] += 0.5
-            return t[0]
+        def handle(conn):
+            seen.append(_read_head(conn).split(b"\r\n", 1)[0])
+            if reply:
+                conn.sendall(reply)
+            while True:
+                try:
+                    if not conn.recv(65536):
+                        closed.set()
+                        return
+                except socket.timeout:
+                    return
+                except OSError:
+                    closed.set()
+                    return
+        srv = self.server(_Server(handle))
+        return srv, seen, closed
 
-        with mock.patch.dict("os.environ", {"HTTPS_PROXY": f"http://127.0.0.1:{silent.port}"}), \
-                mock.patch.object(camproxy, "TOTAL_TIMEOUT", 2), self.assertRaises(Rejected):
-            camproxy.download("https://www.drivebc.ca/images/123.jpg", clock=clock)
+    def timed_download(self, port, budget=0.5):
+        t0 = time.monotonic()
+        with mock.patch.dict("os.environ", {"HTTPS_PROXY": f"http://127.0.0.1:{port}"}), \
+                mock.patch.object(camproxy, "TOTAL_TIMEOUT", budget), self.assertRaises(Rejected) as cm:
+            camproxy.download("https://www.drivebc.ca/images/123.jpg")
+        return time.monotonic() - t0, str(cm.exception)
+
+    def test_silent_proxy_after_connect_hits_the_deadline(self):
+        srv, seen, closed = self.stalling_proxy()
+        took, why = self.timed_download(srv.port)
+        self.assertEqual(seen, [b"CONNECT www.drivebc.ca:443 HTTP/1.1"])   # it really got as far as CONNECT
+        self.assertEqual(why, "too slow")
+        self.assertLess(took, 1.5)   # budget 0.5 s; the stall itself is endless
+        self.assertTrue(closed.wait(2), "the app didn't close the stalled tunnel")
+
+    def test_endless_proxy_header_is_capped(self):
+        srv, seen, closed = self.stalling_proxy(b"HTTP/1.1 200 OK\r\nX-Pad: " + b"a" * (camproxy.MAX_PROXY_HEADER + 100))
+        took, why = self.timed_download(srv.port, budget=5)
+        self.assertEqual(seen, [b"CONNECT www.drivebc.ca:443 HTTP/1.1"])
+        self.assertEqual(why, "ConnectionError")      # the cap, not the deadline
+        self.assertLess(took, 2.0)
+        self.assertTrue(closed.wait(2), "the app didn't close the tunnel")
+
+    def test_named_proxy_is_refused_without_a_lookup(self):
+        lookups = []
+
+        def slow(host, *a, **k):
+            lookups.append(host)
+            time.sleep(0.4)
+            return no_dns(host, *a, **k)
+
+        t0 = time.monotonic()
+        with mock.patch.dict("os.environ", {"HTTPS_PROXY": "http://egress.proxy.example:3128"}), \
+                mock.patch("socket.getaddrinfo", side_effect=slow), \
+                mock.patch.object(camproxy, "TOTAL_TIMEOUT", 0.1), self.assertRaises(Rejected) as cm:
+            camproxy.download("https://www.drivebc.ca/images/123.jpg")
+        self.assertEqual(str(cm.exception), "proxy must be an IP address")
+        self.assertEqual(lookups, [])
+        self.assertLess(time.monotonic() - t0, 0.35)   # a lookup would sleep 0.4 s
 
 
 class OutboundAuditTests(TestCase):
@@ -265,8 +341,8 @@ class ProxyForTests(TestCase):
         self.assertEqual((p.host, p.port, p.auth), ("10.213.11.254", 3128, None))
         p = camproxy.proxy_for("www.drivebc.ca", {"http_proxy": "10.0.0.1"})
         self.assertEqual((p.host, p.port), ("10.0.0.1", 3128))
-        p = camproxy.proxy_for("www.drivebc.ca", {"https_proxy": "http://u:p%40ss@h:8080"})
-        self.assertEqual((p.host, p.port), ("h", 8080))
+        p = camproxy.proxy_for("www.drivebc.ca", {"https_proxy": "http://u:p%40ss@10.0.0.2:8080"})
+        self.assertEqual((p.host, p.port), ("10.0.0.2", 8080))
         self.assertTrue(p.auth.startswith("Basic "))
         self.assertNotIn("p@ss", repr(p))
 
@@ -279,8 +355,11 @@ class ProxyForTests(TestCase):
         self.assertIsNotNone(camproxy.proxy_for("www.drivebc.ca", dict(hub, NO_PROXY="bc.ca.evil")))
 
     def test_https_proxy_scheme_refused(self):
-        with self.assertRaises(Rejected):
-            camproxy.proxy_for("www.drivebc.ca", {"HTTPS_PROXY": "https://proxy:443"})
+        for bad in ("https://10.0.0.1:443", "http://proxy:3128", "http://10.0.0.1:99999"):
+            with self.subTest(proxy=bad), self.assertRaises(Rejected):
+                camproxy.proxy_for("www.drivebc.ca", {"HTTPS_PROXY": bad})
+        p = camproxy.proxy_for("www.drivebc.ca", {"HTTPS_PROXY": "http://[fd00::1]:3128"})
+        self.assertEqual((p.host, p.port), ("fd00::1", 3128))
 
     def test_direct_path_without_proxy_still_pins_public_ip(self):
         calls = []
