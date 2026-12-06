@@ -227,7 +227,7 @@ def main():
                                        "--control", f"/tmp/rc-{hub}.json"]))
     try:
         _wait_ready()
-        # Give live mode its first poll of every feed (the chargers list is the slow one).
+        # Give live mode its first poll of every feed .
         time.sleep(int(os.environ.get("RC_WARMUP", "60")))
         bad = asyncio.run(run(out_dir, args.only))
     finally:

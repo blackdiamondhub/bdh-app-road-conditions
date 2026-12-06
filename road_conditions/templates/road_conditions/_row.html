@@ -27,7 +27,6 @@
       <div class="rc-st"><small>No weather station</small></div>
       {% endif %}
     {% endif %}
-    <div class="rc-chg-sum">{% include "road_conditions/_icon.html" with name="bolt" %}<span>{% if r.charger_sum.none %}No Superchargers{% else %}{{ r.charger_sum.open }} Supercharger{{ r.charger_sum.open|pluralize }}{% if r.charger_sum.kw %} · up to {{ r.charger_sum.kw }} kW{% endif %}{% if r.charger_sum.closed %} · <span class="rc-x">{{ r.charger_sum.closed }} closed</span>{% endif %}{% endif %}</span></div>
   </div>
   {% if r.cams %}
   <div class="rc-thumbs">
@@ -42,13 +41,5 @@
   {% endif %}
   <div class="rc-exp" id="rc-exp-{{ r.idx }}">
     {% for ln in r.lines %}{% if ln.detail %}<div class="rc-details"><span class="rc-from">From {{ ln.source }}:</span> {{ ln.detail }}</div>{% endif %}{% endfor %}
-    {% if r.state != "nodata" %}
-    <div class="rc-chg"><h4>{% include "road_conditions/_icon.html" with name="bolt" %}Tesla Superchargers on this section</h4>
-      {% for c in r.chargers %}<div class="rc-chg-row"><span class="rc-nm">{{ c.name }}</span><span class="rc-spec">{% if c.stalls %}{{ c.stalls }} stalls{% endif %}{% if c.stalls and c.kw %} · {% endif %}{% if c.kw %}{{ c.kw }} kW{% endif %}</span>
-        <span class="rc-off">{{ c.off }}</span><span class="rc-stt {{ c.status }}">{% if c.status == "ok" %}{% include "road_conditions/_icon.html" with name="open" %}{% elif c.status == "tc" %}{% include "road_conditions/_icon.html" with name="caution" %}{% else %}{% include "road_conditions/_icon.html" with name="info" %}{% endif %}{{ c.status_word }}</span></div>
-      {% empty %}<div class="rc-chg-none">None within 3 km of the route.</div>{% endfor %}
-      <div class="rc-src">Chargers: supercharge.info, checked daily. No live stall information.</div>
-    </div>
-    {% endif %}
   </div>
 </article>

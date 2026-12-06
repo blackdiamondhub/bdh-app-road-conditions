@@ -35,7 +35,7 @@ def text(name):
 
 @lru_cache(maxsize=1)
 def _feed_data():
-    from road_conditions.providers import border, drivebc, superchargers, wsdot
+    from road_conditions.providers import border, drivebc, wsdot
 
     now = CAPTURED
     data = {
@@ -50,8 +50,6 @@ def _feed_data():
         "border.cbp": border.parse_cbp(load("cbp_bwtnew.json"), now),
         "border.cbsa": border.parse_cbsa(text("cbsa_bwt.csv"), now),
     }
-    with gzip.open(FIX / "supercharge_allSites.json.gz", "rb") as fh:
-        data["superchargers"] = superchargers.parse_sites(fh, None)
     return data
 
 

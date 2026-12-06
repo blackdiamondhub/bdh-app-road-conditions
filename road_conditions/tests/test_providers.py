@@ -1,10 +1,9 @@
 """Provider parsers against the recorded feeds (tests/fixtures, captured 2026-12-05)."""
-import io
 import json
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from road_conditions.providers import FEEDS, REGIONS, border, drivebc, superchargers, wsdot
+from road_conditions.providers import FEEDS, REGIONS, border, drivebc, wsdot
 from road_conditions.providers.base import ProviderError, backoff, parse_json, with_query
 
 from . import helpers as H
@@ -354,22 +353,6 @@ class BorderTests(unittest.TestCase):
         self.assertEqual(border.cbsa_minutes("1 hour 10 minutes"), 70)
         self.assertIsNone(border.cbsa_minutes("Closed"))
         self.assertIsNone(border.cbsa_minutes("Not applicable"))
-
-
-class SuperchargerTests(unittest.TestCase):
-    def test_parse_bbox(self):
-        bbox = (-122.9, 46.3, -116.8, 51.1)
-        with open(H.FIX / "supercharge_allSites.json.gz", "rb") as fh:
-            import gzip
-
-            sites = superchargers.parse_sites(gzip.GzipFile(fileobj=fh), bbox)["records"]
-        self.assertTrue(any("Hope" in s["name"] for s in sites))
-        self.assertTrue(all(s["status"] in ("OPEN", "CONSTRUCTION", "CLOSED_TEMP") for s in sites))
-
-    def test_too_few_sites_fails(self):
-        body = json.dumps([{"id": 1, "name": "x", "status": "OPEN", "gps": {"latitude": 49, "longitude": -122}}])
-        with self.assertRaises(ProviderError):
-            superchargers.parse_sites(io.BytesIO(body.encode()), None)
 
 
 class BaseTests(unittest.TestCase):

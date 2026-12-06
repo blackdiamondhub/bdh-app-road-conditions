@@ -39,8 +39,6 @@ SOURCES = (
      "Highway alerts, cameras and mountain passes. Needs a free access code from wsdot.wa.gov/traffic/api.",
      ("wsdot.",)),
     ("border", "Border waits · CBP and CBSA", "Crossings that publish waits. No key needed.", ("border.",)),
-    ("superchargers", "Tesla Superchargers · supercharge.info",
-     "Sites, stalls and power along each trip. Checked daily; no live stall information.", ("superchargers",)),
 )
 STALE_MSG = "This trip changed since you opened it. Reload to see the changes."
 
@@ -160,7 +158,7 @@ def _preview_view(route, sections, fm, have_code):
     note = None
     if missing and not have_code and any(s.get("region") == "WA" for s in sections):
         note = ("No road data for the Washington sections yet: they need a WSDOT access code (Data sources, "
-                "below). Superchargers still show.")
+                "below).")
         if len(missing) == n:
             note = note.replace("the Washington sections", "any section of this trip")
     elif missing:

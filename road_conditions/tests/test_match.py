@@ -67,15 +67,6 @@ class SumasMatchTests(unittest.TestCase):
             for at in ats:
                 self.assertTrue(sec["start"] - 1 <= at <= sec["end"] + 1, (i, at))
 
-    def test_chargers(self):
-        names = [c["name"] for c in self.by[4]["chargers"]]
-        self.assertTrue(any(n.startswith("Hope") for n in names))
-        for s in self.by.values():
-            for c in s["chargers"]:
-                self.assertLessEqual(c["off"], 3000)
-                self.assertEqual(c["on_route"], c["off"] < 200)
-
-
 class PullmanMatchTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

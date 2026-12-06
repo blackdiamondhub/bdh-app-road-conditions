@@ -243,22 +243,6 @@ class PresentTests(_Base):
         missing = [(r["road"], r["from"]) for r in rows if not r["cams"]]
         self.assertEqual(missing, [("Sun Peaks Rd", "Sun Peaks")])
 
-    def test_charger_boundary_rule(self):
-        secs = [{"idx": 0, "start": 0, "end": 10000}, {"idx": 1, "start": 10000, "end": 20000}]
-        site = {"name": "Town", "status": "OPEN", "at": 11000, "off": 100, "kw": 250, "stalls": 8}
-        far = {"name": "Mid", "status": "OPEN", "at": 15000, "off": 100, "kw": 150, "stalls": 4}
-        plan = {"name": "Planned", "status": "PLAN", "at": 16000, "off": 0}
-        matched = {"sections": {0: {"chargers": []}, 1: {"chargers": [site, far, plan]}}}
-        fwd = present._chargers(secs, matched, "fwd")
-        self.assertEqual([c["name"] for c in fwd[0]], ["Town"])
-        self.assertEqual([c["name"] for c in fwd[1]], ["Mid"])
-        rev = present._chargers(secs, matched, "rev")
-        self.assertEqual([c["name"] for c in rev[1]], ["Mid", "Town"])
-        site_end = dict(site, at=9000)
-        matched = {"sections": {0: {"chargers": [site_end]}, 1: {"chargers": []}}}
-        self.assertEqual([c["name"] for c in present._chargers(secs, matched, "rev")[1]], ["Town"])
-        self.assertEqual([c["name"] for c in present._chargers(secs, matched, "fwd")[0]], ["Town"])
-
     def test_border_card(self):
         p = self.page("fwd", "stale_border")
         self.assertFalse(p["border"]["mine"]["fresh"])
@@ -269,7 +253,7 @@ class PresentTests(_Base):
         f = self.page()["footer"]["sources"]
         self.assertIn("Open Government Licence – British Columbia", f)
         self.assertIn("CBP, CBSA", f)
-        self.assertIn("supercharge.info", f)
+        self.assertNotIn("supercharge", f.lower())
 
 
 class StaticRuleTests(TestCase):

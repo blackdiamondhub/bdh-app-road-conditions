@@ -53,12 +53,6 @@
   "sha256": "437d0b8ca805f68a4b80116168f4103db682afa34f1b6b38660b8c27deb6c5c3",
   "bytes": 1313
  },
- "supercharge_allSites.json": {
-  "url": "https://supercharge.info/service/supercharge/allSites",
-  "captured_at": "2026-12-05T20:37:07Z",
-  "sha256": "e7b35cde7a53a67d1dda6895243c134253cf736c949af7163b9b401b75bc9d00",
-  "bytes": 6708651
- },
  "wsdot_alerts.json": {
   "url": "https://wsdot.wa.gov/Traffic/api/HighwayAlerts/HighwayAlertsREST.svc/GetAlertsAsJson?AccessCode=REDACTED",
   "captured_at": "2026-12-05T20:38:13Z",

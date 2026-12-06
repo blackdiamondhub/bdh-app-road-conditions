@@ -17,7 +17,6 @@ CHIP = {"open": ("open", "Open"), "caution": ("caution", "Caution"), "closed": (
         "nodata": ("nodata", "No data"), "stale": ("unknown", "Stale"), "unknown": ("unknown", "Unknown"),
         "checking": ("checking", "Checking")}
 BANNER_CLASS = {"open": "open", "caution": "caution", "closed": "closed", "unknown": "unknown", "checking": "checking"}
-BOUNDARY = 3000          # m: a charger this close to a section boundary belongs to the section ending there
 THUMBS_WIDE = 2          # thumbnails a row shows on wide screens before the "+N" tile
 CAM_STALE = timedelta(minutes=30)
 INTO = {"US": "into the US", "CA": "into Canada"}
@@ -45,37 +44,6 @@ def toolbar(trip, all_trips, direction):
     }
 
 
-def _chargers(sections, matched, direction):
-    """Chargers per section index, with boundary sites moved to the section that ends there."""
-    out = {s["idx"]: [] for s in sections}
-    by_idx = {s["idx"]: i for i, s in enumerate(sections)}
-    for s in sections:
-        for c in matched["sections"][s["idx"]]["chargers"]:
-            if c["status"] in ("PLAN", "CLOSED_PERM"):
-                continue
-            i = by_idx[s["idx"]]
-            if direction == "fwd" and i > 0 and c["at"] - s["start"] <= BOUNDARY:
-                i -= 1
-            elif direction == "rev" and i + 1 < len(sections) and s["end"] - c["at"] <= BOUNDARY:
-                i += 1
-            out[sections[i]["idx"]].append(c)
-    for idx, lst in out.items():
-        lst.sort(key=lambda c: c["at"], reverse=direction == "rev")
-    return out
-
-
-def _charger_view(c, fmt):
-    status = {"OPEN": ("ok", "Open"), "CLOSED_TEMP": ("tc", "Temporarily closed"),
-              "CONSTRUCTION": ("soon", "Being built")}.get(c["status"], ("soon", c["status"].title()))
-    return {"name": c["name"], "stalls": c.get("stalls"), "kw": c.get("kw"), "off": fmt.off_route(c["off"]),
-            "status": status[0], "status_word": status[1]}
-
-
-def _charger_summary(chargers):
-    open_ = [c for c in chargers if c["status"] == "OPEN"]
-    closed = [c for c in chargers if c["status"] == "CLOSED_TEMP"]
-    kw = max((c.get("kw") or 0 for c in open_), default=0)
-    return {"open": len(open_), "kw": kw, "closed": len(closed), "none": not open_ and not closed}
 
 
 def _bearing(line, sec, direction):
@@ -117,7 +85,6 @@ def _facts(sec, m, row, fmt, now):
 def rows(trip, st, fmt, now, direction):
     matched = st["matched"]
     line = store.line_of(trip)
-    chargers = _chargers(trip.sections, matched, direction)
     out = []
     for r in st["rows"]:
         sec = r["section"]
@@ -153,8 +120,6 @@ def rows(trip, st, fmt, now, direction):
             # The banner already says when reports stopped; a row repeats it only when its time differs.
             "stale_line": (r.get("stale") or r["state"] == "stale") and row_as_of != banner_as_of,
             "facts": _facts(sec, m, r, fmt, now),
-            "chargers": [_charger_view(c, fmt) for c in chargers[sec["idx"]]],
-            "charger_sum": _charger_summary(chargers[sec["idx"]]),
             "cams": cams, "cams_more": max(0, len(cams) - THUMBS_WIDE),
             "provider": cfg.get("provider", ""),
             "no_cams_note": (r.get("note") if r["state"] == "nodata" else "No cameras on this section"),
@@ -240,7 +205,6 @@ def footer(trip, fmt, now):
     parts = [SOURCES[g] for g in regions]
     if trip.crossing:
         parts.append("Border waits: CBP, CBSA")
-    parts.append("Superchargers: supercharge.info")
     if getattr(trip, "route_source", "bundled") != "bundled":
         parts.append("Routes: OSRM, © OpenStreetMap contributors · Place names: GeoNames (CC BY 4.0)")
     return {"sources": " · ".join(parts), "zone": fmt.zone_note(now)}

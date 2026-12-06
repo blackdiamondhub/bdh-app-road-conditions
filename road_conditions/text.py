@@ -48,12 +48,6 @@ class Fmt:
             return f"under 1 {unit}"
         return f"{round(v)} {unit}"
 
-    def off_route(self, metres):
-        if metres < 200:
-            return "On the route"
-        v = metres / 1609.344 if self.imperial else metres / 1000
-        return f"{v:.1f} {'mi' if self.imperial else 'km'} off route"
-
     def temp_value(self, c):
         if c is None:
             return None

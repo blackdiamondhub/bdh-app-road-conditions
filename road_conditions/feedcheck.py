@@ -2,7 +2,7 @@
 
 Reads every live feed through the same parsers the app uses and fails when a
 feed is unreachable, changed shape, or came back implausibly empty. Run by
-``.github/workflows/feed-check.yml``; needs only ``requests`` and ``ijson``.
+``.github/workflows/feed-check.yml``; needs only ``requests``.
 WSDOT is checked only when ``WSDOT_ACCESS_CODE`` is set. Output never holds
 URLs or the access code.
 """
@@ -22,7 +22,7 @@ BBOX = (-122.9, 46.3, -116.8, 51.1)
 MIN_RECORDS = {
     "drivebc.events": 1, "drivebc.webcams": 20, "drivebc.stations": 10, "drivebc.hef": 3,
     "wsdot.alerts": 1, "wsdot.passes": 5, "wsdot.cameras": 20, "wsdot.weather": 10,
-    "border.cbp": 1, "border.cbsa": 1, "superchargers": 5,
+    "border.cbp": 1, "border.cbsa": 1,
 }
 REQUIRED = {
     "drivebc.webcams": ("image_url", "lat", "lon"),
@@ -30,7 +30,6 @@ REQUIRED = {
     "drivebc.hef": ("issued_at", "lat", "lon"),
     "wsdot.passes": ("reported_at", "name"),
     "wsdot.weather": ("lat", "lon"),
-    "superchargers": ("lat", "lon", "status"),
 }
 
 
