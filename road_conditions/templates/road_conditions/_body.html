@@ -46,6 +46,7 @@
   {# road.js keeps the live map element across refreshes by moving it into this slot. #}
   <div class="rc-mapc" id="rc-mapc"><div id="rc-map" role="region" aria-label="Route map"></div></div>
 </div>
+{% if map %}{{ map|json_script:"rc-state" }}{% endif %}
 {# Shown by road.js, without a server round trip, when a verdict outlives its data. #}
 <template id="rc-x-banner"><section class="rc-banner unknown" aria-live="polite" data-rc-state="unknown" data-rc-expired="1">
   <div class="rc-ic">{% include "road_conditions/_icon.html" with name="clock" %}</div>

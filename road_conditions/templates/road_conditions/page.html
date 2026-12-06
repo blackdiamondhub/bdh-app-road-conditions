@@ -2,7 +2,8 @@
 {% load static %}
 {% block title %}Road Conditions{% endblock %}
 {% block body_class %}rc-page{% if night %} theme-night{% endif %}{% if compact %} rc-compact{% endif %}{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'road_conditions/road.css' %}">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'road_conditions/vendor/leaflet/leaflet.css' %}">
+<link rel="stylesheet" href="{% static 'road_conditions/road.css' %}">{% endblock %}
 {% block content %}
 <main class="rc" id="rc-app" data-body-url="{% url 'road_conditions_body' %}">
   <h1 class="visually-hidden">Road Conditions</h1>
@@ -20,5 +21,10 @@
     <button type="button" data-step="1"><span class="rc-vw-lbl"></span>{% include "road_conditions/_icon.html" with name="next" %}</button></div>
   <div class="rc-vw-foot"><span class="rc-vw-time"></span><span class="rc-vw-prov"></span><span class="rc-pos"></span></div>
 </div>
+<div class="rc-sheet" id="rc-sheet" hidden role="dialog" aria-label="Camera preview"></div>
+{# Glyphs map.js copies into markers and the preview (cloned, never built from strings). #}
+<template id="rc-glyphs"><span data-g="closed">{% include "road_conditions/_icon.html" with name="closed" %}</span><span data-g="caution">{% include "road_conditions/_icon.html" with name="caution" %}</span><span data-g="unknown">{% include "road_conditions/_icon.html" with name="unknown" %}</span><span data-g="pass">{% include "road_conditions/_icon.html" with name="pass" %}</span><span data-g="flag">{% include "road_conditions/_icon.html" with name="flag" %}</span><span data-g="cam">{% include "road_conditions/_icon.html" with name="cam" %}</span><span data-g="x">{% include "road_conditions/_icon.html" with name="x" %}</span><span data-g="expand">{% include "road_conditions/_icon.html" with name="expand" %}</span><span data-g="clock">{% include "road_conditions/_icon.html" with name="clock" %}</span></template>
 <script src="{% static 'road_conditions/road.js' %}"></script>
+<script src="{% static 'road_conditions/vendor/leaflet/leaflet.js' %}"></script>
+<script src="{% static 'road_conditions/map.js' %}"></script>
 {% endblock %}

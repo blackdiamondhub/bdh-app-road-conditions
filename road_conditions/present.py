@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from . import camproxy, estimate, store
+from . import camproxy, estimate, mapdata, store
 from . import text as T
 from .match import chord_bearing, pick_cameras
 from .providers import REGIONS
@@ -66,7 +66,10 @@ def _camera_view(cam, sec, fmt, now, direction):
     return {"id": cam["id"], "name": cam["name"], "stale": stale,
             "time": fmt.time(when) if when else "", "src": f"cam/{cam['id']}?v={camproxy.version(cam)}",
             "provider": "DriveBC" if cam.get("provider") == "drivebc" else "WSDOT",
-            "sub": " · ".join(sub)}
+            "sub": " · ".join(sub),
+            # For the map preview: where it is, which way it looks, and the picture's time (epoch ms).
+            "lat": cam.get("lat"), "lon": cam.get("lon"),
+            "look": ("Looking " + look) if look else "", "t": _ms(when) or 0}
 
 
 def _facts(sec, m, row, fmt, now):
@@ -328,12 +331,14 @@ def page(trip, all_trips, direction, now, st=None, fmt=None):
     tb = dict(toolbar(trip, all_trips, direction), distance=fmt.dist(trip.route.get("distance")))
     d = store.trip_dict(trip)
     a, b = (d["origin"], d["dest"]) if direction == "fwd" else (d["dest"], d["origin"])
+    bc = border_card(trip, st, fmt, now)
     return {
+        "map": mapdata.build(trip, st, rv, bc, direction) if st.get("matched") and st["rows"] else None,
         "toolbar": tb,
         "banner": dict(banner(st, fmt, trip, store.regions_needing_setup(trip), now), route=f"{_bare(a)} → {_bare(b)}"),
         "estimate": estimate_view(st, now),
         "now_ms": _ms(now),
-        "rows": rv, "border": border_card(trip, st, fmt, now),
+        "rows": rv, "border": bc,
         "footer": footer(trip, fmt, now), "direction": direction, "trip_id": trip.pk, "trip": trip,
         "checking": st["state"] == "checking",
     }

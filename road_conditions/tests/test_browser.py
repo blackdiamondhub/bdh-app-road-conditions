@@ -36,6 +36,7 @@ OVERFLOW = """
 const out = [], vw = document.documentElement.clientWidth;
 if (document.documentElement.scrollWidth > vw + 1) out.push('page scrolls sideways: ' + document.documentElement.scrollWidth);
 for (const el of document.querySelectorAll('.rc-banner, .rc-est, .rc-seg, .rc-what, .rc-exp, .rc-pass, .rc-thumbs, .rc-list, .rc-mapc, .rc-bar, .rc-trips, .rc-foot')) {
+  if (el.closest('#rc-map')) continue;   // map markers overhang their 48 px box on purpose; the map clips them (.rc-mapc is checked)
   const r = el.getBoundingClientRect();
   if (r.right > vw + 1) out.push((el.className || el.tagName) + ' ends at ' + Math.round(r.right));
   if (el.scrollWidth > el.clientWidth + 1) out.push((el.className || el.tagName) + ' overflows by ' + (el.scrollWidth - el.clientWidth));
@@ -44,7 +45,9 @@ return out;"""
 
 
 @tag("selenium")
-class BrowserTests(StaticLiveServerTestCase):
+class BrowserBase(StaticLiveServerTestCase):
+    """Driver, fixtures and helpers; no tests of its own (the map tests share it)."""
+
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
@@ -53,6 +56,7 @@ class BrowserTests(StaticLiveServerTestCase):
         options = webdriver.ChromeOptions()
         for arg in ("--headless=new", "--no-sandbox", "--disable-dev-shm-usage", "--window-size=1920,1080"):
             options.add_argument(arg)
+        options.set_capability("goog:loggingPrefs", {"browser": "ALL"})
         cls.driver = webdriver.Chrome(options=options)
 
     @classmethod
@@ -77,6 +81,7 @@ class BrowserTests(StaticLiveServerTestCase):
         if not store.trips():
             store.commit_trip(None, None, store.seed_fields())
         self.driver.set_window_size(1920, 1080)
+        self.driver.execute_cdp_cmd("Network.clearBrowserCache", {})   # one browser serves every test; camera pictures are cacheable
         self.driver.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {"source": NO_DIALOGS})
         self.wait = WebDriverWait(self.driver, 15)
 
@@ -99,12 +104,19 @@ class BrowserTests(StaticLiveServerTestCase):
         except TimeoutException:
             self.shot("failure")
             body = self.driver.find_element("tag name", "body").text
-            raise AssertionError(f"timed out waiting for {what}; page says:\n{body[:2000]}") from None
+            try:
+                logs = "\n".join(e["message"] for e in self.driver.get_log("browser"))
+            except Exception:  # noqa: BLE001 - diagnostics only
+                logs = ""
+            raise AssertionError(f"timed out waiting for {what}; console:\n{logs[:2000]}\npage says:\n{body[:1500]}") from None
 
     def open_page(self, query=""):
         self.driver.get(self.live_server_url + reverse("road_conditions_index") + query)
         self.until(lambda d: d.find_elements("css selector", ".rc-banner"), "the banner")
 
+
+@tag("selenium")
+class BrowserTests(BrowserBase):
     def test_page_direction_row_and_camera_viewer(self):
         d = self.driver
         self.open_page()

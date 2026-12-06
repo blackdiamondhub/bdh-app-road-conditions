@@ -343,8 +343,39 @@ class StaticRuleTests(TestCase):
             self.assertNotIn("--f-", block)
 
     def test_no_native_dialogs(self):
-        js = (STATIC / "road.js").read_text(encoding="utf-8")
-        self.assertIsNone(re.search(r"(?<![.\w])(alert|confirm|prompt)\(", js))
+        for name in ("road.js", "map.js"):
+            js = (STATIC / name).read_text(encoding="utf-8")
+            self.assertIsNone(re.search(r"(?<![.\w])(alert|confirm|prompt)\(", js), name)
+
+    def test_map_puts_labels_in_as_text(self):
+        # Camera names, towns and pass names come from feeds and admins: never parsed as HTML.
+        js = (STATIC / "map.js").read_text(encoding="utf-8")
+        for bad in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "html: `", "html: '", 'html: "'):
+            self.assertNotIn(bad, js)
+
+    def test_map_touch_targets(self):
+        js = (STATIC / "map.js").read_text(encoding="utf-8")
+        css = (STATIC / "road.css").read_text(encoding="utf-8")
+        # Every tappable marker is 48 x 48; only the non-interactive town dots are smaller.
+        sizes = re.findall(r"iconSize: \[(\d+), (\d+)\]", js)
+        self.assertIn(("48", "48"), sizes)
+        self.assertEqual([s for s in sizes if s != ("48", "48")], [("18", "18")])
+        self.assertRegex(js, r"interactive: false, keyboard: false,\s*icon: L\.divIcon\(\{ className: 'rc-mkw', iconSize: \[18, 18\]")
+        self.assertRegex(js, r"weight: 48, opacity: 0, className: 'rc-hit'")
+        self.assertRegex(css, r"\.rc-mbtn \{[^}]*min-height: 48px")
+        self.assertRegex(css, r"\.rc-pv-x \{[^}]*width: 48px; height: 48px")
+        self.assertRegex(css, r"\.leaflet-bar a \{[^}]*width: 48px !important; height: 48px !important")
+
+    def test_leaflet_is_vendored_and_pinned(self):
+        import base64
+        import hashlib
+        for f in TEMPLATES.rglob("*.html"):
+            self.assertNotRegex(f.read_text(encoding="utf-8"), r"unpkg|cdnjs|jsdelivr", f.name)
+        want = {"leaflet.js": "20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=",
+                "leaflet.css": "p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="}
+        for name, sri in want.items():
+            data = (STATIC / "vendor" / "leaflet" / name).read_bytes()
+            self.assertEqual(base64.b64encode(hashlib.sha256(data).digest()).decode(), sri, name)
 
     def test_touch_targets(self):
         css = (STATIC / "road.css").read_text(encoding="utf-8")
