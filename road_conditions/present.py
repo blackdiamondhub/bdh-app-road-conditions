@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from . import store
+from . import camproxy, store
 from .match import chord_bearing, pick_cameras
 from .providers import REGIONS
 from .providers.base import parse_iso
@@ -94,7 +94,7 @@ def _camera_view(cam, sec, fmt, now, direction):
     if cam.get("elevation"):
         sub.append(fmt.elev(cam["elevation"]))
     return {"id": cam["id"], "name": cam["name"], "stale": stale,
-            "time": fmt.time(when) if when else "", "src": f"cam/{cam['id']}",
+            "time": fmt.time(when) if when else "", "src": f"cam/{cam['id']}?v={camproxy.version(cam)}",
             "provider": "DriveBC" if cam.get("provider") == "drivebc" else "WSDOT",
             "sub": " · ".join(sub)}
 

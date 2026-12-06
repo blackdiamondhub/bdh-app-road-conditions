@@ -58,7 +58,7 @@
     var t = viewer.querySelector('.rc-vw-time');
     t.classList.toggle('stale', c.dataset.stale === '1');
     t.textContent = c.dataset.time ? (c.dataset.stale === '1' ? 'Not updating · image from ' : 'Image ') + c.dataset.time
-      : (c.dataset.stale === '1' ? 'Not updating' : '');
+      : (c.dataset.stale === '1' ? 'Not updating · image time unknown' : 'Image time unknown');
     viewer.querySelector('.rc-vw-prov').textContent = c.dataset.provider;
     var row = list.filter(function (x) { return x.dataset.row === c.dataset.row; });
     viewer.querySelector('.rc-pos').textContent = 'Camera ' + (row.indexOf(c) + 1) + ' of ' + row.length + ' on this section';

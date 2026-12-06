@@ -78,11 +78,13 @@ def camera(request, cam_id):
     cam = store.camera(cam_id)
     if cam is None:
         raise Http404("No such camera")
-    got = camproxy.image(cam)
+    v = request.GET.get("v", "")
+    got = camproxy.image(cam, want=int(v) if v.isdigit() else None)
     if got is None:
         raise Http404("No image")
-    body, ctype, _ = got
+    body, ctype, when = got
     resp = HttpResponse(body, content_type="image/png" if ctype == "image/png" else "image/jpeg")
+    resp["X-Image-Time"] = when.isoformat() if when else "unknown"
     resp["X-Content-Type-Options"] = "nosniff"
     resp["Cache-Control"] = "max-age=60"
     resp["Content-Security-Policy"] = "default-src 'none'"
