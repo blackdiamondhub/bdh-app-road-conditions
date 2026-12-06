@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Road Conditions 0.2 – mockup</title>
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="v2.css">
+</head>
+<body>
+<!-- Design mockup for Road Conditions 0.2 (issue #5). Not product code. Open straight from disk.
+     URL options: ?trip=sumas|pullman &state=open|caution|closed|stale &dir=fwd|rev &sel=<section id>|border
+     &hub=sp|mi &theme=day|night &cam=<camera id> &shot=1 (hides the mockup controls). -->
+<header class="hubbar" aria-hidden="true">
+  <span class="hb-home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></span>
+  <span class="hb-title">Road Conditions</span>
+  <span class="hb-clock" id="hb-clock"></span>
+</header>
+<main class="rc" id="app"><h1 class="visually-hidden">Road Conditions</h1></main>
+<div class="viewer" id="viewer" hidden></div>
+<div class="mockctl" id="mockctl"></div>
+<script src="vendor/leaflet/leaflet.js"></script>
+<script src="routes.js"></script>
+<script src="data.js"></script>
+<script src="v2.js"></script>
+</body>
+</html>
