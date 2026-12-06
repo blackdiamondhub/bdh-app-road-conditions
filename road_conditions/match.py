@@ -128,14 +128,40 @@ def _near_but_unplaced(ev, line, trip_roads):
     return any(line.project(lat, lon, UNPLACED_REACH) for lon, lat in geom["coordinates"])
 
 
+def _start_is_low(ev, rng, line):
+    """Does the alert's start point sit at the low-chainage end of ``rng``? ``None`` if unresolved.
+
+    Both endpoints must agree: the start nearer the low end *and* the end nearer the
+    high end (or the reverse). Uses on-route projections when both ends project,
+    otherwise straight-line distance to the range's ends (endpoints off the route).
+    """
+    coords = (ev.get("geom") or {}).get("coordinates") or []
+    if len(coords) < 2:
+        return None
+    (s_lon, s_lat), (e_lon, e_lat) = coords[0], coords[-1]
+    hs = line.project(s_lat, s_lon, EVENT_POINT_REACH)
+    he = line.project(e_lat, e_lon, EVENT_POINT_REACH)
+    if hs is not None and he is not None and abs(hs[0] - he[0]) > 50:
+        return hs[0] < he[0]
+    lo_lat, lo_lon = line.point_at(rng[0])
+    hi_lat, hi_lon = line.point_at(rng[1])
+    s_lo, s_hi = geo.haversine(s_lat, s_lon, lo_lat, lo_lon), geo.haversine(s_lat, s_lon, hi_lat, hi_lon)
+    e_lo, e_hi = geo.haversine(e_lat, e_lon, lo_lat, lo_lon), geo.haversine(e_lat, e_lon, hi_lat, hi_lon)
+    if s_lo < s_hi and e_hi < e_lo:
+        return True
+    if s_hi < s_lo and e_lo < e_hi:
+        return False
+    return None
+
+
 def event_applies(ev, rng, line):
     d = ev.get("direction") or "B"
     if d in ("I", "D"):
         mp = ev.get("milepost") or [None, None]
         if rng[1] - rng[0] > 50 and mp[0] is not None and mp[1] is not None and mp[0] != mp[1]:
-            start_lon, start_lat = ev["geom"]["coordinates"][0]
-            hit = line.project(start_lat, start_lon, EVENT_POINT_REACH)
-            start_is_low = hit is not None and abs(hit[0] - rng[0]) < abs(hit[0] - rng[1])
+            start_is_low = _start_is_low(ev, rng, line)
+            if start_is_low is None:
+                return "both"   # can't tell which way the mileposts run here: count it both ways
             increasing_fwd = (mp[1] > mp[0]) == start_is_low
             return "fwd" if (d == "I") == increasing_fwd else "rev"
         return "both"

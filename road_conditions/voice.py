@@ -57,7 +57,8 @@ def _article(cause):
 
 def _pass_sentence(ps, fmt, now):
     name = _pass_name(ps["name"])
-    if not ps["fresh"]:
+    live_alert = ps.get("live") and any(x["mine"] and x["level"] in LEVEL_SPOKEN for x in ps["restrictions"])
+    if not ps["fresh"] and not live_alert:
         return f"{_cap(name)} report isn't updating."
     r = ps["reading"] or {}
     temp = fmt.temp_spoken(r.get("air_c"))

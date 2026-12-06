@@ -56,16 +56,23 @@ def station_ok(st, now):
         (st.get("air_c") is not None or st.get("road_c") is not None)
 
 
-def pass_report_ok(rep, now):
-    """A WSDOT pass report may count: fresh, with a road condition *and* a restriction status.
+def pass_report_live(rep, now):
+    """The report's time is fresh, so any closure or warning in it counts (even if other fields are blank)."""
+    return bool(rep) and fresh(rep.get("reported_at"), now, PASS_STALE)
+
+
+def pass_report_ok(rep, now, mine=lambda r: True):
+    """A WSDOT pass report may say Open: fresh, with a road condition *and* a restriction status
+    that covers my direction (``mine(restriction)``).
 
     A temperature alone says nothing about whether the pass is passable, and a
-    report without its restriction lines can't rule out a closure or chains.
+    report whose restriction lines cover only the other direction can't rule out
+    a closure or chains on mine.
     """
-    if not rep or not fresh(rep.get("reported_at"), now, PASS_STALE):
+    if not pass_report_live(rep, now):
         return False
-    has_restriction = any((r.get("text") or "").strip() for r in rep.get("restrictions") or [])
-    return bool((rep.get("road_condition") or "").strip()) and has_restriction
+    covered = any((r.get("text") or "").strip() and mine(r) for r in rep.get("restrictions") or [])
+    return bool((rep.get("road_condition") or "").strip()) and covered
 
 
 def _earliest(*times):
@@ -159,7 +166,7 @@ def _section(sec, sections, m, feeds, direction, now, fmt, starting):
     if p:
         pass_state = _pass(sec, p, m, direction, now, fmt, lines)
         row["pass_state"] = pass_state
-        if pass_state["fresh"]:
+        if pass_state["fresh"] or pass_state.get("live"):
             limit = PASS_STALE if pass_state["kind"] == "wsdot" else STATION_STALE
             expires.append(expiry(pass_state["reported_at"], limit))
     for h in m.get("forecasts") or []:
@@ -214,14 +221,20 @@ def _pass(sec, p, m, direction, now, fmt, lines):
         reports = m.get("pass_reports") or []
         rep = reports[0] if reports else None
         out.update(kind="wsdot", reading=rep)
+        def is_mine(r):
+            letter = ((r.get("direction") or "")[:1]).upper()
+            way = applies(letter, m.get("pass_bearing", 90.0)) if letter and letter in "NSEW" else "both"
+            return way in ("both", direction)
+
         if rep:
             out["reported_at"] = rep["reported_at"]
-            out["fresh"] = pass_report_ok(rep, now)
-        if rep and out["fresh"]:
+            out["live"] = pass_report_live(rep, now)
+            out["fresh"] = pass_report_ok(rep, now, is_mine)
+        if rep and out.get("live"):
+            # Closures and warnings count whenever the report is current, even if the
+            # report is too incomplete to say Open.
             for r in rep["restrictions"]:
-                letter = (r["direction"][:1] or "").upper()
-                way = applies(letter, m.get("pass_bearing", 90.0)) if letter and letter in "NSEW" else "both"
-                mine = way in ("both", direction)
+                mine = is_mine(r)
                 out["restrictions"].append(dict(r, mine=mine))
                 if r["level"] in ("closed", "chains", "advised"):
                     kind = "closed" if r["level"] == "closed" else "caution"
