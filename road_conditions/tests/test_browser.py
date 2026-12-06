@@ -158,11 +158,13 @@ class BrowserTests(StaticLiveServerTestCase):
         self.assertTrue(d.find_elements("css selector", ".rc-seg.open[data-expires]"))
         self.css(".rc-thumb[data-cam]").click()
         self.until(lambda drv: self.css("#rc-viewer").is_displayed(), "the camera viewer")
-        # Move the page clock past the expiry, as if the hub had stopped answering for 31 minutes.
-        d.execute_script("document.getElementById('rc-meta').dataset.now = String(arguments[0]);"
+        # Age every verdict past its limit, as if the hub had stopped answering for 31 minutes. The page
+        # compares against the hub's clock (data-now plus elapsed time), which in tests is the frozen
+        # fixture time, so the stamps are set relative to that, not to the browser's clock.
+        d.execute_script("var past = String(arguments[0]);"
                          "document.querySelectorAll('[data-expires]').forEach(function (e) {"
-                         "  e.dataset.expires = String(Date.now() - 600000); });"
-                         "document.dispatchEvent(new Event('visibilitychange'));", expires + 60_000)
+                         "  e.dataset.expires = past; });"
+                         "document.dispatchEvent(new Event('visibilitychange'));", now - 1000)
         self.until(lambda drv: self.css(".rc-banner").get_attribute("data-rc-state") == "unknown", "the banner to expire")
         self.assertIn("Not updating", self.css(".rc-banner").text)
         self.assertEqual(d.find_elements("css selector", ".rc-seg.open, .rc-seg.caution, .rc-seg.closed"), [])
