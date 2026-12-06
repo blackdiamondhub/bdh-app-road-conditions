@@ -29,14 +29,14 @@ class RecordedTests(unittest.TestCase):
     def test_recorded_sumas_is_open_with_the_slippery_note(self):
         st = variant("open")
         self.assertEqual((st["state"], st["word"]), ("open", "Open"))
-        self.assertEqual(st["reason"], "No closures. Slippery sections on the Coquihalla.")
+        self.assertRegex(st["reason"], r"^Open\. Slippery sections on the Coquihalla near (Kamloops|Merritt)\.$")
         self.assertEqual([r["state"] for r in st["rows"]], ["open"] * 6)
 
     def test_rows_follow_the_direction(self):
         fwd, rev = variant("open"), variant("open", direction="rev")
         self.assertEqual([r["idx"] for r in fwd["rows"]], [0, 1, 2, 3, 4, 5])
         self.assertEqual([r["idx"] for r in rev["rows"]], [5, 4, 3, 2, 1, 0])
-        self.assertEqual(rev["reason"], "No closures. Line painting on Hwy 1.")
+        self.assertRegex(rev["reason"], r"^Open\. Line painting on Hwy 1 near \w+\.$")
 
     def test_pullman_rev_lists_the_other_direction_muted(self):
         st = variant("open", H.pullman, "rev", WA)
@@ -51,7 +51,7 @@ class StateRuleTests(unittest.TestCase):
         for d in ("fwd", "rev"):
             st = variant("closed", direction=d)
             self.assertEqual(st["state"], "closed")
-            self.assertTrue(st["reason"].startswith("The Coquihalla closed both ways"), st["reason"])
+            self.assertTrue(st["reason"].startswith("The Coquihalla is closed both ways"), st["reason"])
             self.assertIn("Next update 3:00 PM", st["reason"])
 
     def test_closed_other_direction_does_not_close_the_banner(self):
@@ -89,10 +89,15 @@ class StateRuleTests(unittest.TestCase):
         self.assertEqual(st["word"], "Not updating")
         self.assertEqual(st["reason"], "Road reports haven’t updated since 1:09 PM. Check DriveBC.ca before you leave.")
 
-    def test_closure_still_shows_on_stale_data(self):
+    def test_stale_closure_is_unknown_and_shown_as_the_last_report(self):
         data, meta, _ = V.build("closed")
         meta["drivebc.events"]["checked_at"] = NOW - timedelta(minutes=45)
-        self.assertEqual(run(H.sumas, data, meta)["state"], "closed")
+        st = run(H.sumas, data, meta)
+        self.assertEqual((st["state"], st["word"]), ("unknown", "Not updating"))
+        self.assertIsNone(st["expires_at"])
+        last = [ln for r in st["rows"] for ln in r["lines"] if ln["kind"] == "closed"]
+        self.assertTrue(last and all(ln["stale"] and ln["text"].startswith("Last report: ") for ln in last))
+        self.assertTrue(all(r["state"] != "closed" for r in st["rows"]))
 
     def test_no_wsdot_code(self):
         st = variant("no_wsdot", H.pullman, fmt=WA)
@@ -172,6 +177,89 @@ class StateRuleTests(unittest.TestCase):
         m["unplaced"] = [{"id": "drivebc:X"}]
         st = state.evaluate(trip, secs, m, meta, "fwd", NOW, BC, H.borders(data))
         self.assertEqual(st["state"], "unknown")
+
+
+class FreshnessTests(unittest.TestCase):
+    """Every input that decides a verdict has a source time and a limit; past it, never Open/Caution/Closed."""
+
+    def _matched_station(self, data, trip_fn=H.sumas):
+        trip, secs, line = trip_fn()
+        m = match.match_trip(H.roads(secs), secs, line, data)
+        for s in secs:
+            st = m["sections"][s["idx"]]["station"]
+            if st and not s.get("pass"):
+                return next(x for key in ("drivebc.stations", "wsdot.weather")
+                            for x in data[key]["records"] if x["id"] == st["id"])
+        self.fail("no station matched to a non-pass section")
+
+    def test_section_station_limit_is_60_minutes(self):
+        for minutes, expected in ((60, "open"), (61, "unknown")):
+            data, meta, _ = V.build("open")
+            self._matched_station(data)["reported_at"] = (NOW - timedelta(minutes=minutes)).isoformat()
+            st = run(H.sumas, data, meta)
+            self.assertEqual(st["state"], expected, minutes)
+        self.assertEqual(st["word"], "Not updating")
+        self.assertIn("weather station hasn’t updated since", st["reason"])
+
+    def test_two_hour_old_section_stations_are_never_open(self):
+        data, meta, _ = V.build("open")
+        for key in ("drivebc.stations", "wsdot.weather"):
+            for s in data[key]["records"]:
+                s["reported_at"] = (NOW - timedelta(hours=2)).isoformat()
+        for trip_fn, fmt in ((H.sumas, BC), (H.pullman, WA)):
+            for d in ("fwd", "rev"):
+                self.assertEqual(run(trip_fn, data, meta, d, fmt)["state"], "unknown", (trip_fn.__name__, d))
+
+    def test_future_and_incomplete_station_readings_are_not_fresh(self):
+        for change, expected in (({"reported_at": (NOW + timedelta(minutes=4)).isoformat()}, "open"),
+                                 ({"reported_at": (NOW + timedelta(minutes=10)).isoformat()}, "unknown"),
+                                 ({"air_c": None, "road_c": None}, "unknown")):
+            data, meta, _ = V.build("open")
+            self._matched_station(data).update(change)
+            self.assertEqual(run(H.sumas, data, meta)["state"], expected, change)
+
+    def test_future_or_timestamp_only_pass_report_is_unknown(self):
+        for change in ({"reported_at": (NOW + timedelta(hours=1)).isoformat()},
+                       {"road_condition": "", "air_c": None, "restrictions": []}):
+            data, meta, _ = V.build("pass_chains")
+            p = next(x for x in data["wsdot.passes"]["records"] if "Snoqualmie" in x["name"])
+            p.update(change)
+            self.assertEqual(run(H.pullman, data, meta, "fwd", WA)["state"], "unknown", change)
+
+    def test_future_summit_reading_never_drives_caution(self):
+        data, meta, _ = V.build("caution")
+        next(x for x in data["drivebc.stations"]["records"] if x["name"] == "Coquihalla Summit")["reported_at"] = \
+            (NOW + timedelta(hours=2)).isoformat()
+        self.assertEqual(run(H.sumas, data, meta)["state"], "unknown")
+
+    def test_missing_road_state_is_caution(self):
+        data, meta, _ = V.build("open")
+        ev = next(e for e in data["drivebc.events"]["records"] if e["id"] == "drivebc:RIDE-109453")
+        ev.update(state_missing=True, severity="MINOR", closed=False, chain=None)
+        self.assertEqual(run(H.sumas, data, meta)["state"], "caution")
+
+    def test_no_verdict_outlives_its_expiry(self):
+        """The class test: at ``expires_at`` + 1 s the same data never gives the same decided verdict for free,
+        and two hours on (past every limit but the HEF's) nothing is decided at all."""
+        cases = [(name, H.sumas, BC, d) for name in ("open", "caution", "closed", "stale_border") for d in ("fwd", "rev")]
+        cases += [(name, H.pullman, WA, d) for name in ("open", "pass_chains") for d in ("fwd", "rev")]
+        for name, trip_fn, fmt, d in cases:
+            data, meta, _ = V.build(name)
+            st = run(trip_fn, data, meta, d, fmt)
+            if st["state"] not in ("open", "caution", "closed"):
+                continue
+            self.assertIsNotNone(st["expires_at"], (name, d))
+            later = run(trip_fn, data, meta, d, fmt, now=st["expires_at"] + timedelta(seconds=1))
+            if later["state"] in ("open", "caution", "closed"):
+                self.assertGreater(later["expires_at"], st["expires_at"], (name, d, later["reason"]))
+            gone = run(trip_fn, data, meta, d, fmt, now=NOW + timedelta(hours=2))
+            self.assertEqual(gone["state"], "unknown", (name, d, gone["reason"]))
+
+    def test_expiry_is_the_earliest_input(self):
+        data, meta, _ = V.build("open")
+        st = run(H.sumas, data, meta)
+        self.assertLessEqual(st["expires_at"], NOW + state.EVENTS_STALE)
+        self.assertTrue(all(r["expires_at"] for r in st["rows"]))
 
 
 class BorderTests(unittest.TestCase):

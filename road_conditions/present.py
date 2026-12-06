@@ -11,10 +11,10 @@ from . import store
 from .match import chord_bearing, pick_cameras
 from .providers import REGIONS
 from .providers.base import parse_iso
-from .state import BORDER_STALE, HEF_STALE, PASS_STALE, STATION_STALE, fresh
+from .state import HEF_STALE, SITES as SITE_NAMES, STATION_STALE, fresh, station_ok
 
 CHIP = {"open": ("open", "Open"), "caution": ("caution", "Caution"), "closed": ("closed", "Closed"),
-        "nodata": ("nodata", "No data"), "stale": ("unknown", "Not updating"), "unknown": ("unknown", "Unknown"),
+        "nodata": ("nodata", "No data"), "stale": ("unknown", "Stale"), "unknown": ("unknown", "Unknown"),
         "checking": ("checking", "Checking")}
 BANNER_CLASS = {"open": "open", "caution": "caution", "closed": "closed", "unknown": "unknown", "checking": "checking"}
 BOUNDARY = 3000          # m: a charger this close to a section boundary belongs to the section ending there
@@ -107,7 +107,7 @@ def _facts(sec, m, row, fmt, now):
         return {"kind": "station", "air": fmt.temp(st.get("air_c")) if st.get("air_c") is not None else None,
                 "road": fmt.temp(st.get("road_c")) if st.get("road_c") is not None else None,
                 "name": st["name"], "surface": (st.get("surface") or "").strip().rstrip(".").capitalize(),
-                "stale": not fresh(st.get("reported_at"), now, STATION_STALE),
+                "stale": not station_ok(st, now),
                 "time": fmt.time(st.get("reported_at"))}
     if m.get("surfaces"):
         return {"kind": "surface", "surface": m["surfaces"][0]["text"]}
@@ -123,6 +123,13 @@ def rows(trip, st, fmt, now, direction):
         sec = r["section"]
         m = matched["sections"][sec["idx"]]
         chip = CHIP.get(r["state"], CHIP["unknown"])
+        not_updating = r["state"] == "stale" or (r["state"] == "unknown" and (
+            r.get("station_stale") or (r.get("pass_state") and r["pass_state"]["reported_at"]
+                                       and not r["pass_state"]["fresh"])))
+        if not_updating:
+            chip = CHIP["stale"]
+        row_as_of = fmt.time(r["as_of"]) if r.get("as_of") else ""
+        banner_as_of = fmt.time(st["as_of"]) if st.get("as_of") else ""
         a, b = (sec["from"], sec["to"]) if direction == "fwd" else (sec["to"], sec["from"])
         mine = [ln for ln in r["lines"]]
         cams = []
@@ -134,13 +141,17 @@ def rows(trip, st, fmt, now, direction):
         cfg = REGIONS.get(sec["region"]) or {}
         out.append({
             "idx": sec["idx"], "state": chip[0], "chip_word": chip[1], "road": sec["label"],
+            "chip_icon": "clock" if not_updating else chip[0],
+            "expires": _ms(r.get("expires_at")),
             "from": a, "to": b, "km": fmt.dist(sec["end"] - sec["start"]),
             "lines": [{"kind": "info" if ln["other"] else ln["kind"], "text": ln["text"],
                        "detail": ln.get("detail") or "", "source": ln.get("source") or cfg.get("provider", ""),
-                       "other": ln["other"]} for ln in mine],
+                       "other": ln["other"], "stale": bool(ln.get("stale"))} for ln in mine],
             "first": mine[0] if mine else None, "more": max(0, len(mine) - 1),
             "note": r.get("note"), "down": r.get("down", False), "stale": r.get("stale", False) or r["state"] == "stale",
-            "as_of": fmt.time(r["as_of"]) if r.get("as_of") else "",
+            "as_of": row_as_of,
+            # The banner already says when reports stopped; a row repeats it only when its time differs.
+            "stale_line": (r.get("stale") or r["state"] == "stale") and row_as_of != banner_as_of,
             "facts": _facts(sec, m, r, fmt, now),
             "chargers": [_charger_view(c, fmt) for c in chargers[sec["idx"]]],
             "charger_sum": _charger_summary(chargers[sec["idx"]]),
@@ -214,6 +225,7 @@ def border_card(trip, st, fmt, now):
             "minutes": w["minutes"], "last_minutes": w["last_minutes"],
             "time": fmt.time(w["reported_at"]) if w["reported_at"] else "",
             "source": "CBP" if w["into"] == "US" else "CBSA", "known": w["reported_at"] is not None,
+            "expires": _ms(w.get("expires_at")),
         })
     mine = waits[0]
     return {"name": crossing["name"], "mine": mine, "other": waits[1] if len(waits) > 1 else None,
@@ -232,16 +244,32 @@ def footer(trip, fmt, now):
     return {"sources": " · ".join(parts), "zone": fmt.zone_note(now)}
 
 
-def banner(st, fmt, trip, needs_setup):
+def _ms(dt):
+    """Epoch milliseconds for the page's expiry clock ("" for none)."""
+    dt = parse_iso(dt) if isinstance(dt, str) else dt
+    return int(dt.timestamp() * 1000) if dt else ""
+
+
+def banner(st, fmt, trip, needs_setup, now=None):
     cls = BANNER_CLASS.get(st["state"], "unknown")
     as_of = st.get("as_of")
+    stale = st.get("stale_banner")
+    region = next((s["region"] for s in trip.sections if s["region"] in SITE_NAMES), None)
     return {"cls": cls, "word": st["word"], "reason": st["reason"],
+            # The banner time is when we last checked the road reports (not a source "as of" time).
             "as_of": fmt.time(as_of) if as_of and cls != "checking" else "",
-            "as_of_word": "Last report" if st.get("stale_banner") else "As of",
+            "as_of_word": "Last checked" if stale else "Checked",
+            "zone": fmt.zone_short(now),
             "admin": (f"An admin can add a {needs_setup[0]} access code in Settings → Road Conditions."
                       if needs_setup and st["word"] == "No road data" else ""),
-            "icon": {"open": "open", "caution": "caution", "closed": "closed"}.get(cls, "unknown"),
-            "checking": cls == "checking"}
+            "icon": "clock" if stale else {"open": "open", "caution": "caution", "closed": "closed"}.get(cls, "unknown"),
+            "checking": cls == "checking",
+            "expires": _ms(st.get("expires_at")),
+            # What the page shows by itself once ``expires`` passes without a refresh.
+            "expired_reason": (f"These reports haven’t updated since {fmt.time(as_of)}. "
+                               f"Check {SITE_NAMES.get(region, 'the road authority')} before you leave."
+                               if as_of else "These reports aren’t updating."),
+            }
 
 
 def page(trip, all_trips, direction, now, st=None, fmt=None):
@@ -250,7 +278,8 @@ def page(trip, all_trips, direction, now, st=None, fmt=None):
     rv = rows(trip, st, fmt, now, direction)
     return {
         "toolbar": dict(toolbar(trip, all_trips, direction), distance=fmt.dist(trip.route.get("distance"))),
-        "banner": banner(st, fmt, trip, store.regions_needing_setup(trip)),
+        "banner": banner(st, fmt, trip, store.regions_needing_setup(trip), now),
+        "now_ms": _ms(now),
         "rows": rv, "pass": pass_card(trip, st, fmt, now, direction, rv), "border": border_card(trip, st, fmt, now),
         "footer": footer(trip, fmt, now), "direction": direction, "trip_id": trip.pk,
         "checking": st["state"] == "checking",

@@ -103,7 +103,8 @@ def _caution_phrase(rows, direction, skip_ids):
     first = None
     for row in rows:
         for line in row["lines"]:
-            if line["other"] or line.get("future") or line["kind"] != "caution" or line["id"] in skip_ids:
+            if line["other"] or line.get("future") or line.get("stale") or line["kind"] != "caution" \
+                    or line["id"] in skip_ids:
                 continue
             first = (row, line)
             break
@@ -141,8 +142,9 @@ def spoken(trip, st, fmt, now):
         return {"say": " ".join(s for s in (first, border) if s), "state": st["state"]}
 
     sentences, used = [], set()
+    gap_s = None
     closures = [(r, ln) for r in rows for ln in r["lines"]
-                if ln["kind"] == "closed" and not ln["other"] and not ln.get("future")]
+                if ln["kind"] == "closed" and not ln["other"] and not ln.get("future") and not ln.get("stale")]
     if closures:
         r, ln = closures[0]
         sentences.append(_closure(r, ln, st, direction, fmt))
@@ -163,22 +165,30 @@ def spoken(trip, st, fmt, now):
     elif st["state"] == "caution":
         caution = _caution_phrase(rows, direction, used)
         restricted = pass_s and any(w in pass_s for w in LEVEL_SPOKEN.values())
+        # Sections without a current report: never call them open.
+        gaps = any(r["state"] not in ("open", "caution", "closed") for r in rows)
+        gap_s = f"Part of the way to {dest} isn't reporting." if gaps else None
         if restricted:
             out = [pass_s]
             if caution:
                 out.append(f"Watch for {caution}.")
+            elif gaps:
+                out.append(gap_s)
             else:
                 out.append(f"The rest of the way to {dest} is open.")
         else:
+            lead = "Caution" if gaps else "Roads are open with caution"
             if caution:
-                opener = f"Roads are open with caution: {caution}."
+                opener = f"{lead}: {caution}."
             elif pass_rows:
-                opener = f"Roads are open with caution at {_pass_name(pass_rows[0]['pass_state']['name'])}."
+                opener = f"{lead} at {_pass_name(pass_rows[0]['pass_state']['name'])}."
             else:
-                opener = f"Roads to {dest} are open with caution."
+                opener = f"Roads to {dest} need caution." if gaps else f"Roads to {dest} are open with caution."
             out = [opener]
             if pass_s:
                 out.append(pass_s)
+            if gaps:
+                out.append(gap_s)
         if border:
             out.append(border)
     else:  # closed
@@ -189,7 +199,9 @@ def spoken(trip, st, fmt, now):
             out.append(border)
 
     out = [s for s in out if s]
-    # Keep closures and the border; drop from the middle to stay within three sentences.
+    # Keep the opener, the "isn't reporting" note and the border; drop from the middle for three sentences.
+    keep = {out[0], border, gap_s}
     while len(out) > 3:
-        out.pop(-2)
+        drop = next((i for i in range(len(out) - 1, 0, -1) if out[i] not in keep), len(out) - 2)
+        out.pop(drop)
     return {"say": " ".join(out), "state": st["state"]}

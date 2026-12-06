@@ -23,6 +23,8 @@ BORDER_STALE = timedelta(minutes=60)
 # TODO(hef): provisional 13 h until the 24 h capture on builder.mi finishes.
 HEF_STALE = timedelta(hours=13)
 CHECKING_FOR = timedelta(seconds=60)
+# A source time this far ahead of the hub clock is accepted (clock skew); further is not fresh.
+FUTURE_SLACK = timedelta(minutes=5)
 
 WINTER_SURFACES = ("wet", "snow", "snowy", "slush", "slushy", "ice", "icy", "frost", "frosty")
 RANK = {"open": 0, "unknown": 1, "caution": 2, "closed": 3}
@@ -37,8 +39,34 @@ def _age(value, now):
 
 
 def fresh(value, now, limit):
+    """True only for a known source time no older than ``limit`` and not in the future (beyond skew)."""
     age = _age(value, now)
-    return age is not None and age <= limit
+    return age is not None and -FUTURE_SLACK <= age <= limit
+
+
+def expiry(value, limit):
+    """When a reading at ``value`` stops being fresh (None for no time)."""
+    dt = parse_iso(value) if isinstance(value, str) else value
+    return None if dt is None else dt + limit
+
+
+def station_ok(st, now):
+    """A station reading may count: fresh and carrying at least one temperature."""
+    return bool(st) and fresh(st.get("reported_at"), now, STATION_STALE) and \
+        (st.get("air_c") is not None or st.get("road_c") is not None)
+
+
+def pass_report_ok(rep, now):
+    """A WSDOT pass report may count: fresh and carrying a condition, a temperature or restrictions."""
+    if not rep or not fresh(rep.get("reported_at"), now, PASS_STALE):
+        return False
+    has_restriction = any((r.get("text") or "").strip() for r in rep.get("restrictions") or [])
+    return bool((rep.get("road_condition") or "").strip()) or rep.get("air_c") is not None or has_restriction
+
+
+def _earliest(*times):
+    times = [t for t in times if t is not None]
+    return min(times) if times else None
 
 
 def evaluate(trip, sections, matched, feeds, direction, now, fmt, borders=None, starting=False):
@@ -56,7 +84,8 @@ def evaluate(trip, sections, matched, feeds, direction, now, fmt, borders=None, 
         if row.get("as_of"):
             as_of.append(row["as_of"])
         for line in row["lines"]:
-            if not line["other"] and not line.get("future"):
+            # A line from a stale read is shown as the last report but never decides a state.
+            if not line["other"] and not line.get("future") and not line.get("stale"):
                 causes[line["kind"]].append((sec, line))
         if row["state"] in ("stale", "nodata", "unknown", "checking"):
             causes["unknown"].append((sec, row))
@@ -68,6 +97,8 @@ def evaluate(trip, sections, matched, feeds, direction, now, fmt, borders=None, 
         "state": state, "word": word, "reason": reason,
         "as_of": min(as_of) if as_of else None,
         "stale_banner": state == "unknown" and word == "Not updating",
+        # The verdict is only good until its first input goes stale; the page downgrades itself then.
+        "expires_at": _earliest(*(r["expires_at"] for r in rows)) if state in ("open", "caution", "closed") else None,
         "rows": rows, "border": border, "direction": direction,
         "unplaced": unplaced,
     }
@@ -76,7 +107,7 @@ def evaluate(trip, sections, matched, feeds, direction, now, fmt, borders=None, 
 def _section(sec, sections, m, feeds, direction, now, fmt, starting):
     cfg = REGIONS.get(sec["region"])
     row = {"idx": sec["idx"], "section": sec, "lines": [], "state": "open", "note": None, "as_of": None,
-           "pass_state": None}
+           "pass_state": None, "expires_at": None, "station_stale": None}
     if cfg is None:
         row.update(state="nodata", note="No data for this section")
         return row
@@ -93,14 +124,15 @@ def _section(sec, sections, m, feeds, direction, now, fmt, starting):
     down = checked is None
     row["down"] = down
     row["as_of"] = checked
-    stale = not down and now - checked > EVENTS_STALE
+    stale = not down and not fresh(checked, now, EVENTS_STALE)
+    expires = [] if down or stale else [expiry(checked, EVENTS_STALE)]
 
     lines = []
     for ev in [] if down else m["events"]:
         if ev.get("info_only"):
             continue
         mine = ev.get("applies", "both") in ("both", direction)
-        kind = "closed" if ev.get("closed") else "caution" if (ev.get("severity") == "MAJOR" or ev.get("chain") == "all") else "info"
+        kind = "closed" if ev.get("closed") else "caution" if _caution_event(ev) else "info"
         line = {"kind": kind, "other": not mine, "id": ev["id"], "at": ev["range"][0],
                 "text": T.event_text(ev, sec, direction, fmt, now), "detail": ev.get("text") or "",
                 "source": ev.get("source"), "cause": ev.get("cause"), "event": ev}
@@ -111,6 +143,8 @@ def _section(sec, sections, m, feeds, direction, now, fmt, starting):
             line.update(kind="info", future=True, text=T.future_prefix(start, fmt, now) + line["text"])
         if not mine:
             line["text"] = "Other direction: " + line["text"]
+        if stale:
+            line.update(stale=True, text="Last report: " + line["text"])
         lines.append(line)
 
     pass_state = None
@@ -118,16 +152,27 @@ def _section(sec, sections, m, feeds, direction, now, fmt, starting):
     if p:
         pass_state = _pass(sec, p, m, direction, now, fmt, lines)
         row["pass_state"] = pass_state
+        if pass_state["fresh"]:
+            limit = PASS_STALE if pass_state["kind"] == "wsdot" else STATION_STALE
+            expires.append(expiry(pass_state["reported_at"], limit))
     for h in m.get("forecasts") or []:
         if fresh(h.get("issued_at"), now, HEF_STALE) and any("snowfall" in w.lower() for w in h.get("warnings") or []):
             lines.append({"kind": "caution", "other": False, "id": h["id"], "at": sec["start"],
                           "text": f"Snowfall warning for {T.where(sec)}", "detail": "; ".join(h["warnings"]),
                           "source": "DriveBC", "cause": "Snowfall warning", "has_place": True})
+            expires.append(expiry(h["issued_at"], HEF_STALE))
+
+    st = m.get("station")
+    station_bad = bool(st) and not station_ok(st, now)
+    if st and not station_bad:
+        expires.append(expiry(st["reported_at"], STATION_STALE))
+    if station_bad:
+        row["station_stale"] = st
 
     lines.sort(key=lambda ln: (ln["other"], -LINE_RANK[ln["kind"]],
                                ln["at"] if direction == "fwd" else -ln["at"]))
     row["lines"] = lines
-    mine_kinds = {ln["kind"] for ln in lines if not ln["other"] and not ln.get("future")}
+    mine_kinds = {ln["kind"] for ln in lines if not ln["other"] and not ln.get("future") and not ln.get("stale")}
     if "closed" in mine_kinds:
         row["state"] = "closed"
     elif "caution" in mine_kinds:
@@ -138,8 +183,19 @@ def _section(sec, sections, m, feeds, direction, now, fmt, starting):
         row.update(state="unknown", note="Road reports unavailable")
     elif pass_state and not pass_state["fresh"]:
         row["state"] = "unknown"
+    elif station_bad:
+        row.update(state="unknown", note="Weather station not updating")
     row["stale"] = stale
+    if row["state"] in ("open", "caution", "closed"):
+        row["expires_at"] = _earliest(*expires)
     return row
+
+
+def _caution_event(ev):
+    if ev.get("severity") == "MAJOR" or ev.get("chain") == "all":
+        return True
+    # A road whose state the agency didn't report isn't known to be open.
+    return bool(ev.get("state_missing"))
 
 
 def _pass(sec, p, m, direction, now, fmt, lines):
@@ -153,7 +209,7 @@ def _pass(sec, p, m, direction, now, fmt, lines):
         out.update(kind="wsdot", reading=rep)
         if rep:
             out["reported_at"] = rep["reported_at"]
-            out["fresh"] = fresh(rep["reported_at"], now, PASS_STALE)
+            out["fresh"] = pass_report_ok(rep, now)
         if rep and out["fresh"]:
             for r in rep["restrictions"]:
                 letter = (r["direction"][:1] or "").upper()
@@ -180,7 +236,7 @@ def _pass(sec, p, m, direction, now, fmt, lines):
         out.update(kind="station", reading=st)
         if st:
             out["reported_at"] = st["reported_at"]
-            out["fresh"] = fresh(st["reported_at"], now, STATION_STALE)
+            out["fresh"] = station_ok(st, now)
         if st and out["fresh"] and st.get("road_c") is not None and st["road_c"] <= 0 and \
                 (st.get("surface") or "").lower() in WINTER_SURFACES:
             lines.append({"kind": "caution", "other": False, "id": st["id"] + ":road", "at": sec["start"],
@@ -231,15 +287,29 @@ def _banner(trip, sections, rows, causes, unplaced, direction, now, fmt, startin
     unk = [r for r in rows if r["state"] == "unknown"]
     if unk:
         ps = unk[0]["pass_state"]
-        if ps and ps["reported_at"]:
-            return "unknown", "Not updating", f"{ps['name']} conditions haven’t updated since {fmt.time(ps['reported_at'])}."
-        return "unknown", "Unknown", f"No recent reading from {ps['name'] if ps else T.where(unk[0]['section'])}."
+        if ps and not ps["fresh"]:
+            if ps["reported_at"]:
+                return "unknown", "Not updating", f"{ps['name']} conditions haven’t updated since {fmt.time(ps['reported_at'])}."
+            return "unknown", "Unknown", f"No recent reading from {ps['name']}."
+        st = unk[0].get("station_stale")
+        if st:
+            when = parse_iso(st.get("reported_at")) if st.get("reported_at") else None
+            if when is not None and when <= now + FUTURE_SLACK:
+                return "unknown", "Not updating", (f"The {st['name']} weather station hasn’t updated since "
+                                                   f"{fmt.time(when)}.")
+            return "unknown", "Unknown", f"No usable reading from the {st['name']} weather station."
+        return "unknown", "Unknown", f"No recent reading from {T.where(unk[0]['section'])}."
     if any(r["state"] == "checking" for r in rows):
         return "checking", "Checking roads…", ""
     a, b = (trip["origin"], trip["dest"]) if direction == "fwd" else (trip["dest"], trip["origin"])
     if causes["info"]:
         sec, line = causes["info"][0]
-        return "open", "Open", f"No closures. {line['cause'] or 'Road report'} on {T.where(sec)}."
+        a, b = T.ends(sec, direction)
+        start = sec["start"] if direction == "fwd" else sec["end"]
+        rng = (line.get("event") or {}).get("range") or (line["at"], line["at"])
+        mid = (max(rng[0], sec["start"]) + min(rng[1], sec["end"])) / 2
+        near = a if abs(mid - start) <= abs(mid - (sec["end"] + sec["start"] - start)) else b
+        return "open", "Open", f"Open. {line['cause'] or 'Road report'} on {T.where(sec)} near {near}."
     return "open", "Open", f"No closures or warnings from {a} to {b}."
 
 
@@ -248,7 +318,7 @@ def _place_line(sec, line):
     if line.get("has_place"):
         return text
     if text.startswith("Closed"):
-        return f"{T.where(sec)} closed{text[len('Closed'):]}"
+        return f"{T.where(sec)} is closed{text[len('Closed'):]}"
     return f"{text} on {T.where(sec)}"
 
 
@@ -281,6 +351,7 @@ def _border(trip, sections, borders, direction, now):
         is_fresh = minutes is not None and fresh(reported, now, BORDER_STALE)
         out["waits"].append({"into": into, "minutes": minutes if is_fresh else None, "fresh": is_fresh,
                              "reported_at": reported, "last_minutes": minutes,
+                             "expires_at": expiry(reported, BORDER_STALE) if is_fresh else None,
                              "status": rec.get("status") if rec else None, "mine": into == yours})
     return out
 

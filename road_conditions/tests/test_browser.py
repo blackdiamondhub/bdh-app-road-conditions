@@ -145,6 +145,30 @@ class BrowserTests(StaticLiveServerTestCase):
                          self.live_server_url + reverse("road_conditions_index") + "cam/no-such-camera")
         self.until(lambda drv: drv.find_elements("css selector", ".rc-thumb.rc-noimg"), "the image-unavailable state")
 
+    def test_verdict_expires_on_the_page_without_a_refresh(self):
+        # The refresh is blocked (viewer open) and the fetch would fail anyway: the page must still
+        # stop saying Open once its data passes the stale limit.
+        d = self.driver
+        self.open_page()
+        banner = self.css(".rc-banner")
+        self.assertEqual(banner.get_attribute("data-rc-state"), "open")
+        expires = int(banner.get_attribute("data-expires"))
+        now = int(self.css("#rc-meta").get_attribute("data-now"))
+        self.assertTrue(0 < expires - now <= 30 * 60 * 1000, "an open verdict lasts at most until the road reports go stale")
+        self.assertTrue(d.find_elements("css selector", ".rc-seg.open[data-expires]"))
+        self.css(".rc-thumb[data-cam]").click()
+        self.until(lambda drv: self.css("#rc-viewer").is_displayed(), "the camera viewer")
+        # Move the page clock past the expiry, as if the hub had stopped answering for 31 minutes.
+        d.execute_script("document.getElementById('rc-meta').dataset.now = String(arguments[0]);"
+                         "document.querySelectorAll('[data-expires]').forEach(function (e) {"
+                         "  e.dataset.expires = String(Date.now() - 1000); });"
+                         "document.dispatchEvent(new Event('visibilitychange'));", expires + 60_000)
+        self.until(lambda drv: self.css(".rc-banner").get_attribute("data-rc-state") == "unknown", "the banner to expire")
+        self.assertIn("Not updating", self.css(".rc-banner").text)
+        self.assertEqual(d.find_elements("css selector", ".rc-seg.open, .rc-seg.caution, .rc-seg.closed"), [])
+        self.assertTrue(self.css("#rc-viewer").is_displayed(), "expiry must not depend on closing the viewer")
+        self.shot("3-expired")
+
     def test_no_overflow_from_601_to_1920(self):
         # Two trips with long names, so the trip picker is in the toolbar and has to wrap.
         from road_conditions import segments

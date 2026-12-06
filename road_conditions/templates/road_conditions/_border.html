@@ -7,7 +7,7 @@
   <div class="rc-wait stale"><div class="rc-v">{% include "road_conditions/_icon.html" with name="clock" %}Not updating</div></div>
   <div class="rc-last">Last report at {{ w.time }}: {% if w.last_minutes %}{{ w.last_minutes }} min{% else %}no wait{% endif %} {{ w.into }}</div>
   {% else %}
-  <div class="rc-wait"><div class="rc-v">{% if w.minutes %}{{ w.minutes }}<small>min</small>{% else %}No wait{% endif %}</div><div class="rc-into">{{ w.into|capfirst }}</div></div>
+  <div class="rc-wait"{% if w.expires %} data-expires="{{ w.expires }}" data-expired-tpl="rc-x-wait"{% endif %}><div class="rc-v">{% if w.minutes %}{{ w.minutes }}<small>min</small>{% else %}No wait{% endif %}</div><div class="rc-into">{{ w.into|capfirst }}</div></div>
   {% endif %}
   <div class="rc-bc-sub">{{ border.name }}</div>
   {% if border.other %}{% with o=border.other %}<div class="rc-bc-other">{{ o.into|capfirst }}: {% if not o.known %}no report{% elif not o.fresh %}not updating{% elif o.minutes %}{{ o.minutes }} min{% else %}no wait{% endif %}</div>{% endwith %}{% endif %}

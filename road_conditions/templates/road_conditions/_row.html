@@ -1,8 +1,8 @@
-<article class="rc-seg {{ r.state }}" data-rc-row="{{ r.idx }}">
+<article class="rc-seg {{ r.state }}" data-rc-row="{{ r.idx }}"{% if r.expires %} data-expires="{{ r.expires }}" data-expired-tpl="rc-x-chip"{% endif %}>
   <div class="rc-rail"></div>
   <button type="button" class="rc-what" aria-expanded="false" aria-controls="rc-exp-{{ r.idx }}">
-    <span class="rc-t"><span class="rc-chip {{ r.state }}">{% include "road_conditions/_icon.html" with name=r.state %}{{ r.chip_word }}</span><b>{{ r.road }}</b>
-      <span>{{ r.from }} → {{ r.to }}</span><span class="rc-km">{{ r.km }}</span></span>
+    <span class="rc-t"><span class="rc-chip {{ r.state }}">{% include "road_conditions/_icon.html" with name=r.chip_icon %}{{ r.chip_word }}</span><b>{{ r.road }}</b>
+      <span class="rc-span">{{ r.from }} → {{ r.to }}<span class="rc-km"> · {{ r.km }}</span></span></span>
     {% if r.state == "nodata" %}
     <span class="rc-ev none">{% include "road_conditions/_icon.html" with name="nodata" %}<span>No data for this section</span></span>
     {% elif r.state == "checking" %}
@@ -12,10 +12,10 @@
     {% elif not r.lines %}
     <span class="rc-ev none">{% include "road_conditions/_icon.html" with name="open" %}<span>{% if r.stale %}No closures or warnings in the last report{% else %}No closures, warnings or roadwork{% endif %}</span></span>
     {% else %}
-    {% for ln in r.lines %}<span class="rc-ev {{ ln.kind }}{% if not forloop.first %} rc-more-line{% endif %}">{% include "road_conditions/_icon.html" with name=ln.kind %}<span>{% if ln.other %}<span class="rc-other">Other direction:</span> {% endif %}{{ ln.text }}</span></span>{% endfor %}
+    {% for ln in r.lines %}<span class="rc-ev {{ ln.kind }}{% if ln.stale %} rc-ev-stale{% endif %}{% if not forloop.first %} rc-more-line{% endif %}">{% include "road_conditions/_icon.html" with name=ln.kind %}<span>{% if ln.other %}<span class="rc-other">Other direction:</span> {% endif %}{{ ln.text }}</span></span>{% endfor %}
     {% if r.more %}<span class="rc-more">+{{ r.more }} more</span>{% endif %}
     {% endif %}
-    {% if r.stale and r.state != "nodata" %}<span class="rc-ev rc-stale-line">{% include "road_conditions/_icon.html" with name="clock" %}<span>Not updated since {{ r.as_of }}</span></span>{% endif %}
+    {% if r.stale_line and r.state != "nodata" %}<span class="rc-ev rc-stale-line">{% include "road_conditions/_icon.html" with name="clock" %}<span>Not updated since {{ r.as_of }}</span></span>{% endif %}
   </button>
   <div class="rc-facts">
     {% if r.facts %}

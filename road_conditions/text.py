@@ -108,6 +108,11 @@ class Fmt:
             return self.time(d)
         return f"{d.strftime('%a')} {self.time(d)}"
 
+    def zone_short(self, now=None):
+        """The zone for the banner time: "UTC-7" when the abbreviation is ambiguous, else "PST"."""
+        note = self.zone_note(now)[len("Times are "):].rstrip(".")
+        return note.split(" (")[0]
+
     def zone_note(self, now=None):
         """Footer note: "Times are UTC-7." when the zone's abbreviation is ambiguous, else "Times are PST (UTC-8).\""""
         d = (now or datetime.now(timezone.utc)).astimezone(self.tz)
@@ -156,8 +161,8 @@ def place_phrase(rng, sec, direction, fmt, line_event):
         if d_end < 1500:
             return f"for {fmt.dist(length)} to {b}"
         if d_end < d_start:
-            return f"for {fmt.dist(length)}, {fmt.dist(d_end)} before {b}"
-        return f"for {fmt.dist(length)}, {fmt.dist(d_start)} past {a}"
+            return f"for {fmt.dist(length)}, starting {fmt.dist(d_end)} before {b}"
+        return f"for {fmt.dist(length)}, starting {fmt.dist(d_start)} past {a}"
     if d_start < 1500:
         return f"at {a}"
     if d_end < 1500:

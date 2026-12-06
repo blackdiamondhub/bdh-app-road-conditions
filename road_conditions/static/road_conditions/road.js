@@ -120,6 +120,38 @@
     if (e.target.matches('[data-rc-autosubmit]')) e.target.form.submit();
   });
 
+  // ---- expiry: a verdict never outlives its data, even if refreshes stop or fail ----
+  // The server stamps each verdict with when its oldest input goes stale (data-expires, epoch ms)
+  // and its own clock (rc-meta data-now). This runs whatever the viewer or focus is doing.
+  var skew = 0;
+  function syncClock() {
+    var n = +meta().dataset.now;
+    if (n) skew = n - Date.now();
+  }
+  function expire() {
+    var now = Date.now() + skew;
+    document.querySelectorAll('[data-expires]').forEach(function (el) {
+      var t = +el.dataset.expires;
+      if (!t || t > now) return;
+      el.removeAttribute('data-expires');
+      var tpl = document.getElementById(el.dataset.expiredTpl);
+      if (el.matches('.rc-seg')) {
+        el.classList.remove('open', 'caution', 'closed');
+        el.classList.add('unknown');
+        el.dataset.rcExpired = '1';
+        var chip = el.querySelector('.rc-chip');
+        if (chip && tpl) chip.replaceWith(tpl.content.firstElementChild.cloneNode(true));
+      } else if (tpl) {
+        el.replaceWith(tpl.content.firstElementChild.cloneNode(true));
+      }
+    });
+  }
+  window.rcExpire = expire;   // for tests
+  setInterval(expire, 15000);
+  ['visibilitychange', 'pageshow', 'online', 'focus'].forEach(function (ev) {
+    (ev === 'visibilitychange' ? document : window).addEventListener(ev, expire);
+  });
+
   // ---- refresh ----
   function busy() {
     if (!viewer.hidden) return true;
@@ -146,10 +178,14 @@
         if (r) setExpanded(r, true);
       });
       applyNight();
-    }).catch(function () { /* keep what's on screen; the next tick tries again */ })
+      syncClock();
+      expire();
+    }).catch(function () { /* keep what's on screen (it expires by itself); the next tick tries again */ })
       .then(schedule);
   }
 
   applyNight();
+  syncClock();
+  expire();
   schedule();
 })();

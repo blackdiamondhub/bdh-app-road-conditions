@@ -68,6 +68,10 @@ body.rc-page .content-wrapper { padding: 0; }
 .rc-t b { font-size: 24px; font-weight: 700; }
 .rc-t > span { font-size: 20px; color: var(--mut); }
 .rc-t .rc-km { color: var(--dim); font-size: 18px; }
+/* "From → To · distance" wraps as one unit under the road name, the same way on every row. */
+.rc-t .rc-span { white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.rc-banner .rc-zone { font-weight: 400; color: inherit; opacity: .8; }
+.rc-ev.rc-ev-stale { opacity: .85; }
 .rc .rc-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 16px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
   padding: 3px 10px 3px 8px; border-radius: 999px; background: rgba(0,0,0,.25); align-self: center; }
 .rc-chip svg { width: 18px; height: 18px; }
@@ -214,6 +218,7 @@ body.rc-page .content-wrapper { padding: 0; }
   .rc-seg { grid-template-columns: 8px minmax(0, 1fr) 230px; }
   .rc-rail { grid-row: 1 / span 3; }
   .rc-seg .rc-thumbs, .rc-seg .rc-nocam { grid-column: 2 / -1; max-width: none; width: auto; margin-top: 10px; text-align: left; }
+  .rc-t .rc-span { flex-basis: 100%; }
   .rc-chg-row { grid-template-columns: minmax(0, 1fr) 180px 120px 190px; }
   .rc-pass-name { font-size: 26px; }
 }
@@ -251,11 +256,12 @@ body.rc-page .content-wrapper { padding: 0; }
   .rc-t b { font-size: 19px; } .rc-t > span { font-size: 16px; } .rc-t .rc-km { font-size: 15px; }
   .rc .rc-chip { font-size: 13px; }
   .rc-ev { font-size: 16px; } .rc-ev svg { width: 18px; height: 18px; }
-  .rc-facts { grid-column: 2; font-size: 16px; margin-top: 8px; } .rc-st b { font-size: 17px; } .rc-st small { display: inline; font-size: 14px; } .rc-st small::before { content: " · "; }
+  .rc-facts { grid-column: 2; font-size: 16px; margin-top: 8px; } .rc-st b { font-size: 17px; } .rc-st small { display: inline; font-size: 14px; } .rc-st b + small::before { content: " · "; }
   .rc-seg .rc-thumbs, .rc-seg .rc-nocam { grid-column: 2; font-size: 15px; }
-  .rc-thumb { flex-basis: 160px; height: 94px; }
-  .rc-thumb.rc-extra { display: block; }
-  .rc-thumbs-more { display: none; }
+  /* Two thumbnails share the width with the "+N" tile, so phone users see there are more. */
+  .rc-thumbs { overflow: visible; }
+  .rc-thumb { flex: 1 1 0; min-width: 0; height: 88px; }
+  .rc-thumbs-more { flex: 0 0 56px; height: 88px; }
   .rc-exp { grid-column: 2; }
   .rc-chg-row { grid-template-columns: 1fr auto; font-size: 16px; gap: 2px 10px; }
   .rc-chg-row .rc-nm { grid-column: 1 / -1; font-weight: 600; } .rc-chg-row .rc-spec { grid-column: 1; } .rc-chg-row .rc-off { grid-column: 2; text-align: right; }

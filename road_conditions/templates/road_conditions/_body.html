@@ -1,4 +1,4 @@
-<span hidden id="rc-meta" data-night="{{ night|yesno:'1,0' }}" data-cold="{{ checking|yesno:'1,0' }}"></span>
+<span hidden id="rc-meta" data-night="{{ night|yesno:'1,0' }}" data-cold="{{ checking|yesno:'1,0' }}" data-now="{{ now_ms }}"></span>
 {% if not trip %}
 <section class="rc-empty">
   <h2>No trips yet</h2>
@@ -29,13 +29,12 @@
   </div></div>
 </div>
 
-<section class="rc-banner {{ banner.cls }}" aria-live="polite" data-rc-state="{{ banner.cls }}">
+<section class="rc-banner {{ banner.cls }}" aria-live="polite" data-rc-state="{{ banner.cls }}"{% if banner.expires %} data-expires="{{ banner.expires }}" data-expired-tpl="rc-x-banner"{% endif %}>
   <div class="rc-ic">{% include "road_conditions/_icon.html" with name=banner.icon %}</div>
   <div><div class="rc-w">{{ banner.word }}</div><div class="rc-r">{{ banner.reason }}</div>
     {% if banner.admin %}<div class="rc-admin">{{ banner.admin }}</div>{% endif %}</div>
-  <div class="rc-asof">{% if banner.as_of %}{{ banner.as_of_word }} <b>{{ banner.as_of }}</b>{% endif %}</div>
+  <div class="rc-asof">{% if banner.as_of %}{{ banner.as_of_word }} <b>{{ banner.as_of }} <span class="rc-zone">· {{ banner.zone }}</span></b>{% endif %}</div>
 </section>
-
 <div class="rc-main">
   <div class="rc-route" aria-label="Route sections in driving order">
     {% if border and direction == 'rev' %}{% include "road_conditions/_stop.html" %}{% endif %}
@@ -48,4 +47,13 @@
   </aside>
 </div>
 <footer class="rc-foot"><span>{{ footer.sources }}</span><span>{{ footer.zone }}</span></footer>
+{# Shown by road.js, without a server round trip, when the verdict above outlives its data. #}
+<template id="rc-x-banner"><section class="rc-banner unknown" aria-live="polite" data-rc-state="unknown" data-rc-expired="1">
+  <div class="rc-ic">{% include "road_conditions/_icon.html" with name="clock" %}</div>
+  <div><div class="rc-w">Not updating</div><div class="rc-r">{{ banner.expired_reason }}</div></div>
+  <div class="rc-asof">{% if banner.as_of %}Last checked <b>{{ banner.as_of }} <span class="rc-zone">· {{ banner.zone }}</span></b>{% endif %}</div>
+</section></template>
+<template id="rc-x-chip"><span class="rc-chip unknown">{% include "road_conditions/_icon.html" with name="clock" %}Stale</span></template>
+{% if border %}<template id="rc-x-wait"><div class="rc-wait stale" data-rc-expired="1"><div class="rc-v">{% include "road_conditions/_icon.html" with name="clock" %}Not updating</div></div></template>
+<template id="rc-x-stopwait"><span class="rc-stop-wait" data-rc-expired="1"><span class="rc-clock">{% include "road_conditions/_icon.html" with name="clock" %}</span>Not updating</span></template>{% endif %}
 {% endif %}

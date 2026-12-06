@@ -95,6 +95,25 @@ class VoiceTests(VoiceRuleMixin, unittest.TestCase):
         self.check_rules(a)
         self.assertEqual(a["say"], "I don't have road reports for the way to Pullman.")
 
+    def test_caution_never_calls_an_unreporting_section_open(self):
+        def mutate(data, meta):
+            # Chains on the pass (fresh), but every other weather station is two hours old.
+            for s in data["wsdot.weather"]["records"]:
+                s["reported_at"] = (NOW - timedelta(hours=2)).isoformat()
+        for name in ("pass_chains",):
+            a = say(name, H.pullman, "fwd", WA, mutate)
+            self.check_rules(a)
+            self.assertEqual(a["state"], "caution")
+            self.assertNotIn("is open", a["say"])
+            self.assertIn("isn't reporting", a["say"])
+
+    def test_stale_closure_is_not_spoken_as_current(self):
+        def mutate(data, meta):
+            meta["drivebc.events"]["checked_at"] = NOW - timedelta(minutes=45)
+        a = say("closed", mutate=mutate)
+        self.assertEqual(a["state"], "unknown")
+        self.assertNotIn("is closed", a["say"])
+
     def test_every_variant_and_direction_keeps_the_rules(self):
         for name in V.VARIANTS:
             trip_fn, fmt = (H.pullman, WA) if name in ("no_wsdot", "pass_chains") else (H.sumas, BC)
