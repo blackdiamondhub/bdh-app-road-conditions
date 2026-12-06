@@ -3,9 +3,14 @@
 Image URLs come from public feeds, so they are untrusted:
 
 * only cameras matched to a current trip are served (no open proxy);
-* HTTPS to an exact host allowlist; the host is resolved and every address
-  must be public, then we connect to that address (SNI and Host keep the
-  name), so DNS can't steer us inside the LAN;
+* HTTPS to an exact host allowlist, checked before anything is opened;
+* behind the hub's egress proxy (``HTTPS_PROXY``; app containers on a real hub
+  have no DNS of their own) we tunnel with ``CONNECT <host>:443`` and verify
+  TLS for the host end to end; the proxy resolves the name and the hub's
+  egress firewall is what keeps it off the LAN;
+* with no proxy, the host is resolved here and every address must be public,
+  then we connect to that address (SNI and Host keep the name), so DNS can't
+  steer us inside the LAN;
 * no redirects, 5 s connect, 10 s total, 2 MB cap while streaming;
 * JPEG/PNG only, checked by magic bytes and a header reader (no decoding):
   at most 4096 px a side and 4 MP;
@@ -54,6 +59,10 @@ _guard = threading.Lock()
 
 class Rejected(Exception):
     """An image (or its URL) failed a check. The message is a short reason, never the URL."""
+
+
+class ProxyRefused(ConnectionError):
+    """The egress proxy answered CONNECT with something other than 200."""
 
 
 # ── URL and address checks ──
@@ -174,11 +183,110 @@ def _resolve_by(host, resolve, timeout):
         raise Rejected("DNS too slow") from None
 
 
-def tls_opener(host, ip, path, deadline, on_socket=None, clock=time.monotonic):
-    """GET ``path`` from ``ip`` with TLS verified for ``host``; returns an http.client response.
+class Proxy:
+    """An HTTP proxy to tunnel through: ``host``, ``port`` and an optional Basic credential."""
 
-    Every blocking step gets only the time left before ``deadline``, and each
-    socket is handed to ``on_socket`` so the caller's watchdog can cut it.
+    def __init__(self, host, port, auth=None):
+        self.host, self.port, self.auth = host, port, auth
+
+    def __repr__(self):
+        return f"Proxy({self.host}:{self.port})"
+
+
+def proxy_for(host, env=None):
+    """The egress proxy for ``https://<host>`` from the environment, or None (connect directly).
+
+    Reads ``HTTPS_PROXY``/``https_proxy`` (then ``HTTP_PROXY``) and honours ``NO_PROXY``.
+    """
+    import base64
+    from urllib.parse import unquote
+
+    env = os.environ if env is None else env
+    proxies = {}
+    for scheme in ("https", "http"):
+        value = env.get(f"{scheme}_proxy") or env.get(f"{scheme.upper()}_PROXY")
+        if value:
+            proxies[scheme] = value
+    url = proxies.get("https") or proxies.get("http")
+    if not url:
+        return None
+    no_proxy = env.get("no_proxy") or env.get("NO_PROXY") or ""
+    if no_proxy and _bypass(host, no_proxy):
+        return None
+    if "://" not in url:
+        url = "http://" + url
+    parts = urlsplit(url)
+    try:
+        port = parts.port or 3128
+    except ValueError:
+        raise Rejected("unsupported proxy") from None
+    if parts.scheme != "http" or not parts.hostname:
+        raise Rejected("unsupported proxy")
+    # The supervisor hands apps a numeric proxy address. A name would need a lookup that no
+    # deadline can interrupt (and the app may have no DNS), so it is refused, not resolved.
+    try:
+        proxy_ip = ipaddress.ip_address(parts.hostname)
+    except ValueError:
+        raise Rejected("proxy must be an IP address") from None
+    auth = None
+    if parts.username:
+        raw = f"{unquote(parts.username)}:{unquote(parts.password or '')}"
+        auth = "Basic " + base64.b64encode(raw.encode()).decode()
+    return Proxy(str(proxy_ip), port, auth)
+
+
+def _bypass(host, no_proxy):
+    for entry in (e.strip().lower().lstrip(".") for e in no_proxy.split(",")):
+        if entry == "*" or (entry and (host == entry or host.endswith("." + entry))):
+            return True
+    return False
+
+
+MAX_PROXY_HEADER = 8192
+
+
+def _connect_tunnel(proxy, host, left, on_socket):
+    """A socket to ``host:443`` tunnelled through ``proxy`` (HTTP CONNECT), not yet TLS."""
+    # One numeric address, one attempt, no name lookup: the connect can't outlive the deadline.
+    family = socket.AF_INET6 if ipaddress.ip_address(proxy.host).version == 6 else socket.AF_INET
+    sock = socket.socket(family, socket.SOCK_STREAM)
+    if on_socket:
+        on_socket(sock)
+    try:
+        sock.settimeout(min(CONNECT_TIMEOUT, left()))
+        sock.connect((proxy.host, proxy.port))
+        lines = [f"CONNECT {host}:443 HTTP/1.1", f"Host: {host}:443", f"User-Agent: {USER_AGENT}"]
+        if proxy.auth:
+            lines.append(f"Proxy-Authorization: {proxy.auth}")
+        sock.settimeout(left())
+        sock.sendall(("\r\n".join(lines) + "\r\n\r\n").encode("ascii"))
+        head = b""
+        while b"\r\n\r\n" not in head:
+            sock.settimeout(left())
+            # One byte at a time: nothing past the proxy's header may be swallowed,
+            # because the TLS handshake starts right after it.
+            b = sock.recv(1)
+            if not b:
+                raise ConnectionError("proxy closed")
+            head += b
+            if len(head) > MAX_PROXY_HEADER:
+                raise ConnectionError("proxy header too long")
+        status = head.split(b"\r\n", 1)[0].split()
+        if len(status) < 2 or not status[0].startswith(b"HTTP/") or status[1] != b"200":
+            raise ProxyRefused(status[1].decode("ascii", "replace")[:3] if len(status) > 1 else "?")
+        return sock
+    except BaseException:
+        sock.close()
+        raise
+
+
+def tls_opener(host, ip, path, deadline, on_socket=None, clock=time.monotonic, proxy=None):
+    """GET ``path`` with TLS verified for ``host``; returns an http.client response.
+
+    Connects to ``ip`` directly, or with ``proxy`` through a CONNECT tunnel to
+    ``host`` (``ip`` is then None). Every blocking step gets only the time left
+    before ``deadline``, and each socket is handed to ``on_socket`` so the
+    caller's watchdog can cut it.
     """
     def left():
         rem = deadline - clock()
@@ -186,12 +294,15 @@ def tls_opener(host, ip, path, deadline, on_socket=None, clock=time.monotonic):
             raise socket.timeout("deadline")
         return rem
 
-    sock = socket.create_connection((ip, 443), timeout=min(CONNECT_TIMEOUT, left()))
-    if on_socket:
-        on_socket(sock)
+    if proxy is not None:
+        sock = _connect_tunnel(proxy, host, left, on_socket)
+    else:
+        sock = socket.create_connection((ip, 443), timeout=min(CONNECT_TIMEOUT, left()))
+        if on_socket:
+            on_socket(sock)
     try:
         sock.settimeout(left())
-        tls = ssl.create_default_context().wrap_socket(sock, server_hostname=host)
+        tls = _tls_context().wrap_socket(sock, server_hostname=host)
     except (OSError, ssl.SSLError):
         sock.close()
         raise
@@ -233,21 +344,37 @@ class _Watchdog:
         self.timer.cancel()
 
 
-def download(url, resolve=socket.getaddrinfo, opener=tls_opener, clock=time.monotonic):
+def _tls_context():
+    """Full verification: the default context checks the chain and the host name."""
+    return ssl.create_default_context()
+
+
+_ENV = object()
+
+
+def download(url, resolve=socket.getaddrinfo, opener=tls_opener, clock=time.monotonic, proxy=_ENV):
     """``(bytes, content_type)`` for a valid image at ``url``, else :class:`Rejected`.
 
     ``TOTAL_TIMEOUT`` covers everything: DNS, connect, TLS, headers and body.
+    ``proxy`` defaults to the environment's egress proxy (see :func:`proxy_for`).
     """
-    host, path = check_url(url)
+    host, path = check_url(url)                 # the allowlist comes before any connection
     deadline = clock() + TOTAL_TIMEOUT
-    ip = _resolve_by(host, resolve, deadline - clock())
+    if proxy is _ENV:
+        proxy = proxy_for(host)
+    ip = None if proxy is not None else _resolve_by(host, resolve, deadline - clock())
     dog = _Watchdog(deadline - clock())
     resp = None
     try:
         try:
-            resp = opener(host, ip, path, deadline, dog.add)
+            if proxy is not None:
+                resp = opener(host, ip, path, deadline, dog.add, proxy=proxy)
+            else:
+                resp = opener(host, ip, path, deadline, dog.add)
+        except ProxyRefused as exc:
+            raise Rejected(f"proxy refused {exc}") from None
         except (OSError, ssl.SSLError, http.client.HTTPException) as exc:
-            raise Rejected("too slow" if dog.fired else type(exc).__name__) from None
+            raise Rejected("too slow" if dog.fired or clock() >= deadline else type(exc).__name__) from None
         if resp.status != 200:
             raise Rejected(f"HTTP {resp.status}")       # 3xx included: no redirects
         declared = (resp.getheader("Content-Type") or "").split(";")[0].strip().lower()
@@ -268,7 +395,7 @@ def download(url, resolve=socket.getaddrinfo, opener=tls_opener, clock=time.mono
             try:
                 chunk = read(65536)
             except (OSError, ValueError, http.client.HTTPException) as exc:
-                raise Rejected("too slow" if dog.fired else type(exc).__name__) from None
+                raise Rejected("too slow" if dog.fired or clock() >= deadline else type(exc).__name__) from None
             if not chunk:
                 break
             size += len(chunk)

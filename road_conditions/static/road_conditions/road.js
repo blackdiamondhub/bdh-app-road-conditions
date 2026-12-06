@@ -30,11 +30,23 @@
   }
 
   // ---- camera images: a failed load says so instead of leaving an empty tile ----
-  document.addEventListener('error', function (e) {
-    var t = e.target;
-    if (t && t.tagName === 'IMG' && t.getAttribute('src') && t.parentNode.matches('.rc-thumb, .rc-vw-imgwrap')) {
+  // Every camera image frame: thumbnails, the pass card and the viewer.
+  var CAM_FRAMES = '.rc-thumb, .rc-pass-img, .rc-vw-imgwrap';
+  function noImg(t) {
+    if (t && t.tagName === 'IMG' && t.getAttribute('src') && t.parentNode && t.parentNode.matches(CAM_FRAMES)) {
       t.parentNode.classList.add('rc-noimg');
     }
+  }
+  document.addEventListener('error', function (e) { noImg(e.target); }, true);
+  // An eager image can fail before this script runs, so its error event is gone: look for those too.
+  function sweepImgs() {
+    document.querySelectorAll('.rc-thumb > img, .rc-pass-img > img').forEach(function (img) {
+      if (img.complete && img.naturalWidth === 0) noImg(img);   // complete + no pixels = broken (a deferred lazy image isn't complete)
+    });
+  }
+  document.addEventListener('load', function (e) {
+    var t = e.target;
+    if (t && t.tagName === 'IMG' && t.parentNode && t.parentNode.matches(CAM_FRAMES)) t.parentNode.classList.remove('rc-noimg');
   }, true);
 
   // ---- camera viewer ----
@@ -182,6 +194,7 @@
       applyNight();
       syncClock();
       expire();
+      sweepImgs();
     }).catch(function () { /* keep what's on screen (it expires by itself); the next tick tries again */ })
       .then(schedule);
   }
@@ -189,5 +202,6 @@
   applyNight();
   syncClock();
   expire();
+  sweepImgs();
   schedule();
 })();
