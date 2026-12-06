@@ -11,6 +11,7 @@ from unittest import mock
 from django.test import TestCase
 
 from road_conditions import present, store, views
+from road_conditions.models import Trip
 
 from . import helpers as H
 from . import variants
@@ -145,9 +146,24 @@ class PageTests(_Base):
         self.assertNotIn("<html", html)
         self.assertIn('class="rc-banner', html)
 
+    def test_trip_deleted_mid_render_shows_the_remaining_trip(self):
+        first = store.trips()[0]
+        other = store.commit_trip(None, None, dict(store.seed_fields(), name="Other", shown_first=False, position=9))
+        real = store.trip_state
+
+        def delete_then_read(trip, *a, **kw):
+            if trip.pk == other.pk and store.get_trip(other.pk):
+                o = store.get_trip(other.pk)
+                store.delete_trip(o.pk, o.revision)
+            return real(trip, *a, **kw)
+
+        with mock.patch.object(store, "trip_state", delete_then_read):
+            html = self.get(f"/?trip={other.pk}")
+        self.assertIn(first.name.replace("↔", "&#8596;")[:8], html)
+        self.assertNotIn(">Other<", html)
+
     def test_no_trips(self):
-        t = store.trips()[0]
-        store.delete_trip(t.pk, t.revision)
+        Trip.objects.all().delete()  # no trips (the app never deletes the last one itself)
         html = self.get("/")
         self.assertIn("No trips yet", html)
         self.assertIn("Settings → Road Conditions", html)

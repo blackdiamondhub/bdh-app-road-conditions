@@ -310,18 +310,19 @@ def save(request):
     elif trip_id is None:
         return _err("Pick both places from the list.")
     if trip_id is None:
-        if Trip.objects.count() >= MAX_TRIPS:
-            return _err(f"There can be at most {MAX_TRIPS} trips. Remove one first.")
         fields["position"] = (Trip.objects.aggregate(m=Max("position"))["m"] or 0) + 1
         fields["shown_first"] = shown_first or not Trip.objects.exists()
     else:
         fields["shown_first"] = shown_first
     try:
-        trip = store.commit_trip(trip_id, base, fields)
+        trip = store.commit_trip(trip_id, base, fields, draft_token=token or None,
+                                 max_trips=MAX_TRIPS if trip_id is None else None)
     except store.StaleRevision:
         return _err(STALE_MSG, 409)
-    if token:
-        RouteDraft.objects.filter(token=token).delete()
+    except store.DraftUsed:
+        return _err("That route preview was already used. Change a place to build it again.", 409)
+    except store.TooMany:
+        return _err(f"There can be at most {MAX_TRIPS} trips. Remove one first.")
     return JsonResponse({"ok": True, "id": trip.pk, "revision": trip.revision})
 
 
@@ -333,12 +334,12 @@ def delete(request):
     trip_id, base = _int(data.get("trip_id")), _int(data.get("revision"))
     if trip_id is None or base is None:
         return _err("No trip given.")
-    if Trip.objects.count() <= 1:
-        return _err("This is the only trip. Add another before removing it.")
     try:
         store.delete_trip(trip_id, base)
     except store.StaleRevision:
         return _err(STALE_MSG, 409)
+    except store.LastTrip:
+        return _err("This is the only trip. Add another before removing it.")
     return JsonResponse({"ok": True})
 
 

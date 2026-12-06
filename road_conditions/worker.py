@@ -152,19 +152,30 @@ def _loop():
 
 
 def _tick():
+    """Submit every due feed. A forced refresh (a trip edit, a voice request)
+    makes a feed due now unless it is backing off after a failure; a forced
+    feed whose read is already running stays pending for the next tick, so the
+    read for the new corridor revision isn't lost."""
     now = datetime.now(timezone.utc)
     have_code = bool(store.wsdot_code())
     with _force_lock:
         forced = set(_force)
         _force.clear()
-    due = dict(ProviderCheck.objects.values_list("key", "next_at"))
+    due = {k: (n, ok) for k, n, ok in ProviderCheck.objects.values_list("key", "next_at", "ok")}
+    pending = set()
     for key, f in FEEDS.items():
         if f.needs_key and not have_code:
             continue
-        next_at = due.get(key)
-        if key in forced or next_at is None or next_at <= now:
+        next_at, ok = due.get(key, (None, True))
+        backing_off = not ok and next_at is not None and next_at > now
+        if next_at is None or next_at <= now or (key in forced and not backing_off):
             if _feed_locks[key].acquire(blocking=False):
                 _pool.submit(_run, key)
+            elif key in forced:
+                pending.add(key)
+    if pending:
+        with _force_lock:
+            _force.update(pending)
 
 
 def _run(key):
@@ -178,6 +189,9 @@ def _run(key):
         with _done:
             _completed[key] = _completed.get(key, 0) + 1
             _done.notify_all()
+        with _force_lock:
+            if key in _force:
+                _wake.set()  # a refresh was asked for while this read ran: do it now
 
 
 def run_feed(key, http, now=None):

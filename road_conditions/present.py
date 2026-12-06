@@ -275,12 +275,13 @@ def banner(st, fmt, trip, needs_setup, now=None):
 def page(trip, all_trips, direction, now, st=None, fmt=None):
     fmt = fmt or store.fmt()
     st = st or store.trip_state(trip, direction, now)
+    trip = st.get("trip") or trip  # the row the verdict was pinned to
     rv = rows(trip, st, fmt, now, direction)
     return {
         "toolbar": dict(toolbar(trip, all_trips, direction), distance=fmt.dist(trip.route.get("distance"))),
         "banner": banner(st, fmt, trip, store.regions_needing_setup(trip), now),
         "now_ms": _ms(now),
         "rows": rv, "pass": pass_card(trip, st, fmt, now, direction, rv), "border": border_card(trip, st, fmt, now),
-        "footer": footer(trip, fmt, now), "direction": direction, "trip_id": trip.pk,
+        "footer": footer(trip, fmt, now), "direction": direction, "trip_id": trip.pk, "trip": trip,
         "checking": st["state"] == "checking",
     }

@@ -8,6 +8,7 @@ from bdh_sdk.tools import ToolError, ToolResult
 from django.test import TestCase
 
 from road_conditions import assistant, store
+from road_conditions.models import Trip
 
 from .helpers import CAPTURED
 
@@ -62,7 +63,7 @@ class ToolTests(TestCase):
         tools = assistant.tools()
         self.assertEqual([t.id for t in tools], ["trip_summary"])
         self.assertTrue(tools[0].readonly)
-        store.delete_trip(store.trips()[0].pk, store.trips()[0].revision)
+        Trip.objects.all().delete()  # no trips (the app never deletes the last one itself)
         self.assertEqual(assistant.tools(), [])
 
     def test_summary_shows_the_page(self, _loc):
@@ -90,8 +91,7 @@ class ToolTests(TestCase):
         self.assertIn("Sun Peaks", str(cm.exception))
 
     def test_no_trips(self, _loc):
-        t = store.trips()[0]
-        store.delete_trip(t.pk, t.revision)
+        Trip.objects.all().delete()  # no trips (the app never deletes the last one itself)
         with self.assertRaises(ToolError):
             assistant.run_tool("trip_summary", {})
 

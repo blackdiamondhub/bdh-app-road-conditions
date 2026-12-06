@@ -165,6 +165,9 @@ class RaceTests(TestCase):
         self.assertIsNotNone(meta["drivebc.events"]["checked_at"])
 
     def test_delete_during_refresh(self):
+        other = store.commit_trip(None, None, _fields(name="Other", shown_first=False, position=1))
+        self.trip = store.get_trip(self.trip.pk)
+
         def delete_during_fetch(ctx):
             t = store.get_trip(self.trip.pk)
             store.delete_trip(t.pk, t.revision)
@@ -172,7 +175,7 @@ class RaceTests(TestCase):
 
         with _FakeFeed("drivebc.events", delete_during_fetch):
             worker.run_feed("drivebc.events", http=None, now=CAPTURED)
-        self.assertEqual(store.trips(), [])
+        self.assertEqual([t.pk for t in store.trips()], [other.pk])
         data, meta, outdated = store.load_feeds()
         self.assertIn("drivebc.events", outdated)
 
@@ -189,6 +192,152 @@ class RaceTests(TestCase):
         a = store.matched(self.trip, data, meta)
         t2 = store.commit_trip(self.trip.pk, self.trip.revision, {"name": "Edited"})
         self.assertIsNot(store.matched(t2, data, meta), a)
+
+
+class ReadPinTests(TestCase):
+    """The read side of the revision boundary (reviewer item 5)."""
+
+    def setUp(self):
+        store._snap_cache.clear()
+        store._match_cache.clear()
+        store.forget_secret_cache()
+        self.trip = store.trips()[0]
+
+    def test_snapshot_time_revision_and_payload_come_from_one_row(self):
+        store.save_snapshot("border.cbp", {"records": ["A"]}, CAPTURED, 1, None)
+        store._snap_cache.clear()
+        later = CAPTURED + timedelta(minutes=5)
+        real = store._snap_lock
+
+        class WriteBetween:
+            """A refresh lands between the metadata read and the payload read."""
+            fired = False
+
+            def __enter__(self):
+                if not WriteBetween.fired:
+                    WriteBetween.fired = True
+                    FeedSnapshot.objects.filter(key="border.cbp").update(
+                        checked_at=later, payload=store._pack({"records": ["B"]}))
+                return real.__enter__()
+
+            def __exit__(self, *a):
+                return real.__exit__(*a)
+
+        with mock.patch.object(store, "_snap_lock", WriteBetween()):
+            checked, _, data = store._snapshot("border.cbp")
+        self.assertEqual((checked, data), (later, {"records": ["B"]}))
+
+    def test_edit_between_trip_pick_and_feed_read_rereads_the_trip(self):
+        stale_row = store.get_trip(self.trip.pk)  # the page picked this before the edit
+        real_load = store.load_feeds
+        calls = []
+
+        def load_with_edit():
+            if not calls:
+                t = store.get_trip(self.trip.pk)
+                store.commit_trip(t.pk, t.revision, {"name": "Edited mid-read"})
+            calls.append(1)
+            return real_load()
+
+        with mock.patch.object(store, "load_feeds", load_with_edit):
+            st = store.trip_state(stale_row, "fwd", CAPTURED)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(st["trip"].name, "Edited mid-read")
+        self.assertEqual(st["trip"].revision, stale_row.revision + 1)
+
+    def test_feeds_loaded_for_an_older_corridor_are_reread(self):
+        loaded = store.load_feeds()
+        t = store.commit_trip(self.trip.pk, self.trip.revision, {"name": "Edited"})
+        with mock.patch.object(store, "load_feeds", wraps=store.load_feeds) as reload:
+            st = store.trip_state(t, "fwd", CAPTURED, loaded=loaded)
+        self.assertEqual(reload.call_count, 1)
+        self.assertEqual(st["trip"].revision, t.revision)
+
+    def test_a_trip_that_keeps_changing_is_unknown(self):
+        real_load = store.load_feeds
+
+        def always_edit():
+            t = store.get_trip(self.trip.pk)
+            store.commit_trip(t.pk, t.revision, {"name": f"Edit {t.revision}"})
+            return real_load()
+
+        with mock.patch.object(store, "load_feeds", always_edit):
+            st = store.trip_state(self.trip, "fwd", CAPTURED)
+        self.assertEqual(st["state"], "unknown")
+
+    def test_a_deleted_trip_raises(self):
+        other = store.commit_trip(None, None, _fields(name="Other", shown_first=False, position=1))
+        store.delete_trip(other.pk, other.revision)
+        with self.assertRaises(store.TripGone):
+            store.trip_state(other, "fwd", CAPTURED)
+
+
+class AtomicEditTests(TestCase):
+    def setUp(self):
+        self.trip = store.trips()[0]
+
+    def test_the_last_trip_is_refused_inside_the_delete(self):
+        # The check lives in the same transaction as the delete, so two deletes
+        # can't each see "another trip remains".
+        other = store.commit_trip(None, None, _fields(name="Other", shown_first=False, position=1))
+        store.delete_trip(self.trip.pk, self.trip.revision)
+        other = store.get_trip(other.pk)
+        with self.assertRaises(store.LastTrip):
+            store.delete_trip(other.pk, other.revision)
+        self.assertEqual([t.pk for t in store.trips()], [other.pk])
+
+    def test_a_draft_is_consumed_by_exactly_one_save(self):
+        from road_conditions.models import RouteDraft
+
+        RouteDraft.objects.create(token="tok", trip_id=None, base_revision=0, inputs_hash="h", inputs={},
+                                  route={}, sections=[], created_at=CAPTURED)
+        store.commit_trip(None, None, _fields(name="First", shown_first=False, position=1), draft_token="tok")
+        n = Trip.objects.count()
+        with self.assertRaises(store.DraftUsed):
+            store.commit_trip(None, None, _fields(name="Second", shown_first=False, position=2), draft_token="tok")
+        self.assertEqual(Trip.objects.count(), n)
+
+    def test_trip_limit_is_checked_under_the_lock(self):
+        with self.assertRaises(store.TooMany):
+            store.commit_trip(None, None, _fields(name="Over", shown_first=False, position=1), max_trips=1)
+
+
+class TickTests(TestCase):
+    def setUp(self):
+        self.submitted = []
+        self.pool = mock.Mock()
+        self.pool.submit.side_effect = lambda fn, key: (self.submitted.append(key), worker._feed_locks[key].release())
+        later = CAPTURED + timedelta(days=3650)
+        for key in FEEDS:
+            ProviderCheck.objects.update_or_create(key=key, defaults={"ok": True, "next_at": later})
+        with worker._force_lock:
+            worker._force.clear()
+
+    def _tick(self):
+        with mock.patch.object(worker, "_pool", self.pool), mock.patch("bdh_sdk.secrets.get", return_value=""):
+            store.forget_secret_cache()
+            worker._tick()
+
+    def test_forced_refresh_waits_for_a_running_read(self):
+        lock = worker._feed_locks["drivebc.events"]
+        lock.acquire()
+        try:
+            worker.refresh_now(["drivebc.events"])
+            self._tick()
+            self.assertEqual(self.submitted, [])
+            self.assertIn("drivebc.events", worker._force)  # still pending, not dropped
+        finally:
+            lock.release()
+        self._tick()
+        self.assertEqual(self.submitted, ["drivebc.events"])
+        self.assertNotIn("drivebc.events", worker._force)
+
+    def test_force_respects_failure_backoff(self):
+        ProviderCheck.objects.filter(key="drivebc.events").update(
+            ok=False, failures=2, next_at=store.now_utc() + timedelta(minutes=10))
+        worker.refresh_now(["drivebc.events"])
+        self._tick()
+        self.assertEqual(self.submitted, [])
 
 
 class WorkerTests(TestCase):

@@ -24,7 +24,7 @@ from django.db.models import F
 
 from . import match, segments, state, text
 from .geo import Line, decode_polyline, haversine
-from .models import Corridor, FeedSnapshot, ProviderCheck, Trip
+from .models import Corridor, FeedSnapshot, ProviderCheck, RouteDraft, Trip
 from .providers import FEEDS, REGIONS, border
 
 log = logging.getLogger(__name__)
@@ -131,14 +131,40 @@ def _bump_corridor():
         Corridor.objects.create(pk=1, rev=1, bbox=bbox)
 
 
-def commit_trip(trip_id, base_revision, fields):
+class LastTrip(Exception):
+    """Refused: deleting this trip would leave none."""
+
+
+class TooMany(Exception):
+    """Refused: creating this trip would go over the limit."""
+
+
+class DraftUsed(Exception):
+    """The route-preview draft was already used (or expired) by another save."""
+
+
+def _write_lock():
+    """Inside a transaction: take the write lock first (SQLite: RESERVED; Postgres:
+    the corridor row), so the checks that follow see every committed edit and no
+    other edit can commit between the check and the write."""
+    Corridor.objects.filter(pk=1).update(rev=F("rev"))
+
+
+def commit_trip(trip_id, base_revision, fields, draft_token=None, max_trips=None):
     """Create (``trip_id`` None) or update a trip with its route and sections in one transaction.
 
     An update only lands when the stored revision still equals
     ``base_revision``; otherwise :class:`StaleRevision` and nothing changes.
+    ``draft_token`` is consumed in the same transaction (:class:`DraftUsed` if
+    another save got it first); ``max_trips`` is checked under the write lock.
     """
     with transaction.atomic():
+        _write_lock()
+        if draft_token and RouteDraft.objects.filter(token=draft_token).delete()[0] != 1:
+            raise DraftUsed()
         if trip_id is None:
+            if max_trips is not None and Trip.objects.count() >= max_trips:
+                raise TooMany()
             trip = Trip.objects.create(revision=1, **fields)
         else:
             n = Trip.objects.filter(pk=trip_id, revision=base_revision).update(
@@ -155,10 +181,14 @@ def commit_trip(trip_id, base_revision, fields):
 
 
 def delete_trip(trip_id, base_revision):
+    """Delete a trip unless it's the last one, decided under the write lock."""
     with transaction.atomic():
+        _write_lock()
         n, _ = Trip.objects.filter(pk=trip_id, revision=base_revision).delete()
         if n != 1:
             raise StaleRevision()
+        if not Trip.objects.exists():
+            raise LastTrip()  # rolls the delete back
         if not Trip.objects.filter(shown_first=True).exists():
             first = Trip.objects.order_by("position", "id").first()
             if first:
@@ -213,6 +243,8 @@ def save_snapshot(key, data, checked_at, rev, bbox):
 
 
 def _snapshot(key):
+    """``(checked_at, rev, data)`` from one row: the payload is always read in the
+    same query as the time and revision it belongs to."""
     row = FeedSnapshot.objects.filter(key=key).values_list("checked_at", "corridor_rev").first()
     if row is None:
         return None
@@ -220,15 +252,19 @@ def _snapshot(key):
         hit = _snap_cache.get(key)
     if hit and hit[0] == row[0] and hit[1] == row[1]:
         return hit
-    blob = FeedSnapshot.objects.filter(key=key).values_list("payload", flat=True).first()
+    full = FeedSnapshot.objects.filter(key=key).values_list("checked_at", "corridor_rev", "payload").first()
+    if full is None:
+        return None
     try:
-        data = _unpack(blob)
+        data = _unpack(full[2])
     except (ValueError, zlib.error):
         log.error("snapshot %s unreadable", key)
         return None
     with _snap_lock:
-        _snap_cache[key] = (row[0], row[1], data)
-    return row[0], row[1], data
+        cur = _snap_cache.get(key)
+        if not cur or (cur[1], cur[0]) <= (full[1], full[0]):
+            _snap_cache[key] = (full[0], full[1], data)
+    return full[0], full[1], data
 
 
 _secret_cache = {"at": 0.0, "value": None}
@@ -254,6 +290,12 @@ def forget_secret_cache():
     _secret_cache.update(at=0.0, value=None)
 
 
+class Loaded(tuple):
+    """``(data, meta, outdated)`` plus ``rev``, the corridor revision the snapshots were checked against."""
+
+    rev = None
+
+
 def load_feeds():
     """``(data, meta, outdated)`` for ``state``: current snapshots only.
 
@@ -274,7 +316,9 @@ def load_feeds():
         data[key] = snap[2] if snap else {"records": []}
         meta[key] = {"checked_at": snap[0] if snap else None, "configured": configured,
                      "error": chk.error if chk and not chk.ok else None}
-    return data, meta, outdated
+    out = Loaded((data, meta, outdated))
+    out.rev = rev
+    return out
 
 
 # ── the pipeline ──
@@ -323,12 +367,44 @@ def fmt():
     return text.Fmt(imperial, tz)
 
 
+class TripGone(Exception):
+    """The trip was deleted while its page or summary was being built."""
+
+
+PIN_TRIES = 3
+
+
 def trip_state(trip, direction, now=None, loaded=None):
-    """Everything the page, fragment and voice need for one trip and direction."""
+    """Everything the page, fragment and voice need for one trip and direction.
+
+    The trip row and the feed snapshots are pinned to one corridor revision:
+    the revision is read before the trip and again after the snapshots, and a
+    change in between (a trip edit committed mid-read) means the trip and the
+    feeds may not belong together, so it reads again. After ``PIN_TRIES`` the
+    answer is Unknown, never a verdict on mixed geometry. ``st["trip"]`` is the
+    trip row actually used. Raises :class:`TripGone` if the trip was deleted.
+    """
     from . import worker
 
     now = now or now_utc()
-    data, meta, outdated = loaded or load_feeds()
+    for _ in range(PIN_TRIES):
+        rev_before = corridor()[0]
+        row = Trip.objects.filter(pk=trip.pk).first()
+        if row is None:
+            raise TripGone()
+        got = loaded if loaded is not None else load_feeds()
+        loaded = None
+        got_rev = getattr(got, "rev", None)
+        if corridor()[0] == rev_before and got_rev in (None, rev_before):
+            return _evaluate(row, direction, now, got)
+        worker.refresh_now(corridor_only=True)
+    return _unpinned(row, direction, now)
+
+
+def _evaluate(trip, direction, now, loaded):
+    from . import worker
+
+    data, meta, outdated = loaded
     if outdated:
         worker.refresh_now(corridor_only=True)
     m = matched(trip, data, meta)
@@ -337,6 +413,18 @@ def trip_state(trip, direction, now=None, loaded=None):
                         borders_for(trip, data) if trip.crossing else None, starting=starting)
     st["matched"] = m
     st["meta"] = meta
+    st["trip"] = trip
+    return st
+
+
+def _unpinned(trip, direction, now):
+    """Unknown for every section: the trip kept changing under the read."""
+    meta = {k: {"checked_at": None, "configured": True, "error": "The trip changed while it was being read."}
+            for k in FEEDS}
+    data = {k: {"records": []} for k in FEEDS}
+    st = _evaluate(trip, direction, now, (data, meta, []))
+    if st["state"] in ("open", "caution", "closed", "checking"):  # belt and braces: never a verdict
+        st.update(state="unknown", word="Unknown", reason="The trip was being changed. Try again in a moment.")
     return st
 
 

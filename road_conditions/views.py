@@ -43,15 +43,20 @@ def _pick(request):
 
 
 def _context(request):
-    trip, all_trips, direction = _pick(request)
     now = _now()
     fmt = store.fmt()
-    ctx = {"night": night(fmt, now), "compact": request.GET.get("view") == "compact", "trip": trip,
-           "clock": fmt.time(now)}
-    if trip is None:
+    for _ in range(store.PIN_TRIES):
+        trip, all_trips, direction = _pick(request)
+        ctx = {"night": night(fmt, now), "compact": request.GET.get("view") == "compact", "trip": trip,
+               "clock": fmt.time(now)}
+        if trip is None:
+            return ctx
+        try:
+            ctx.update(present.page(trip, all_trips, direction, now, fmt=fmt))
+        except store.TripGone:
+            continue  # deleted mid-render: pick again (the first remaining trip)
         return ctx
-    ctx.update(present.page(trip, all_trips, direction, now, fmt=fmt))
-    return ctx
+    raise store.TripGone()
 
 
 @require_GET

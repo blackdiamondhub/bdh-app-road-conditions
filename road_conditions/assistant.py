@@ -144,7 +144,11 @@ def summary(args, now=None, wait=WAIT):
         worker.wait_for(feeds_for(trip), wait)
         loaded = store.load_feeds()
         now = max(now, datetime.now(timezone.utc))
-    st = store.trip_state(trip, direction, now, loaded=loaded)
+    try:
+        st = store.trip_state(trip, direction, now, loaded=loaded)
+    except store.TripGone:
+        raise ToolError(NO_MATCH.format(names=", ".join(t.name for t in store.trips()))) from None
+    trip = st["trip"]
     answer = voice.spoken(store.trip_dict(trip), st, store.fmt(), now)
     return ToolResult(answer=answer, show=f"/?trip={trip.pk}&dir={direction}&view=compact")
 
