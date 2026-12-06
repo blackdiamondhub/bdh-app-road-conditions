@@ -9,6 +9,10 @@ from unittest import mock
 
 from django.test import tag
 
+from road_conditions import store
+
+from . import variants as V
+
 from .test_browser import BrowserBase as _B
 
 
@@ -209,18 +213,148 @@ class MapTests(_B):
         self.until(lambda drv: not self.css("#rc-sheet").is_displayed(), "the sheet to close")
         self.assertNotIn("rc-sheet-open", self.css("body").get_attribute("class"))
 
-    def test_map_lines_follow_row_expiry(self):
+    # ---- the reviewer's 61541d2 classes ----
+
+    def tap_point(self, p):
+        from selenium.webdriver.common.action_chains import ActionChains
+
+        m = self.css("#rc-map")
+        w, h = m.size["width"], m.size["height"]
+        self.assertTrue(0 < p["x"] < w and 0 < p["y"] < h, f"point off the map: {p}")
+        ActionChains(self.driver).move_to_element_with_offset(m, p["x"] - w // 2, p["y"] - h // 2).click().perform()
+
+    def test_a_tap_near_a_junction_picks_the_nearer_line(self):
+        # Neighbouring sections' 48 px hit lines overlap at their junction; the later one is drawn on
+        # top, so a tap on the earlier line just short of the junction used to select the later one.
         d = self.driver
         self.open_page()
         self.map_ready()
         rows = d.execute_script("return Array.prototype.map.call(document.querySelectorAll('.rc-seg:not(.rc-stop)'), function (r) { return r.dataset.rcRow; });")
-        self.assertIn("open", [d.execute_script("return window.rcMap.status(arguments[0]);", r) for r in rows])
-        now = int(self.css("#rc-meta").get_attribute("data-now"))
-        first = rows[1]
-        # One row's data lapses: only that line goes grey.
-        d.execute_script("var e = document.querySelector('.rc-seg[data-rc-row=\"' + arguments[0] + '\"]');"
-                         "e.dataset.expires = String(arguments[1]); window.rcExpire();", first, now - 1000)
-        self.until(lambda drv: drv.execute_script("return window.rcMap.status(arguments[0]);", first) == "unknown", "the line to go grey")
-        self.assertIn("rc-line-unknown", d.execute_script("return window.rcMap.lineClass(arguments[0]);", first))
-        others = [d.execute_script("return window.rcMap.status(arguments[0]);", r) for r in rows if r != first]
-        self.assertIn("open", others, "an unrelated row keeps its status")
+        tried = 0
+        for a in rows[:-1]:
+            p = d.execute_script("return window.rcMap.nearJunction(arguments[0], 12);", a)
+            m = self.css("#rc-map").size
+            if not p or not (0 < p["x"] < m["width"] and 0 < p["y"] < m["height"]):
+                continue
+            # A marker (the border flag, a pass) on top of the junction takes the tap, as it should.
+            if d.execute_script("var r = document.getElementById('rc-map').getBoundingClientRect();"
+                                "var e = document.elementFromPoint(r.left + arguments[0].x, r.top + arguments[0].y);"
+                                "return !!(e && e.closest('.leaflet-marker-icon'));", p):
+                continue
+            self.tap_point(p)
+            self.until(lambda drv: self.sel()[0] is not None, "a selection")
+            with self.subTest(row=a):
+                self.assertEqual(self.sel(), [a, a])
+            self.css(".rc-mbtn").click()
+            tried += 1
+        self.assertGreaterEqual(tried, 2, "at least two junctions are on the map")
+
+    def test_preview_follows_the_phone_break_both_ways(self):
+        d = self.driver
+        d.set_window_size(1100, 900)
+        self.open_page()
+        self.map_ready()
+        row = self.row_with_cams(1)
+        self.css(f'.rc-seg[data-rc-row="{row}"] .rc-what').click()
+        d.execute_script("document.getElementById('rc-mapc').scrollIntoView();")
+        self.until(lambda drv: self.visible_cam_marker(), "camera markers")
+        self.visible_cam_marker().click()
+        self.until(lambda drv: drv.execute_script("return window.rcMap.previewForm();") == "card", "the card")
+        d.set_window_size(700, 900)
+        self.until(lambda drv: drv.execute_script("return window.rcMap.previewForm();") == "sheet", "the card to become a sheet")
+        self.assertTrue(self.css("#rc-sheet").is_displayed())
+        self.until(lambda drv: drv.find_elements("css selector", ".leaflet-popup.rc-pop") == [], "the card to go")
+        d.set_window_size(1100, 900)
+        self.until(lambda drv: drv.execute_script("return window.rcMap.previewForm();") == "card", "the sheet to become a card")
+        self.assertFalse(self.css("#rc-sheet").is_displayed())
+        self.assertNotIn("rc-sheet-open", self.css("body").get_attribute("class"))
+
+    def test_preview_age_is_measured_on_the_hub_clock_across_refreshes(self):
+        # The browser's clock is 20 minutes fast (a wall screen that lost NTP); every age on the page
+        # is still the hub's, before and after a refresh.
+        d = self.driver
+        self.open_page()
+        self.map_ready()
+        row = self.row_with_cams(1)
+        self.css(f'.rc-seg[data-rc-row="{row}"] .rc-what').click()
+        self.centre_on_camera(row)
+        self.until(lambda drv: self.marker_at_centre(), "the camera").click()
+        first = self.pop().find_element("css selector", ".rc-age").text
+        d.execute_script("window.rcMap.map.fire('click');")
+        self.until(lambda drv: not drv.execute_script("return window.rcMap.previewOpen();"), "the preview to close")
+        d.execute_script("var real = Date.now; Date.now = function () { return real() + 20 * 60000; };")
+        for _ in range(3):
+            d.execute_script("document.getElementById('rc-list').dataset.old = '1'; window.rcPage.refresh();")
+            self.until(lambda drv: not drv.execute_script("return document.getElementById('rc-list').dataset.old"), "the refresh")
+        self.centre_on_camera(row)
+        self.until(lambda drv: self.marker_at_centre(), "the camera").click()
+        self.assertEqual(self.pop().find_element("css selector", ".rc-age").text, first)
+
+    def test_an_edited_route_clears_the_selection_on_refresh(self):
+        d = self.driver
+        self.open_page()
+        self.map_ready()
+        rows = d.execute_script("return Array.prototype.map.call(document.querySelectorAll('.rc-seg:not(.rc-stop)'), function (r) { return r.dataset.rcRow; });")
+        a = rows[1]
+        self.css(f'.rc-seg[data-rc-row="{a}"] .rc-what').click()
+        self.assertEqual(self.sel(), [a, a])
+        # The admin edits the route: row ``a`` is now another place (same index, other ends).
+        t = store.trips()[0]
+        secs = t.sections
+        secs[int(a)]["to"] = "Somewhere else"
+        secs[int(a) + 1]["from"] = "Somewhere else"
+        t.sections = secs
+        t.save()
+        store._match_cache.clear()
+        d.execute_script("document.getElementById('rc-list').dataset.old = '1'; window.rcPage.refresh();")
+        self.until(lambda drv: not drv.execute_script("return document.getElementById('rc-list').dataset.old"), "the refresh")
+        self.assertEqual(self.sel(), [None, None])
+        self.assertEqual(d.find_elements("css selector", ".rc-seg.rc-sel"), [])
+        self.assertNotIn("rc-line-sel", d.execute_script("return window.rcMap.lineClass(arguments[0]);", a))
+
+    def test_hostile_camera_labels_and_ids_stay_inert(self):
+        from unittest import mock as _m
+
+        HOSTILE = '<img src=x onerror="window.__pwned=1">"&<b>'
+        data, meta, _ = V.build("open")
+        for c in data["drivebc.webcams"]["records"]:
+            c["name"] = HOSTILE
+        p = _m.patch.multiple("road_conditions.store", load_feeds=_m.Mock(return_value=(data, meta, [])),
+                              wsdot_code=_m.Mock(return_value="x"))
+        p.start()
+        self.addCleanup(p.stop)
+        store._match_cache.clear()
+        d = self.driver
+        self.open_page()
+        self.map_ready()
+        row = self.row_with_cams(2)
+        self.css(f'.rc-seg[data-rc-row="{row}"] .rc-what').click()
+        self.until(lambda drv: self.visible_cam_marker(), "camera markers")
+        self.visible_cam_marker().click()
+        target = self.pop(sel="[data-pv='open']")
+        self.assertIn(HOSTILE, target.text)
+        target.find_element("css selector", "[data-pv='open']").click()
+        self.until(lambda drv: self.css("#rc-viewer").is_displayed(), "the viewer")
+        self.assertEqual(self.css("#rc-vw-title").text, HOSTILE)
+        d.execute_script("window.rcPage.openCam && document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));")
+        # The only camera URLs the page can build are /cam/<provider>:<token>.
+        self.assertEqual(d.execute_script(
+            "return ['drivebc:../../settings', 'drivebc:1/2', 'x:1', 'drivebc:a?b', '', null, 'drivebc:' + 'a'.repeat(41)]"
+            ".map(function (i) { return window.rcPage.camSrc(i, 1); });"), [""] * 7)
+        # A bad id smuggled into the page's data (a stale cache, a tampered body) gets no request.
+        d.execute_script(
+            "var el = document.getElementById('rc-state'), S = JSON.parse(el.textContent), r = String(arguments[0]);"
+            "S.secs.forEach(function (s) { if (String(s.row) === r) s.cams.forEach(function (c) { c.id = 'drivebc:../../settings'; }); });"
+            "el.textContent = JSON.stringify(S); document.dispatchEvent(new CustomEvent('rc:refreshed'));", row)
+        self.until(lambda drv: self.visible_cam_marker(), "the tampered markers")
+        self.visible_cam_marker().click()
+        self.pop("the tampered card", ".rc-pv")
+        bad = d.execute_script(
+            "var base = new URL(document.getElementById('rc-app').dataset.bodyUrl, location.href).pathname.replace(/body\\/?$/, '');"
+            "return performance.getEntriesByType('resource').map(function (e) { return e.name; }).filter(function (n) {"
+            "  var u = new URL(n); if (u.origin !== location.origin) return false;"
+            "  if (u.pathname.indexOf(base + 'cam/') !== 0) return u.pathname.indexOf('settings') >= 0 || u.pathname.indexOf('..') >= 0;"
+            "  return !/^(drivebc|wsdot):[A-Za-z0-9_-]{1,40}$/.test(decodeURIComponent(u.pathname.slice((base + 'cam/').length))); });")
+        self.assertEqual(bad, [])
+        self.assertIsNone(d.execute_script("return window.__pwned === undefined ? null : window.__pwned;"))
+        self.assertEqual(d.find_elements("css selector", "img[onerror], img[src='x']"), [])

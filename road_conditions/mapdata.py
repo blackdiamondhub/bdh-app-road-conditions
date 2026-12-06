@@ -103,6 +103,17 @@ def section_markers(r, line):
     return out[:MAX_MARKERS], pass_kind
 
 
+def marks(trip, st):
+    """Per row, the markers and pass badge ``build`` would draw for ``st``: what a later step
+    (``present.steps``) swaps into the map's JSON when the row's evidence changes."""
+    line = store.line_of(trip)
+    out = {}
+    for r in st["rows"]:
+        markers, pass_kind = section_markers(r, line)
+        out[str(r["section"]["idx"])] = {"markers": markers, "pass": pass_kind}
+    return out
+
+
 def build(trip, st, rows, border, direction):
     """The ``rc-state`` JSON for map.js. ``rows`` are ``present.rows`` views (cameras, pass)."""
     line = store.line_of(trip)
@@ -125,7 +136,7 @@ def build(trip, st, rows, border, direction):
         out_secs.append({
             "row": str(sec["idx"]), "from": v.get("from", sec["from"]), "to": v.get("to", sec["to"]),
             "road": sec["label"], "line": [list(p) for p in pts], "markers": markers,
-            "cams": [{"id": c["id"], "name": c["name"], "at": [c["lat"], c["lon"]], "src": c["src"],
+            "cams": [{"id": c["id"], "name": c["name"], "at": [c["lat"], c["lon"]], "v": c["v"],
                       "look": c.get("look") or "", "t": c.get("t") or 0, "time": c["time"],
                       "stale": c["stale"]} for c in v.get("cams") or [] if c.get("lat") is not None],
         })

@@ -102,7 +102,8 @@ class BuildTests(_Base):
         self.assertTrue(cams)
         for c in cams:
             self.assertEqual(len(c["at"]), 2)
-            self.assertTrue(c["src"].startswith("cam/"))
+            self.assertRegex(c["id"], r"^(drivebc|wsdot):[A-Za-z0-9_-]+$")
+            self.assertTrue(c["v"])
             self.assertIsInstance(c["t"], int)
 
     def test_geometry_follows_the_route_not_just_the_trip(self):

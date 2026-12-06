@@ -13,6 +13,7 @@ from django.shortcuts import render
 from django.views.decorators.http import require_GET
 
 from . import camproxy, present, store, worker
+from .providers.base import CAM_ID
 
 NIGHT_FROM, NIGHT_TO = 18, 6
 
@@ -75,6 +76,8 @@ def fragment(request):
 @require_GET
 def camera(request, cam_id):
     """A matched camera's still, through the proxy (never an open proxy)."""
+    if not CAM_ID.fullmatch(cam_id):
+        raise Http404("No such camera")
     cam = store.camera(cam_id)
     if cam is None:
         raise Http404("No such camera")

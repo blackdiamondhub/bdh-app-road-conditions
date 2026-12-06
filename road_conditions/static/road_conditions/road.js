@@ -12,6 +12,14 @@
 
   function meta() { return document.getElementById('rc-meta') || { dataset: {} }; }
 
+  // The only way a camera URL is made in the browser: a checked id, so a feed value can't make
+  // the page request anything but this app's own camera endpoint.
+  var CAM_ID = /^(?:drivebc|wsdot):[A-Za-z0-9_-]{1,40}$/;
+  function camSrc(id, v) {
+    if (!CAM_ID.test(String(id || ''))) return '';
+    return 'cam/' + encodeURIComponent(id) + '?v=' + encodeURIComponent(String(v || ''));
+  }
+
   function applyNight() {
     document.body.classList.toggle('theme-night', meta().dataset.night === '1');
   }
@@ -73,7 +81,8 @@
     document.getElementById('rc-vw-title').textContent = c.dataset.name;
     document.getElementById('rc-vw-sub').textContent = c.dataset.sub;
     var img = viewer.querySelector('.rc-vw-img');
-    img.src = c.dataset.src;
+    var src = camSrc(c.dataset.cam, c.dataset.v);
+    if (src) img.src = src; else img.removeAttribute('src');
     img.alt = c.dataset.name + ' camera';
     img.classList.toggle('rc-wsdot', c.dataset.provider === 'WSDOT');
     img.parentNode.classList.remove('rc-noimg');
@@ -157,51 +166,78 @@
     if (e.target.matches('[data-rc-autosubmit]')) e.target.form.submit();
   });
 
-  // ---- expiry: a verdict never outlives its data, even if refreshes stop or fail ----
-  // The server stamps each verdict with when its oldest input goes stale (data-expires, epoch ms)
-  // and its own clock (rc-meta data-now). This runs whatever the viewer or focus is doing.
+  // ---- lapses: a verdict never outlives its data, even if refreshes stop or fail ----
+  // The server renders the page at each later time its evidence lapses (<template class="rc-step">,
+  // only the parts that change) and stamps its own clock (rc-meta data-now). Each step is applied
+  // when its time comes, whatever the viewer or the refresh is doing, so the banner, rows,
+  // estimate and map stay one render of one time.
   var skew = 0;
   function syncClock() {
     var n = +meta().dataset.now;
     if (n) skew = n - Date.now();
   }
-  function clone(id) {
-    var tpl = id && document.getElementById(id);
-    return tpl ? tpl.content.firstElementChild.cloneNode(true) : null;
-  }
-  function expire() {
-    var now = Date.now() + skew, changed = false;
-    // Document order: the banner goes before the estimate inside it, so the estimate moves to the
-    // "Not updating" banner first and then lapses (or not) on its own clock.
-    document.querySelectorAll('[data-expires]').forEach(function (el) {
-      var t = +el.dataset.expires;
-      if (!t || t > now) return;
-      el.removeAttribute('data-expires');
-      changed = true;
-      var next = clone(el.dataset.expiredTpl);
-      if (el.matches('.rc-seg')) {
-        el.classList.remove('open', 'caution', 'closed');
-        el.classList.add('unknown');
-        el.dataset.rcExpired = '1';
-        var chip = el.querySelector('.rc-chip');
-        if (chip && next) chip.replaceWith(next);
-      } else if (el.matches('.rc-banner')) {
-        if (!next) return;
-        var est = el.querySelector('.rc-est');
-        if (est) next.appendChild(est);
-        else next.classList.add('rc-noest');
-        el.replaceWith(next);
-      } else if (next) {
-        el.replaceWith(next);
-        if (next.hasAttribute('data-expires')) expire();   // a chain whose next step has already lapsed too
+  function clock() { return Date.now() + skew; }
+  function partOf(tpl, sel) { var e = tpl.content.querySelector(sel); return e ? e.cloneNode(true) : null; }
+  function applyStep(tpl) {
+    var focusRow = null, a = document.activeElement;
+    if (a && bodyEl.contains(a) && a.closest('.rc-seg')) focusRow = a.closest('.rc-seg').dataset.rcRow;
+    tpl.content.querySelectorAll('[data-part]').forEach(function (p) {
+      var kind = p.dataset.part;
+      if (kind === 'banner') {
+        var b = bodyEl.querySelector('.rc-banner'), nb = p.querySelector('.rc-banner');
+        if (b && nb) b.replaceWith(nb.cloneNode(true));
+      } else if (kind === 'row') {
+        var r = rowEl(p.dataset.row);
+        if (!r) return;
+        // Only the verdict class changes; the page's own classes (rc-sel, ...) and the row's
+        // expanded state stay as the user left them.
+        var own = Array.prototype.filter.call(r.classList, function (c) { return c.indexOf('rc-') === 0; });
+        r.className = own.concat([p.dataset.cls]).join(' ');
+        var h = r.querySelector('.rc-what'), nh = p.querySelector('.rc-what');
+        if (h && nh) {
+          nh = nh.cloneNode(true);
+          if (h.hasAttribute('aria-expanded')) nh.setAttribute('aria-expanded', h.getAttribute('aria-expanded'));
+          h.replaceWith(nh);
+        }
+        var i = r.querySelector('.rc-info'), ni = p.querySelector('.rc-info');
+        if (i && ni) i.replaceWith(ni.cloneNode(true));
+      } else if (kind === 'stop') {
+        var s = document.getElementById('rc-row-border'), ns = p.querySelector('.rc-seg');
+        if (s && ns) {
+          ns = ns.cloneNode(true);
+          Array.prototype.forEach.call(s.classList, function (c) { if (c.indexOf('rc-') === 0) ns.classList.add(c); });
+          var oh = s.querySelector('.rc-what'), nn = ns.querySelector('.rc-what');
+          if (oh && nn && oh.hasAttribute('aria-expanded')) nn.setAttribute('aria-expanded', oh.getAttribute('aria-expanded'));
+          s.replaceWith(ns);
+        }
       }
+    });
+    var marks = tpl.content.querySelector('script');
+    var st = document.getElementById('rc-state');
+    if (marks && st) {
+      try {
+        var m = JSON.parse(marks.textContent), S = JSON.parse(st.textContent);
+        S.secs.forEach(function (s) { if (m[s.row]) s.markers = m[s.row].markers; });
+        (S.passes || []).forEach(function (q) { if (m[q.row]) q.kind = m[q.row].pass; });
+        st.textContent = JSON.stringify(S);
+      } catch (e) { /* keep the last marks */ }
+    }
+    tpl.remove();
+    paint();
+    if (focusRow != null) { var fb = rowEl(focusRow); fb = fb && fb.querySelector('.rc-what'); if (fb) fb.focus({ preventScroll: true }); }
+  }
+  // ``at``: apply as if the clock read this (ms); tests use it to jump ahead.
+  function expire(at) {
+    var t = typeof at === 'number' ? at : clock(), changed = false;
+    document.querySelectorAll('#rc-body template.rc-step').forEach(function (tpl) {
+      if (+tpl.dataset.at <= t) { applyStep(tpl); changed = true; }
     });
     if (changed) document.dispatchEvent(new CustomEvent('rc:expired'));
   }
   window.rcExpire = expire;   // for tests
   setInterval(expire, 15000);
   ['visibilitychange', 'pageshow', 'online', 'focus'].forEach(function (ev) {
-    (ev === 'visibilitychange' ? document : window).addEventListener(ev, expire);
+    (ev === 'visibilitychange' ? document : window).addEventListener(ev, function () { expire(); });
   });
 
   // ---- refresh ----
@@ -219,6 +255,7 @@
   }
   function swap(html) {
     var map = document.getElementById('rc-map');
+    var keyBefore = meta().dataset.selKey;
     var a = document.activeElement, focusRow = a && bodyEl.contains(a) && a.closest('.rc-seg') ? a.closest('.rc-seg').dataset.rcRow : null;
     var listEl = document.getElementById('rc-list'), top = listEl ? listEl.scrollTop : 0;
     bodyEl.innerHTML = html;
@@ -226,7 +263,11 @@
     if (map && slot && slot !== map && map.dataset.rcLive) slot.replaceWith(map);
     listEl = document.getElementById('rc-list');
     if (listEl) listEl.scrollTop = top;
-    select(selected, { quiet: true });
+    // Same trip, direction and sections: keep the selection. Anything else (an edited route can
+    // give a row number to another place): clear it, and tell the map.
+    var same = keyBefore && keyBefore === meta().dataset.selKey;
+    if (same) select(selected, { quiet: true });
+    else { focusRow = null; select(null, { from: 'refresh' }); }
     if (focusRow != null) { var b = rowEl(focusRow); b = b && b.querySelector('.rc-what'); if (b) b.focus({ preventScroll: true }); }
     applyNight();
     syncClock();
@@ -253,6 +294,8 @@
     openCam: function (id, focusBack) { poke(); open(id, focusBack); },
     viewerOpen: viewerOpen,
     poke: poke,
+    now: clock,          // the hub's clock: every age on the page is measured against it
+    camSrc: camSrc,      // the only way the page builds a camera URL
     refresh: refresh,   // for tests
   };
 

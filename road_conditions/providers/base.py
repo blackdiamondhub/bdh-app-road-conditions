@@ -277,6 +277,17 @@ def line_in_bbox(pts, bbox):
     return False
 
 
+# A camera id is part of a local URL (``cam/<id>``): only these shapes are ever stored or served,
+# so a provider value with "/", dot segments, "?" or "#" can't point the browser anywhere else.
+CAM_ID = re.compile(r"(?:drivebc|wsdot):[A-Za-z0-9_-]{1,40}")
+
+
+def cam_id(provider, raw):
+    """``"drivebc:123"``, or None when the provider's id isn't a plain token."""
+    value = f"{provider}:{str(raw).strip()}"
+    return value if CAM_ID.fullmatch(value) else None
+
+
 def synthetic_id(raw):
     """A stable id for a record the feed sent without one (never dropped for lacking it)."""
     import hashlib

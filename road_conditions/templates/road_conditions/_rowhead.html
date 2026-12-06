@@ -1,0 +1,7 @@
+<button type="button" class="rc-what" aria-expanded="false" aria-controls="rc-exp-{{ r.idx }}" data-sel="{{ r.idx }}">
+  <span class="rc-chip {{ r.state }}">{% include "road_conditions/_icon.html" with name=r.chip_icon %}{{ r.chip_word }}</span>
+  <span class="rc-t"><b>{{ r.from }} → {{ r.to }}</b><span class="rc-rd">{{ r.road }}</span>{% if r.pass %}<span class="rc-pbadge">Pass</span>{% endif %}</span>
+  <span class="rc-tm">{{ r.km }}{% if r.state == "closed" and r.timed %}<span class="rc-no">No time while closed</span>{% elif r.minutes %} · <b>{{ r.minutes }}</b>{% if r.delay %}<span class="rc-dl">+{{ r.delay.min }} min delay</span>{% endif %}{% endif %}</span>
+  <span class="rc-k {{ r.key.kind }}">{% include "road_conditions/_icon.html" with name=r.key.kind %}<span>{% if r.key.other %}<span class="rc-other">Other direction:</span> {% endif %}{{ r.key.text }}</span></span>
+  <span class="rc-side"><span class="rc-chev">{% include "road_conditions/_icon.html" with name="chev" %}</span>{% if r.cams %}<span class="rc-camn">{% include "road_conditions/_icon.html" with name="cam" %}{{ r.cams|length }}<span class="visually-hidden"> camera{{ r.cams|length|pluralize }}</span></span>{% endif %}</span>
+</button>

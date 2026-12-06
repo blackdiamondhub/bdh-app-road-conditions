@@ -17,7 +17,7 @@ PKG_PARENT = Path(__file__).resolve().parents[2]   # the dir holding the road_co
 ROOT = PKG_PARENT                                  # the repo root when run from a checkout
 DROPPED_KEY = "superchargers"
 # Columns 0.2 adds. Only these may differ on rows that existed before the upgrade.
-NEW_COLUMNS = {"road_conditions_trip": {"route_key", "backfill_key", "typical_drive_s"}}
+NEW_COLUMNS = {"road_conditions_trip": {"route_key", "backfill_key", "backfill_gen", "typical_drive_s"}}
 # 0.2 may add step durations to a stored route, and nothing else (compared without them).
 TIMING_KEYS = ("duration", "durations")
 

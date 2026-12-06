@@ -165,13 +165,13 @@ def commit_trip(trip_id, base_revision, fields, draft_token=None, max_trips=None
         if "route" in fields:
             # A route write (save from a preview, or an explicit rebuild) sets the route's identity
             # and re-arms its one automatic OSRM try, even when the identity is unchanged.
-            fields = dict(fields, backfill_key=None, route_key=durations.route_key(
+            fields = dict(fields, backfill_key=None, backfill_gen=F("backfill_gen") + 1, route_key=durations.route_key(
                 (fields["origin_lat"], fields["origin_lon"]), (fields["dest_lat"], fields["dest_lon"]),
                 fields["route"]["polyline"]))
         if trip_id is None:
             if max_trips is not None and Trip.objects.count() >= max_trips:
                 raise TooMany()
-            trip = Trip.objects.create(revision=1, **fields)
+            trip = Trip.objects.create(revision=1, **{k: v for k, v in fields.items() if k != "backfill_gen"})
         else:
             n = Trip.objects.filter(pk=trip_id, revision=base_revision).update(
                 revision=F("revision") + 1, **fields)
@@ -224,7 +224,9 @@ def rearm_backfill(trip_id, base_revision):
         route = trip.route
         if durations.state(route) != durations.OK:
             route = dict(route, durations=durations.PENDING)
-        n = Trip.objects.filter(pk=trip_id, revision=base_revision).update(route=route, backfill_key=None)
+        # A new generation: a try still in flight from before this re-arm can't store its result.
+        n = Trip.objects.filter(pk=trip_id, revision=base_revision).update(
+            route=route, backfill_key=None, backfill_gen=F("backfill_gen") + 1)
     if n:
         worker_wake()
     return n == 1
@@ -248,16 +250,19 @@ def backfill_candidates():
 def claim_backfill(trip):
     """Spend the try **before** any I/O: True only for the one caller whose UPDATE changed the row.
     A crash after this point leaves the try spent (no retry loop across restarts)."""
-    n = Trip.objects.filter(pk=trip.pk, revision=trip.revision, route_key=trip.route_key).exclude(
+    n = Trip.objects.filter(pk=trip.pk, revision=trip.revision, route_key=trip.route_key,
+                            backfill_gen=trip.backfill_gen).exclude(
         backfill_key=trip.route_key).update(backfill_key=trip.route_key)
     return n == 1
 
 
 def finish_backfill(trip, route):
-    """Store the backfilled route (durations "ok" or "failed") if the trip still has that route.
-    No revision bump: a Settings page open on the trip stays valid."""
+    """Store the backfilled route (durations "ok" or "failed") if the trip still has that route
+    *and* no re-arm happened since the try was claimed (``backfill_gen``): a re-armed try is never
+    overwritten by an older one's result. No revision bump: a Settings page stays valid."""
     with transaction.atomic():
-        n = Trip.objects.filter(pk=trip.pk, revision=trip.revision, route_key=trip.route_key).update(route=route)
+        n = Trip.objects.filter(pk=trip.pk, revision=trip.revision, route_key=trip.route_key,
+                                backfill_gen=trip.backfill_gen, backfill_key=trip.route_key).update(route=route)
     if n:
         _match_cache.clear()
     return n == 1
@@ -466,13 +471,30 @@ def _evaluate(trip, direction, now, loaded):
         worker.refresh_now(corridor_only=True)
     m = matched(trip, data, meta)
     starting = bool(outdated) or worker.starting(now)
+    borders = borders_for(trip, data) if trip.crossing else None
     st = state.evaluate(trip_dict(trip), trip.sections, m, meta, direction, now, fmt(),
-                        borders_for(trip, data) if trip.crossing else None, starting=starting)
+                        borders, starting=starting)
     st["matched"] = m
     st["meta"] = meta
     st["trip"] = trip
+    st["inputs"] = (m, meta, borders)
     st["estimate"] = estimate.for_trip(trip, trip.route, trip.sections, st, now)
     return st
+
+
+def state_at(st, t, fmt_=None):
+    """``st`` re-evaluated at a later time ``t`` on the same data (no fetch, no start-up "checking")."""
+    trip, (m, meta, borders) = st["trip"], st["inputs"]
+    out = state.evaluate(trip_dict(trip), trip.sections, m, meta, st["direction"], t, fmt_ or fmt(),
+                         borders, starting=False)
+    out.update(matched=m, meta=meta, trip=trip, inputs=st["inputs"])
+    out["estimate"] = estimate.for_trip(trip, trip.route, trip.sections, out, t)
+    return out
+
+
+def change_times(st, now):
+    trip, (m, meta, borders) = st["trip"], st["inputs"]
+    return state.change_times(trip.sections, m, meta, borders, now)
 
 
 def _unpinned(trip, direction, now):

@@ -522,6 +522,53 @@ class BackfillTests(_DbBase):
         self.assertEqual(t.route_key, key)                   # same route, same identity
         self.assertIsNone(t.backfill_key)                    # ...but the try is re-armed
 
+    # The class: a try in flight when the admin re-arms (same-route rebuild with OSRM busy) must not
+    # store its result over the re-armed state, whichever way the two interleave.
+    def _rearm(self):
+        t = self.fresh()
+        self.assertTrue(store.rearm_backfill(t.pk, t.revision))
+
+    def test_old_try_finishing_after_a_rearm_is_discarded(self):
+        a = self.fresh()
+        self.assertTrue(store.claim_backfill(a))
+        self._rearm()
+        self.assertFalse(store.finish_backfill(a, dict(a.route, durations=D.FAILED)))
+        t = self.fresh()
+        self.assertEqual(D.state(t.route), D.PENDING)
+        self.assertIsNone(t.backfill_key)
+        self.assertEqual([c.pk for c in store.backfill_candidates() if c.pk == t.pk], [t.pk], "the re-armed try is still there")
+        with self.osrm() as route:
+            worker.backfill(None)
+        self.assertEqual(route.call_count, 1)
+        self.assertEqual(D.state(self.fresh().route), D.OK)
+
+    def test_old_try_finishing_after_the_new_claim_is_discarded(self):
+        a = self.fresh()
+        self.assertTrue(store.claim_backfill(a))
+        self._rearm()
+        b = self.fresh()
+        self.assertTrue(store.claim_backfill(b))
+        self.assertFalse(store.claim_backfill(a), "an old claim can't be re-used")
+        self.assertFalse(store.finish_backfill(a, dict(a.route, durations=D.FAILED)))
+        self.assertEqual(D.state(self.fresh().route), D.PENDING)
+        self.assertTrue(store.finish_backfill(b, dict(b.route, durations=D.FAILED)))
+        self.assertEqual(D.state(self.fresh().route), D.FAILED)
+
+    def test_rearm_during_the_osrm_call_keeps_its_try(self):
+        def rearm_then_fail(points, http=None):
+            self._rearm()
+            raise routing.Busy("osrm")
+
+        with self.osrm(side_effect=rearm_then_fail) as route:
+            worker.backfill(None)
+        t = self.fresh()
+        self.assertEqual((D.state(t.route), t.backfill_key), (D.PENDING, None))
+        with self.osrm() as route:
+            worker.backfill(None)
+            worker.backfill(None)                            # still one try per re-arm
+        self.assertEqual(route.call_count, 1)
+        self.assertEqual(D.state(self.fresh().route), D.OK)
+
 
 class RebuildTests(_DbBase):
     def setUp(self):

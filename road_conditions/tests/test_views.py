@@ -44,11 +44,17 @@ class _Base(TestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def get(self, url="/", variant="open"):
+    def get(self, url="/", variant="open", steps=False):
         with _load(variant):
             resp = self.client.get(url)
         self.assertEqual(resp.status_code, 200)
-        return resp.content.decode()
+        html = resp.content.decode()
+        return html if steps else live(html)
+
+
+def live(html):
+    """The page as drawn now, without the later steps it carries (``<template class="rc-step">``)."""
+    return re.sub(r'<template class="rc-step"[\s\S]*?</template>', "", html)
 
 
 class PageTests(_Base):
@@ -94,6 +100,25 @@ class PageTests(_Base):
         self.assertGreater(fwd.index('data-rc-row="border"'), fwd.index('data-rc-row="0"'))
         self.assertLess(rev.index('data-rc-row="border"'), rev.index('data-rc-row="0"'))
 
+    def test_stop_row_sits_at_the_crossing_end_for_either_end_and_direction(self):
+        # The class: the stop row placed by direction alone (wrong for a trip whose crossing is its origin).
+        def order(html):
+            rows = re.findall(r'<article class="rc-seg[^"]*" id="rc-row-\w+" data-rc-row="(\w+)"', html)
+            return "first" if rows[0] == "border" else "last" if rows[-1] == "border" else "middle"
+
+        t = store.trips()[0]
+        cases = []
+        for at_end in (True, False):
+            t.route = dict(t.route, crossing_at_end=at_end)
+            t.save()
+            for d in ("fwd", "rev"):
+                # Going towards the crossing it's the last row; leaving from it, the first.
+                towards = (d == "fwd") == at_end
+                cases.append((at_end, d, order(self.get("/?dir=" + d)), "last" if towards else "first"))
+        for at_end, d, got, want in cases:
+            with self.subTest(at_end=at_end, dir=d):
+                self.assertEqual(got, want)
+
     def test_one_page_layout_no_side_cards(self):
         html = self.get("/", "caution")
         for gone in ("rc-side-panel", "rc-card", "rc-pass-img", "<aside"):
@@ -115,7 +140,7 @@ class PageTests(_Base):
         self.assertIn('class="rc-est', banner)
         self.assertRegex(banner, r'class="rc-ev2">About \d+ h( \d+ min)?<')
         self.assertIn("Sun Peaks → US border", banner)
-        self.assertEqual(html.count("As of"), 2)   # the banner and its own expiry template, nothing else
+        self.assertEqual(html.count("As of"), 1)   # the banner, nothing else
 
     def test_rows_show_drive_time(self):
         html = self.get("/", "open")
@@ -259,6 +284,46 @@ class CameraViewTests(_Base):
             cam = next(c for r in present.page(store.trips()[0], store.trips(), "fwd", H.CAPTURED)["rows"] for c in r["cams"])
         with _load("open"), mock.patch("road_conditions.camproxy.image", return_value=None):
             self.assertEqual(self.client.get("/cam/" + cam["id"]).status_code, 404)
+
+    # The class: a camera id that isn't a plain provider token never reaches the proxy, the page or a URL.
+    HOSTILE = ("..", "drivebc:..", "drivebc:a.b", "drivebc:a%2Fb", "wsdot:<b>", "drivebc:" + "9" * 41,
+               "other:123", "drivebc:", "drivebc:1?x=1", "drivebc:1#x", "drivebc:a b")
+
+    def test_malformed_ids_are_rejected_before_any_lookup(self):
+        with _load("open"), mock.patch("road_conditions.store.camera") as lookup:
+            for bad in self.HOSTILE:
+                with self.subTest(bad):
+                    from urllib.parse import quote
+                    resp = self.client.get("/cam/" + quote(bad, safe=""))
+                    self.assertIn(resp.status_code, (404, 400))
+            lookup.assert_not_called()
+
+    def test_parsers_drop_hostile_ids(self):
+        from road_conditions.providers import drivebc, wsdot
+        from road_conditions.providers.base import CAM_ID
+
+        good = {"id": 123, "name": "x", "location": {"coordinates": [-121.0, 49.5]},
+                "links": {"imageDisplay": "/images/123.jpg"}}
+        bad = [dict(good, id=v) for v in ("../settings/", "1/2", "a.b", "<img src=x>", "9" * 50)]
+        goods = [dict(good, id=100 + i) for i in range(60)]   # the parser tolerates up to 10% unreadable
+        out = drivebc.parse_webcams(goods + bad, None)["records"]
+        self.assertEqual(len(out), 60)
+        self.assertTrue(all(CAM_ID.fullmatch(c["id"]) for c in out))
+        ws = {"CameraID": 9, "IsActive": True, "ImageURL": "https://images.wsdot.wa.gov/x.jpg",
+              "CameraLocation": {"Latitude": 47.4, "Longitude": -121.4, "RoadName": "I-90"}, "Title": "Pass"}
+        out = wsdot.parse_cameras([ws] + [dict(ws, CameraID=v) for v in ("../x", "a/b", "1?2")], None)["records"]
+        self.assertEqual([c["id"] for c in out], ["wsdot:9"])
+
+    def test_page_drops_cached_cameras_with_bad_ids(self):
+        store._match_cache.clear()
+        data, meta, _ = variants.build("open")
+        for c in data["drivebc.webcams"]["records"]:
+            c["id"] = "drivebc:../../settings/" + str(c["id"]).split(":")[-1]
+        with mock.patch.multiple("road_conditions.store", load_feeds=mock.Mock(return_value=(data, meta, [])),
+                                 wsdot_code=mock.Mock(return_value="x")):
+            page = present.page(store.trips()[0], store.trips(), "fwd", H.CAPTURED)
+        self.assertFalse([c for r in page["rows"] for c in r["cams"]])
+        self.assertFalse([c for s in page["map"]["secs"] for c in s["cams"]])
 
 
 class PresentTests(_Base):

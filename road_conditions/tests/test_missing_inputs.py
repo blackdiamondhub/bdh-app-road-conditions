@@ -10,6 +10,7 @@ Classes of bug covered (the final review round):
 import copy
 import gzip
 import json
+import re
 import unittest
 from datetime import timedelta
 from pathlib import Path
@@ -191,9 +192,13 @@ class KnownChangeDomTests(_Base):
         banner = html[html.index('<section class="rc-banner'):]
         banner = banner[:banner.index(">")]
         self.assertIn('data-rc-state="open"', banner)
-        self.assertIn(f'data-expires="{_ms(start)}"', banner)
-        # The row holding the closure expires then too, so road.js flips both without a refresh.
-        self.assertIn(f'data-expires="{_ms(start)}" data-expired-tpl="rc-x-chip"', html)
+        # The page carries what it becomes when the closure starts: banner, row and estimate together,
+        # so road.js flips all of them at once without a refresh.
+        step = re.search(rf'<template class="rc-step" data-at="{_ms(start)}">([\s\S]*?)</template>', html)
+        self.assertIsNotNone(step, "a step at the closure start")
+        self.assertIn('data-rc-state="closed"', step.group(1))
+        self.assertIn('data-cls="closed"', step.group(1))
+        self.assertIn("No estimate", step.group(1))
 
 
 def _raw_alert(start, end, headline, direction="B"):

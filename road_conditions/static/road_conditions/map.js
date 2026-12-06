@@ -39,19 +39,19 @@
     var g = t && t.content.querySelector('[data-g="' + name + '"]');
     return g && g.firstElementChild ? g.firstElementChild.cloneNode(true) : el('span');
   }
-  function phone() { return window.innerWidth <= 600; }
-  function now() {
-    var m = document.getElementById('rc-meta'), n = m && +m.dataset.now;
-    return n ? n + (Date.now() - loadedAt) : Date.now();
-  }
-  var loadedAt = Date.now();
+  // The approved phone layout (bottom sheet) runs to 900 px, the same break as the page's stacked layout.
+  var PHONE_MAX = 900;
+  function phone() { return window.innerWidth <= PHONE_MAX; }
+  // Picture ages use the hub's clock, resynced at every refresh (road.js), never the time since load.
+  function now() { return window.rcPage.now ? window.rcPage.now() : Date.now(); }
 
   // ---- the list is the source of each section's status ----
+  // Rows and the map's markers come from the same server render (road.js applies both together
+  // when data lapses), so a line's pattern and its row's chip always agree.
   function rowEl(id) { return document.querySelector('.rc-seg[data-rc-row="' + id + '"]'); }
-  function expired(id) { var r = rowEl(id); return !r || r.dataset.rcExpired === '1'; }
   function status(id) {
     var r = rowEl(id);
-    if (!r || r.dataset.rcExpired === '1') return 'unknown';
+    if (!r) return 'unknown';
     if (r.classList.contains('closed')) return 'closed';
     if (r.classList.contains('caution')) return 'caution';
     if (r.classList.contains('open')) return 'open';
@@ -138,6 +138,25 @@
     if (r) r.scrollIntoView({ block: window.innerWidth <= 900 ? 'start' : 'nearest' });
   }
 
+  function distTo(pt, line) {
+    var best = Infinity, prev = null;
+    line.forEach(function (ll) {
+      var q = map.latLngToContainerPoint(ll);
+      if (prev) best = Math.min(best, L.LineUtil.pointToSegmentDistance(pt, prev, q));
+      prev = q;
+    });
+    return best;
+  }
+  function nearest(pt, fallback) {
+    var best = fallback, d = Infinity;
+    if (!pt) return fallback;
+    Object.keys(layers).forEach(function (id) {
+      var x = distTo(pt, layers[id].sec.line);
+      if (x < d) { d = x; best = id; }
+    });
+    return best;
+  }
+
   function draw() {
     S = readState();
     lineLayer.clearLayers(); markLayer.clearLayers();
@@ -154,10 +173,12 @@
         className: 'rc-line rc-line-' + k }).addTo(lineLayer);
       // An invisible 48 px wide line on top: the finger target.
       var hit = L.polyline(s.line, { color: '#000', weight: 48, opacity: 0, className: 'rc-hit' }).addTo(lineLayer);
-      hit.on('click', function () { tap(s.row); });
+      // Hit lines overlap where sections meet (and where a road doubles back): the tap goes to the
+      // line nearest the finger, not to whichever path happens to be on top.
+      hit.on('click', function (e) { tap(nearest(e.containerPoint, s.row)); });
       layers[s.row] = { sec: s, halo: halo, casing: casing, line: line, hit: hit, markers: [], status: k };
       allBounds.extend(line.getBounds());
-      var marks = expired(s.row) ? [{ kind: 'unknown', at: s.line[Math.floor(s.line.length / 2)] }] : s.markers;
+      var marks = s.markers || [];
       marks.forEach(function (mk) {
         if (mk.kind === 'unknown' && all) return;   // a map of grey "?"s says nothing the banner doesn't
         var m = L.marker(mk.at, { icon: markerIcon(mk.kind, mk.kind), zIndexOffset: mk.kind === 'closed' ? 900 : 800,
@@ -176,7 +197,7 @@
     });
     S.passes.forEach(function (p) {
       if (!layers[p.row]) return;
-      var kind = expired(p.row) ? null : p.kind;
+      var kind = p.kind;
       var m = L.marker(p.at, { icon: markerIcon('rc-pass' + (kind ? ' rc-st-' + kind : ''), 'pass', p.name, p.elev, { left: true, badge: kind }),
         zIndexOffset: kind ? 850 : 500, title: p.name }).addTo(markLayer);
       m.on('click', function () { tap(p.row); });
@@ -322,7 +343,8 @@
         age.className = 'rc-age'; age.textContent = 'No picture right now';
         hint.textContent = 'Tap for the cameras nearby';
       });
-      img.src = c.src;
+      var src = window.rcPage.camSrc(c.id, c.v);
+      if (src) img.src = src; else img.dispatchEvent(new Event('error'));
     } else {
       var t2 = el('div', 'rc-tt', cams.length + ' cameras here');
       t2.appendChild(el('small', null, sec.road + ' · tap one for full screen'));
@@ -336,7 +358,8 @@
         if (isOld(c) && minutesOld(c) != null) { var o = el('span', 'rc-oldb'); o.appendChild(glyph('clock')); o.appendChild(document.createTextNode(short(minutesOld(c)))); th.appendChild(o); }
         var im = camImg(th, c);
         im.addEventListener('error', function () { th.classList.add('rc-noimg'); });
-        im.src = c.src;
+        var s2 = window.rcPage.camSrc(c.id, c.v);
+        if (s2) im.src = s2; else th.classList.add('rc-noimg');
         grid.appendChild(th);
       });
       if (more > 0) {
@@ -364,13 +387,13 @@
       document.body.classList.add('rc-sheet-open');
       var mc = document.getElementById('rc-mapc');
       if (mc) window.scrollTo(0, mc.getBoundingClientRect().top + window.scrollY - 72);   // the whole map stays above the sheet
-      PREV = { m: m, sheet: true };
+      PREV = { m: m, sheet: true, sec: sec, cams: cams };
     } else {
       var pop = L.popup({ closeButton: false, closeOnClick: false, autoPan: true, autoPanPaddingTopLeft: [72, 72],
         autoPanPaddingBottomRight: [24, 60], maxWidth: 440, minWidth: 0, className: 'rc-pop', offset: [0, -20] })
         .setLatLng(m.getLatLng()).setContent(node).openOn(map);
       L.DomEvent.disableClickPropagation(pop.getElement());
-      PREV = { m: m, pop: pop };
+      PREV = { m: m, pop: pop, sec: sec, cams: cams };
     }
   }
   function closePreview() {
@@ -419,6 +442,10 @@
     map.invalidateSize();
   });
   if (window.ResizeObserver) new ResizeObserver(function () { map.invalidateSize(); later(); }).observe(host);
+  // Crossing the phone break with a preview open: the same preview, in the other form (card <-> sheet).
+  window.addEventListener('resize', function () {
+    if (PREV && !!PREV.sheet !== phone() && PREV.m.getElement()) openPreview(PREV.sec, PREV.cams, PREV.m);
+  });
 
   // For tests: where to tap a section's line, and the current camera groups.
   window.rcMap = {
@@ -432,6 +459,19 @@
     lineClass: function (row) { var e = layers[row] && layers[row].line.getElement(); return e ? e.getAttribute('class') : ''; },
     groups: function () { return groups.map(function (g) { return g.cams.map(function (c) { return c.id; }); }); },
     previewOpen: function () { return !!PREV; },
+    previewForm: function () { return PREV ? (PREV.sheet ? 'sheet' : 'card') : null; },
+    // A container point on ``row``'s line ``px`` pixels short of where it meets the next section.
+    nearJunction: function (row, px) {
+      var Ly = layers[row]; if (!Ly) return null;
+      var pts = Ly.sec.line.map(function (ll) { return map.latLngToContainerPoint(ll); });
+      var end = pts[pts.length - 1], i = pts.length - 2, left = px;
+      while (i >= 0) {
+        var seg = end.distanceTo(pts[i]);
+        if (seg >= left) { var f = left / seg; return { x: Math.round(end.x + (pts[i].x - end.x) * f), y: Math.round(end.y + (pts[i].y - end.y) * f) }; }
+        left -= seg; end = pts[i]; i -= 1;
+      }
+      return null;
+    },
     selected: function () { return sel; }
   };
 

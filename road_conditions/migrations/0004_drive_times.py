@@ -71,6 +71,7 @@ class Migration(migrations.Migration):
     operations = [
         migrations.AddField("trip", "route_key", models.CharField(max_length=64, blank=True, default="")),
         migrations.AddField("trip", "backfill_key", models.CharField(max_length=64, null=True, blank=True)),
+        migrations.AddField("trip", "backfill_gen", models.PositiveIntegerField(default=0)),
         migrations.AddField("trip", "typical_drive_s", models.PositiveIntegerField(null=True, blank=True)),
         migrations.RunPython(fill, migrations.RunPython.noop),
     ]

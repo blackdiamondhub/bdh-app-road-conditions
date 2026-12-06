@@ -44,6 +44,16 @@ def fresh(value, now, limit):
     return age is not None and -FUTURE_SLACK <= age <= limit
 
 
+# The page steps at millisecond resolution (``data-at``); a reading is still fresh at exactly its
+# limit, so it lapses one tick later. Stepping at the limit itself would change nothing.
+TICK = timedelta(milliseconds=1)
+
+
+def lapse(value, limit):
+    """The first step time at which a reading at ``value`` is no longer :func:`fresh`."""
+    return _shift(value, limit + TICK)
+
+
 def expiry(value, limit):
     """When a reading at ``value`` stops being fresh (None for no time)."""
     dt = parse_iso(value) if isinstance(value, str) else value
@@ -378,3 +388,53 @@ def _border(trip, sections, borders, direction, now):
 
 def worst(a, b):
     return a if RANK.get(a, 0) >= RANK.get(b, 0) else b
+
+
+def _shift(value, delta):
+    dt = parse_iso(value) if isinstance(value, str) else value
+    return None if dt is None else dt + delta
+
+
+def change_times(sections, matched, feeds, borders, now, horizon=timedelta(hours=24)):
+    """Every time after ``now`` at which :func:`evaluate` can give a different answer with no new data.
+
+    The page renders itself at each of these (``present.steps``) so a failed or paused refresh can't
+    leave a verdict on screen past its data: each piece of evidence lapses on its own clock (a feed
+    going stale, a scheduled event starting or ending, a station or pass reading ageing out, a border
+    wait lapsing), and nothing else is touched. Over-inclusive on purpose: a time that changes
+    nothing costs one re-evaluation. Both directions, every section."""
+    out = set()
+
+    def add(t):
+        if t is not None and now < t <= now + horizon:
+            out.add(t)
+
+    def reading(value, limit):
+        add(lapse(value, limit))                   # ages out
+        add(_shift(value, -FUTURE_SLACK))          # a reading from "the future" becomes usable
+
+    seen_feeds = set()
+    for sec in sections:
+        cfg = REGIONS.get(sec["region"])
+        if not cfg:
+            continue
+        key = cfg["events"]
+        if key not in seen_feeds:
+            seen_feeds.add(key)
+            reading((feeds.get(key) or {}).get("checked_at"), EVENTS_STALE)
+        m = matched["sections"][sec["idx"]] or {}
+        for ev in m.get("events") or []:
+            for s, e in list(ev.get("intervals") or []) + list(ev.get("alt_intervals") or []):
+                add(parse_iso(s) if s else None)
+                add(parse_iso(e) if e else None)
+        for rep in m.get("pass_reports") or []:
+            reading(rep.get("reported_at"), PASS_STALE)
+        for key in ("summit", "station"):
+            if m.get(key):
+                reading(m[key].get("reported_at"), STATION_STALE)
+        for h in m.get("forecasts") or []:
+            reading(h.get("issued_at"), HEF_STALE)
+    for rec in (borders or {}).values():
+        if rec:
+            reading(rec.get("reported_at"), BORDER_STALE)
+    return sorted(out)

@@ -205,7 +205,7 @@ class VoiceEstimateTests(VoiceRuleMixin, unittest.TestCase):
                 route, rsecs = sumas_route()
                 st["estimate"] = estimate.for_trip({"id": 1, "revision": 1, "route_key": name, "typical_drive_s": None},
                                                    route, rsecs, st, NOW)
-                page = present.estimate_view(st, NOW)[0]
+                page = present.estimate_view(st, NOW)
                 spoken = voice.spoken(trip, st, BC, NOW)
                 self.assertEqual(page["headline"], estimate.headline(estimate.live(st["estimate"], NOW)))
                 self.assertIn(text.duration_spoken(spoken["estimate_min"]), spoken["say"])
