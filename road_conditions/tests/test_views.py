@@ -90,8 +90,54 @@ class PageTests(_Base):
 
     def test_stop_row_follows_direction(self):
         fwd, rev = self.get("/?dir=fwd"), self.get("/?dir=rev")
-        self.assertGreater(fwd.index("rc-stop"), fwd.index("rc-seg "))
-        self.assertLess(rev.index("rc-stop"), rev.index("rc-seg "))
+        # The border is a row in route order: last going to it, first coming back.
+        self.assertGreater(fwd.index('data-rc-row="border"'), fwd.index('data-rc-row="0"'))
+        self.assertLess(rev.index('data-rc-row="border"'), rev.index('data-rc-row="0"'))
+
+    def test_one_page_layout_no_side_cards(self):
+        html = self.get("/", "caution")
+        for gone in ("rc-side-panel", "rc-card", "rc-pass-img", "<aside"):
+            self.assertNotIn(gone, html)
+        self.assertIn('id="rc-map"', html)
+        self.assertIn('id="rc-list"', html)
+
+    def test_pass_sits_in_its_section_row(self):
+        html = self.get("/", "caution")
+        rows = re.split(r'(?=<article class="rc-seg )', html)
+        with_pass = [r for r in rows if 'class="rc-pass"' in r]
+        self.assertEqual(len(with_pass), 1, "one pass block, inside one section row")
+        self.assertIn("Coquihalla Summit", with_pass[0])
+        self.assertIn('class="rc-pbadge"', with_pass[0])
+
+    def test_banner_carries_the_estimate_and_route(self):
+        html = self.get("/", "open")
+        banner = re.search(r'<section class="rc-banner[\s\S]*?</section>', html).group(0)
+        self.assertIn('class="rc-est', banner)
+        self.assertRegex(banner, r'class="rc-ev2">About \d+ h( \d+ min)?<')
+        self.assertIn("Sun Peaks → US border", banner)
+        self.assertEqual(html.count("As of"), 2)   # the banner and its own expiry template, nothing else
+
+    def test_rows_show_drive_time(self):
+        html = self.get("/", "open")
+        times = re.findall(r'<span class="rc-tm">[^<]*· <b>([^<]+)</b>', html)
+        self.assertGreaterEqual(len(times), 3)
+        for t in times:
+            self.assertRegex(t, r"^(\d+ h( \d+ min)?|\d+ min)$")
+
+    def test_closure_withholds_estimate_and_row_time(self):
+        html = self.get("/", "closed")
+        banner = re.search(r'<section class="rc-banner[\s\S]*?</section>', html).group(0)
+        self.assertIn("No estimate", banner)
+        self.assertIn("Shown again when it reopens", banner)
+        self.assertIn("No time while closed", html)
+
+    def test_estimate_chain_templates_exist(self):
+        # Every estimate variant that expires points at a template that is on the page.
+        for name in variants.VARIANTS:
+            with self.subTest(name):
+                html = self.get("/", name)
+                for tpl in re.findall(r'class="rc-est[^"]*"[^>]*data-expired-tpl="([^"]+)"', html):
+                    self.assertIn(f'<template id="{tpl}">', html)
 
     def test_chips_have_icon_and_word(self):
         html = self.get("/", "closed")
@@ -125,7 +171,8 @@ class PageTests(_Base):
         self.assertIn("An admin can add a WSDOT access code in Settings → Road Conditions.", html)
         self.assertIn("No data for this section", html)
         self.assertIn('aria-label="Trip"', html)   # two trips: the picker shows
-        self.assertNotIn('class="rc-stop', html)   # no crossing on this trip
+        self.assertNotIn('rc-seg rc-stop', html)   # no crossing on this trip
+        self.assertNotIn('data-rc-row="border"', html)
         html = self.get(f"/?trip={t.pk}", "open")
         self.assertIn("Snoqualmie", html)
 
@@ -337,7 +384,7 @@ class StaticRuleTests(TestCase):
                 self.assertTrue(cls & swept, f"{f.name}: camera <img> in {cls} isn't re-checked after load")
             css = (STATIC / "road.css").read_text(encoding="utf-8")
             self.assertIn(".rc-noimg::after", css)
-        self.assertGreaterEqual(found, 2)  # the thumbnails and the pass card
+        self.assertGreaterEqual(found, 1)  # the strip; the map preview builds its frames in map.js
 
 
 del views  # imported for the patch targets' module load

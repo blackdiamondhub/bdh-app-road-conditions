@@ -35,7 +35,7 @@ window.__dialogs = [];
 OVERFLOW = """
 const out = [], vw = document.documentElement.clientWidth;
 if (document.documentElement.scrollWidth > vw + 1) out.push('page scrolls sideways: ' + document.documentElement.scrollWidth);
-for (const el of document.querySelectorAll('.rc-banner, .rc-seg, .rc-side > *, .rc-bar, .rc-trips, .rc-foot')) {
+for (const el of document.querySelectorAll('.rc-banner, .rc-est, .rc-seg, .rc-what, .rc-exp, .rc-pass, .rc-thumbs, .rc-list, .rc-mapc, .rc-bar, .rc-trips, .rc-foot')) {
   const r = el.getBoundingClientRect();
   if (r.right > vw + 1) out.push((el.className || el.tagName) + ' ends at ' + Math.round(r.right));
   if (el.scrollWidth > el.clientWidth + 1) out.push((el.className || el.tagName) + ' overflows by ' + (el.scrollWidth - el.clientWidth));
@@ -109,7 +109,7 @@ class BrowserTests(StaticLiveServerTestCase):
         d = self.driver
         self.open_page()
         self.assertEqual(self.css(".rc-banner").get_attribute("data-rc-state"), "open")
-        self.assertIn("Coquihalla", self.css(".rc-route").text)
+        self.assertIn("Coquihalla", self.css(".rc-list").text)
         self.shot("1-page")
 
         # Flip direction: the other pill becomes pressed and the border stop moves to the other end.
@@ -118,13 +118,13 @@ class BrowserTests(StaticLiveServerTestCase):
         self.until(lambda drv: self.css('.rc-dir [aria-pressed="true"]').text != pressed, "the flipped direction")
         self.assertIn("dir=", d.current_url)
 
-        # A row expands and says so.
-        what = self.css(".rc-seg .rc-what")
+        # A row with cameras expands and says so.
+        what = self.css(".rc-seg:has(.rc-thumb) .rc-what")
         what.click()
         self.assertEqual(what.get_attribute("aria-expanded"), "true")
 
         # The camera viewer opens, Esc closes it and focus returns to the thumbnail.
-        thumb = self.css(".rc-thumb[data-cam]")
+        thumb = self.css(".rc-seg.rc-sel .rc-thumb[data-cam]")
         cam = thumb.get_attribute("data-cam")
         thumb.click()
         self.until(lambda drv: self.css("#rc-viewer").is_displayed(), "the camera viewer")
@@ -141,25 +141,48 @@ class BrowserTests(StaticLiveServerTestCase):
         self.assertEqual(d.switch_to.active_element.get_attribute("data-cam"), cam)
 
         # A camera image that fails to load says so instead of leaving an empty tile.
-        d.execute_script("document.querySelector('.rc-thumb[data-cam] img').src = arguments[0];",
+        d.execute_script("document.querySelector('.rc-seg.rc-sel .rc-thumb[data-cam] img').src = arguments[0];",
                          self.live_server_url + reverse("road_conditions_index") + "cam/no-such-camera")
         self.until(lambda drv: drv.find_elements("css selector", ".rc-thumb.rc-noimg"), "the image-unavailable state")
 
+    def test_one_selected_row_tap_again_clears_survives_refresh(self):
+        d = self.driver
+        self.open_page()
+        rows = d.find_elements("css selector", ".rc-seg:not(.rc-stop) .rc-what")
+        self.assertGreaterEqual(len(rows), 3)
+        rows[0].click()
+        rows[2].click()
+        self.assertEqual([r.get_attribute("aria-expanded") for r in rows[:3]], ["false", "false", "true"])
+        self.assertEqual(len(d.find_elements("css selector", ".rc-seg.rc-sel")), 1)
+        self.assertIn("has-sel", self.css("#rc-list").get_attribute("class"))
+        picked = d.execute_script("return window.rcPage.selected();")
+        # A refresh swaps the body; the same row stays selected and expanded.
+        d.execute_script("document.getElementById('rc-list').dataset.old = '1'; window.rcPage.refresh();")
+        self.until(lambda drv: drv.execute_script(
+            "var r = document.querySelector('.rc-seg.rc-sel');"
+            "return !document.getElementById('rc-list').dataset.old && r && r.dataset.rcRow === arguments[0]"
+            " && r.querySelector('.rc-what').getAttribute('aria-expanded') === 'true'"
+            " && document.querySelectorAll('.rc-seg.rc-sel').length === 1;", picked), "the selection after refresh")
+        self.css(".rc-seg.rc-sel .rc-what").click()
+        self.assertEqual(d.find_elements("css selector", ".rc-seg.rc-sel"), [])
+        self.assertNotIn("has-sel", self.css("#rc-list").get_attribute("class"))
+        self.assertIsNone(d.execute_script("return window.rcPage.selected();"))
+
     def test_failed_camera_images_say_unavailable_everywhere(self):
-        # Every camera fetch fails (e.g. the proxy is down): no frame may show a broken-image icon,
-        # including the pass card's eager image, which can fail before road.js is running.
+        # Every camera fetch fails (e.g. the proxy is down): no frame may show a broken-image icon.
         with mock.patch("road_conditions.camproxy.image", return_value=None):
             self.open_page()
+            self.css(".rc-seg:has(.rc-thumb) .rc-what").click()
             self.driver.execute_script("document.querySelectorAll('.rc-thumb img').forEach(function (i) { i.loading = 'eager'; });")
-            self.until(lambda drv: drv.find_elements("css selector", ".rc-pass-img.rc-noimg"), "the pass card fallback")
+            self.until(lambda drv: drv.find_elements("css selector", ".rc-seg.rc-sel .rc-thumb.rc-noimg"), "the strip fallback")
             self.until(lambda drv: drv.execute_script(
-                "return Array.prototype.every.call(document.querySelectorAll('.rc-thumb > img, .rc-pass-img > img'),"
+                "return Array.prototype.every.call(document.querySelectorAll('.rc-thumb > img'),"
                 " function (i) { return !i.complete || i.naturalWidth > 0 || i.parentNode.classList.contains('rc-noimg'); });"),
                 "every failed camera image to show the fallback")
             after = self.driver.execute_script(
-                "var e = document.querySelector('.rc-pass-img.rc-noimg'); return getComputedStyle(e, '::after').content;")
+                "var e = document.querySelector('.rc-seg.rc-sel .rc-thumb.rc-noimg'); return getComputedStyle(e, '::after').content;")
             self.assertEqual(after, '"Image unavailable"')
-            self.shot("3-pass-unavailable")
+            self.shot("3-strip-unavailable")
 
     def test_verdict_expires_on_the_page_without_a_refresh(self):
         # The refresh is blocked (viewer open) and the fetch would fail anyway: the page must still
@@ -172,7 +195,8 @@ class BrowserTests(StaticLiveServerTestCase):
         now = int(self.css("#rc-meta").get_attribute("data-now"))
         self.assertTrue(0 < expires - now <= 30 * 60 * 1000, "an open verdict lasts at most until the road reports go stale")
         self.assertTrue(d.find_elements("css selector", ".rc-seg.open[data-expires]"))
-        self.css(".rc-thumb[data-cam]").click()
+        self.css(".rc-seg:has(.rc-thumb) .rc-what").click()
+        self.css(".rc-seg.rc-sel .rc-thumb[data-cam]").click()
         self.until(lambda drv: self.css("#rc-viewer").is_displayed(), "the camera viewer")
         # Age every verdict past its limit, as if the hub had stopped answering for 31 minutes. The page
         # compares against the hub's clock (data-now plus elapsed time), which in tests is the frozen
@@ -184,6 +208,9 @@ class BrowserTests(StaticLiveServerTestCase):
         self.until(lambda drv: self.css(".rc-banner").get_attribute("data-rc-state") == "unknown", "the banner to expire")
         self.assertIn("Not updating", self.css(".rc-banner").text)
         self.assertEqual(d.find_elements("css selector", ".rc-seg.open, .rc-seg.caution, .rc-seg.closed"), [])
+        # The estimate moved into the "Not updating" banner and took its next step, which says so.
+        est = self.css(".rc-banner .rc-est")
+        self.assertIn("Road reports not updating", est.text)
         self.assertTrue(self.css("#rc-viewer").is_displayed(), "expiry must not depend on closing the viewer")
         self.shot("3-expired")
 
@@ -203,8 +230,11 @@ class BrowserTests(StaticLiveServerTestCase):
         for width in range(601, 1921, 80):
             d.set_window_size(width, 1000)
             self.open_page()
+            # Expanded rows too: every detail block, pass block and strip has to fit.
+            d.execute_script("document.querySelectorAll('.rc-seg').forEach(function (r) { r.classList.add('rc-sel'); });")
             problems += [f"{width}px: {p}" for p in d.execute_script(OVERFLOW)]
         d.set_window_size(1920, 1000)
         self.open_page()
+        d.execute_script("document.querySelectorAll('.rc-seg').forEach(function (r) { r.classList.add('rc-sel'); });")
         problems += [f"1920px: {p}" for p in d.execute_script(OVERFLOW)]
         self.assertEqual(problems, [])

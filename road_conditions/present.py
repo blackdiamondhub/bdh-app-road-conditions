@@ -7,7 +7,8 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from . import camproxy, store
+from . import camproxy, estimate, store
+from . import text as T
 from .match import chord_bearing, pick_cameras
 from .providers import REGIONS
 from .providers.base import parse_iso
@@ -17,7 +18,8 @@ CHIP = {"open": ("open", "Open"), "caution": ("caution", "Caution"), "closed": (
         "nodata": ("nodata", "No data"), "stale": ("unknown", "Stale"), "unknown": ("unknown", "Unknown"),
         "checking": ("checking", "Checking")}
 BANNER_CLASS = {"open": "open", "caution": "caution", "closed": "closed", "unknown": "unknown", "checking": "checking"}
-THUMBS_WIDE = 2          # thumbnails a row shows on wide screens before the "+N" tile
+THUMBS_WIDE = 4          # thumbnails an open row shows before the "+N" tile (3 at mid widths)
+THUMBS_MID = 3
 CAM_STALE = timedelta(minutes=30)
 INTO = {"US": "into the US", "CA": "into Canada"}
 BORDER_NAME = {"US": "US border", "CA": "Canada border"}
@@ -82,9 +84,32 @@ def _facts(sec, m, row, fmt, now):
     return {"kind": "none"}
 
 
-def rows(trip, st, fmt, now, direction):
+def _key_line(view, pass_line):
+    """The one line a collapsed row shows: its worst event, else the pass, else the first note."""
+    st = view["state"]
+    if st == "nodata":
+        return {"kind": "nodata", "text": "No data for this section"}
+    if st == "checking":
+        return {"kind": "checking", "text": "Checking roads…"}
+    lines = view["lines"]
+    if view["down"] and not lines:
+        return {"kind": "unknown", "text": "Road reports unavailable"}
+    worst = next((ln for ln in lines if ln["kind"] == "closed"), None) or \
+        next((ln for ln in lines if ln["kind"] == "caution"), None)
+    if worst:
+        return dict(worst)
+    if pass_line:
+        return {"kind": "pass", "text": pass_line}
+    if lines:
+        return dict(lines[0])
+    return {"kind": "open", "text": "No warnings in the last report" if view["stale"] else "No warnings"}
+
+
+def rows(trip, st, fmt, now, direction, est=None):
     matched = st["matched"]
     line = store.line_of(trip)
+    est = est or {}
+    times, delays = est.get("rows") or {}, est.get("row_delays") or {}
     out = []
     for r in st["rows"]:
         sec = r["section"]
@@ -106,24 +131,29 @@ def rows(trip, st, fmt, now, direction):
             if direction == "rev":
                 cams.reverse()
         cfg = REGIONS.get(sec["region"]) or {}
-        out.append({
+        delay = delays.get(sec["idx"])
+        view = {
             "idx": sec["idx"], "state": chip[0], "chip_word": chip[1], "road": sec["label"],
             "chip_icon": "clock" if not_updating else chip[0],
             "expires": _ms(r.get("expires_at")),
             "from": a, "to": b, "km": fmt.dist(sec["end"] - sec["start"]),
+            "timed": sec["idx"] in times, "minutes": T.duration(times[sec["idx"]]) if times.get(sec["idx"]) else "",
+            "delay": {"min": delay["min"], "expires": _ms(delay["expires_at"])} if delay else None,
             "lines": [{"kind": "info" if ln["other"] else ln["kind"], "text": ln["text"],
                        "detail": ln.get("detail") or "", "source": ln.get("source") or cfg.get("provider", ""),
                        "other": ln["other"], "stale": bool(ln.get("stale"))} for ln in mine],
-            "first": mine[0] if mine else None, "more": max(0, len(mine) - 1),
             "note": r.get("note"), "down": r.get("down", False), "stale": r.get("stale", False) or r["state"] == "stale",
             "as_of": row_as_of,
             # The banner already says when reports stopped; a row repeats it only when its time differs.
             "stale_line": (r.get("stale") or r["state"] == "stale") and row_as_of != banner_as_of,
             "facts": _facts(sec, m, r, fmt, now),
-            "cams": cams, "cams_more": max(0, len(cams) - THUMBS_WIDE),
+            "cams": cams, "cams_more4": max(0, len(cams) - THUMBS_WIDE), "cams_more3": max(0, len(cams) - THUMBS_MID),
             "provider": cfg.get("provider", ""),
             "no_cams_note": (r.get("note") if r["state"] == "nodata" else "No cameras on this section"),
-        })
+        }
+        view["pass"] = _pass_view(sec, r, m, fmt, now, direction) if sec.get("pass") else None
+        view["key"] = _key_line(view, view["pass"] and view["pass"].get("line"))
+        out.append(view)
     return out
 
 
@@ -138,44 +168,49 @@ def _hef_lines(forecasts, now):
     return out
 
 
-def pass_card(trip, st, fmt, now, direction, row_views):
-    """The side card for the first section with a pass, else None."""
-    for r in st["rows"]:
-        sec = r["section"]
-        if not sec.get("pass"):
-            continue
-        p, ps = sec["pass"], r["pass_state"]
-        m = st["matched"]["sections"][sec["idx"]]
-        if r["state"] == "nodata":
-            needs_key = (REGIONS.get(sec["region"]) or {}).get("needs_key")
-            return {"name": p["name"], "nodata": True,
-                    "note": ("No pass report. Washington conditions need a WSDOT access code; an admin can add it "
-                             "in Settings → Road Conditions.") if needs_key else "No pass report for this section."}
-        view = next(v for v in row_views if v["idx"] == sec["idx"])
-        cam = None
-        if view["cams"]:
-            at = m.get("pass_at") or (sec["start"] + sec["end"]) / 2
-            by_id = {c["id"]: c for c in m["cameras"]}
-            cam = min(view["cams"], key=lambda c: abs(by_id[c["id"]]["at"] - at))
-        card = {"name": p["name"], "nodata": False, "cam": cam, "kind": ps["kind"] if ps else None,
-                "fresh": bool(ps and ps["fresh"]), "time": fmt.time(ps["reported_at"]) if ps and ps["reported_at"] else ""}
-        reading = ps["reading"] if ps else None
-        if card["kind"] == "wsdot" and reading:
-            card.update(elev=fmt.elev(reading.get("elevation_m")), air=fmt.temp(reading.get("air_c")),
-                        road=(reading.get("road_condition") or "").rstrip("."), weather=reading.get("weather") or "",
-                        restrictions=[{"direction": rr["direction"], "text": rr["text"], "mine": rr["mine"],
-                                       "level": {"none": 0, "advised": 1, "chains": 1, "closed": 2}.get(rr["level"], 1)}
-                                      for rr in sorted(ps["restrictions"], key=lambda x: not x["mine"])],
-                        source="WSDOT")
-        elif reading:
-            card.update(elev=fmt.elev(reading.get("elevation")),
-                        air=fmt.temp(reading.get("air_c")) if reading.get("air_c") is not None else None,
-                        road=fmt.temp(reading.get("road_c")) if reading.get("road_c") is not None else None,
-                        surface=(reading.get("surface") or "").strip().rstrip(".").capitalize(),
-                        source="Summit station")
-        card["forecast"] = _hef_lines(m.get("forecasts") or [], now)
-        return card
-    return None
+def _pass_view(sec, r, m, fmt, now, direction):
+    """The pass block inside its section's row (UX 0.2: no side card)."""
+    p, ps = sec["pass"], r["pass_state"]
+    if r["state"] == "nodata":
+        needs_key = (REGIONS.get(sec["region"]) or {}).get("needs_key")
+        return {"name": p["name"], "nodata": True,
+                "note": ("No pass report. Washington conditions need a WSDOT access code; an admin can add it "
+                         "in Settings → Road Conditions.") if needs_key else "No pass report for this section."}
+    card = {"name": p["name"], "nodata": False, "kind": ps["kind"] if ps else None,
+            "fresh": bool(ps and ps["fresh"]), "time": fmt.time(ps["reported_at"]) if ps and ps["reported_at"] else ""}
+    reading = ps["reading"] if ps else None
+    if card["kind"] == "wsdot" and reading:
+        card.update(elev=fmt.elev(reading.get("elevation_m")), air=fmt.temp(reading.get("air_c")),
+                    road=(reading.get("road_condition") or "").rstrip("."), weather=reading.get("weather") or "",
+                    restrictions=[{"direction": rr["direction"], "text": rr["text"], "mine": rr["mine"],
+                                   "level": {"none": 0, "advised": 1, "chains": 1, "closed": 2}.get(rr["level"], 1)}
+                                  for rr in sorted(ps["restrictions"], key=lambda x: not x["mine"])],
+                    source="WSDOT")
+    elif reading:
+        card.update(elev=fmt.elev(reading.get("elevation")),
+                    air=fmt.temp(reading.get("air_c")) if reading.get("air_c") is not None else None,
+                    road=fmt.temp(reading.get("road_c")) if reading.get("road_c") is not None else None,
+                    surface=(reading.get("surface") or "").strip().rstrip(".").capitalize(),
+                    source="DriveBC")
+    card["forecast"] = _hef_lines(m.get("forecasts") or [], now)
+    # The collapsed row's summary: name, elevation, the road reading, and the restriction your way.
+    if card["kind"] and card["fresh"]:
+        bits = [p["name"] + (f" {card['elev']}" if card.get("elev") else "")]
+        if card["kind"] == "wsdot":
+            if card.get("road"):
+                bits.append(card["road"])
+            mine = next((rr for rr in card.get("restrictions") or [] if rr["mine"]), None)
+            if mine:
+                bits.append(f"{mine['direction']}: {mine['text']}")
+        else:
+            if card.get("road"):
+                bits.append("road " + card["road"])
+            elif card.get("air"):
+                bits.append("air " + card["air"])
+            if card.get("surface"):
+                bits.append(card["surface"].lower())
+        card["line"] = " · ".join(bits)
+    return card
 
 
 def border_card(trip, st, fmt, now):
@@ -195,6 +230,48 @@ def border_card(trip, st, fmt, now):
     mine = waits[0]
     return {"name": crossing["name"], "mine": mine, "other": waits[1] if len(waits) > 1 else None,
             "first": b["first"], "stop": BORDER_NAME[b["yours"]]}
+
+
+def _as_dt(v):
+    return parse_iso(v) if isinstance(v, str) else v
+
+
+def _est_words(e):
+    if not e["ok"]:
+        return {"ok": False, "headline": estimate.headline(e), "why": e["why"] or "",
+                "note": "Shown again when it reopens" if e["why"] == estimate.WHY_CLOSED else ""}
+    parts = [{"text": f"{T.duration(p['min'])} {p['label']}", "bold": p["kind"] == "delay"} for p in e["parts"]]
+    return {"ok": True, "headline": estimate.headline(e), "parts": parts,
+            "note": " · ".join(e["notes"] + [e["basis"]])}
+
+
+def estimate_view(st, now):
+    """The banner estimate, plus what it becomes at each later time its inputs lapse.
+
+    ``[{..words.., "expires": ms}]``: the first is shown now; road.js swaps in the next one when
+    ``expires`` passes, so the page drops a lapsed border wait or delay (and withholds the time once a
+    known closure starts) with no server round trip, exactly as ``estimate.live`` does for voice."""
+    est = st.get("estimate")
+    if not est:
+        return []
+    banner_exp = _as_dt(st.get("expires_at"))
+    cuts = {_as_dt(p.get("expires_at")) for p in est["parts"]} | {est.get("withhold_at"), banner_exp}
+    cuts = sorted(t for t in cuts if t and t > now)
+    out = []
+    for t in [now] + cuts:
+        e = estimate.live(est, t)
+        if e["ok"] and banner_exp and t >= banner_exp and estimate.NOTE_STALE not in e["notes"]:
+            e = dict(e, notes=e["notes"] + [estimate.NOTE_STALE])
+        words = _est_words(e)
+        if out and {k: v for k, v in out[-1].items() if k != "expires"} == words:
+            continue
+        if out:
+            out[-1]["expires"] = _ms(t)
+        out.append(dict(words, expires=""))
+    for i, v in enumerate(out):
+        v["tpl"] = f"rc-x-est-{i + 1}" if v["expires"] else ""
+        v["n"] = i
+    return out
 
 
 def footer(trip, fmt, now):
@@ -246,12 +323,17 @@ def page(trip, all_trips, direction, now, st=None, fmt=None):
     fmt = fmt or store.fmt()
     st = st or store.trip_state(trip, direction, now)
     trip = st.get("trip") or trip  # the row the verdict was pinned to
-    rv = rows(trip, st, fmt, now, direction)
+    est = st.get("estimate")
+    rv = rows(trip, st, fmt, now, direction, est)
+    tb = dict(toolbar(trip, all_trips, direction), distance=fmt.dist(trip.route.get("distance")))
+    d = store.trip_dict(trip)
+    a, b = (d["origin"], d["dest"]) if direction == "fwd" else (d["dest"], d["origin"])
     return {
-        "toolbar": dict(toolbar(trip, all_trips, direction), distance=fmt.dist(trip.route.get("distance"))),
-        "banner": banner(st, fmt, trip, store.regions_needing_setup(trip), now),
+        "toolbar": tb,
+        "banner": dict(banner(st, fmt, trip, store.regions_needing_setup(trip), now), route=f"{_bare(a)} → {_bare(b)}"),
+        "estimate": estimate_view(st, now),
         "now_ms": _ms(now),
-        "rows": rv, "pass": pass_card(trip, st, fmt, now, direction, rv), "border": border_card(trip, st, fmt, now),
+        "rows": rv, "border": border_card(trip, st, fmt, now),
         "footer": footer(trip, fmt, now), "direction": direction, "trip_id": trip.pk, "trip": trip,
         "checking": st["state"] == "checking",
     }

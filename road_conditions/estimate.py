@@ -139,10 +139,11 @@ def for_trip(trip, route, sections, ev, now):
     """The estimate for ``ev`` (``state.evaluate`` output) on this trip. Always a dict:
 
     ``{"ok", "why", "minutes", "parts": [{"kind", "min", "expires_at"?, "label"}],
-       "notes": [...], "basis", "rows": {idx: minutes|None}, "withhold_at"}``.
+       "notes": [...], "basis", "rows": {idx: minutes|None},
+       "row_delays": {idx: {"min", "expires_at"}}, "withhold_at"}``.
     """
     out = {"ok": False, "why": None, "minutes": None, "parts": [], "notes": [], "basis": COPY_BASIS,
-           "rows": {}, "withhold_at": None}
+           "rows": {}, "row_delays": {}, "withhold_at": None}
     secs = section_seconds(trip, route, sections)
     if secs is None:
         out["why"] = WHY_UNTIMED
@@ -189,8 +190,11 @@ def for_trip(trip, route, sections, ev, now):
             minutes, mentioned = parse_delay(evd.get("text") or "")
             if minutes:
                 m = round_part(minutes)
-                parts.append({"kind": "delay", "min": m, "label": "posted delays", "id": evd["id"],
-                              "expires_at": _earliest(_event_end(evd, now), feed_exp)})
+                exp = _earliest(_event_end(evd, now), feed_exp)
+                parts.append({"kind": "delay", "min": m, "label": "posted delays", "id": evd["id"], "expires_at": exp})
+                rd = out["row_delays"].setdefault(row["idx"], {"min": 0, "expires_at": exp})
+                rd["min"] += m
+                rd["expires_at"] = _earliest(rd["expires_at"], exp)
             elif mentioned or line["kind"] == "caution":
                 possible = True
     if possible:

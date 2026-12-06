@@ -1,0 +1,20 @@
+<section class="rc-pass" aria-label="{{ p.name }}">
+  <h3>{% include "road_conditions/_icon.html" with name="pass" %}<span class="rc-pn">{{ p.name }}</span>{% if p.elev %}<span class="rc-el">{{ p.elev }}</span>{% endif %}
+    {% if p.kind %}<span class="rc-rp{% if not p.fresh %} stale{% endif %}">{% if p.fresh %}{{ p.source }} report {{ p.time }}{% else %}{% include "road_conditions/_icon.html" with name="clock" %}Not updated since {{ p.time }}{% endif %}</span>{% endif %}</h3>
+  {% if p.nodata %}
+  <p class="rc-empty-p">{{ p.note }}</p>
+  <p class="rc-empty-p">Check wsdot.com/travel before you cross the pass.</p>
+  {% elif not p.kind %}
+  <p class="rc-empty-p">No pass report right now.</p>
+  {% else %}
+  <div class="rc-nums">
+    {% if p.air %}<div class="rc-num"><div class="rc-v">{{ p.air }}</div><div class="rc-l">Air</div></div>{% endif %}
+    {% if p.kind == "wsdot" %}{% if p.road %}<div class="rc-num"><div class="rc-v txt">{{ p.road }}</div><div class="rc-l">Road</div></div>{% endif %}
+    {% else %}{% if p.road %}<div class="rc-num"><div class="rc-v">{{ p.road }}</div><div class="rc-l">Road</div></div>{% endif %}
+    {% if p.surface %}<div class="rc-num"><div class="rc-v txt">{{ p.surface }}</div><div class="rc-l">Surface</div></div>{% endif %}{% endif %}
+  </div>
+  {% if p.restrictions %}<div class="rc-restr">{% for rr in p.restrictions %}<div class="rc-d">{{ rr.direction }}{% if rr.mine %} <em>(your way)</em>{% endif %}</div><div class="{% if rr.mine %}rc-mine {% endif %}lv{{ rr.level }}">{{ rr.text }}</div>{% endfor %}</div>{% endif %}
+  {% if p.weather %}<div class="rc-fc"><b>Weather</b>{{ p.weather }}</div>{% endif %}
+  {% endif %}
+  {% for f in p.forecast %}<div class="rc-fc"><b>{{ f.label }}</b>{{ f.text }}</div>{% endfor %}
+</section>

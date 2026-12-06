@@ -1,13 +1,14 @@
-/* Road Conditions page: row expand, camera viewer, 60 s refresh, night check.
-   No native dialogs; nothing here decides a road state. */
+/* Road Conditions page: row selection, camera strip and viewer, 60 s refresh, expiry, night check.
+   No native dialogs; nothing here decides a road state. The map (map.js) follows the selection
+   through the "rc:select" event and selects rows through window.rcPage.select. */
 (function () {
   'use strict';
   var app = document.getElementById('rc-app');
   if (!app) return;
   var bodyEl = document.getElementById('rc-body');
   var viewer = document.getElementById('rc-viewer');
-  var REFRESH = 60000, COLD = 10000, IDLE_COLLAPSE = 120000;
-  var timer = null, idleTimer = null, list = [], pos = 0, lastFocus = null;
+  var REFRESH = 60000, COLD = 10000, IDLE_CLEAR = 120000;
+  var timer = null, idleTimer = null, list = [], pos = 0, lastFocus = null, selected = null;
 
   function meta() { return document.getElementById('rc-meta') || { dataset: {} }; }
 
@@ -15,23 +16,37 @@
     document.body.classList.toggle('theme-night', meta().dataset.night === '1');
   }
 
-  // ---- rows ----
-  function setExpanded(row, on) {
-    row.classList.toggle('rc-expanded', on);
-    var b = row.querySelector('.rc-what');
-    if (b) b.setAttribute('aria-expanded', on ? 'true' : 'false');
+  // ---- selection: one row at a time; tap again to clear. The map shows the same one. ----
+  function rowEl(id) { return id == null ? null : document.querySelector('.rc-seg[data-rc-row="' + id + '"]'); }
+  function paint() {
+    var listEl = document.getElementById('rc-list');
+    document.querySelectorAll('.rc-seg').forEach(function (r) {
+      var on = r.dataset.rcRow === selected;
+      r.classList.toggle('rc-sel', on);
+      var b = r.querySelector('.rc-what');
+      if (b) b.setAttribute('aria-expanded', on ? 'true' : 'false');
+    });
+    if (listEl) listEl.classList.toggle('has-sel', selected != null && !!rowEl(selected));
   }
-  function collapseAll() {
-    document.querySelectorAll('.rc-seg.rc-expanded').forEach(function (r) { setExpanded(r, false); });
+  function select(id, opts) {
+    opts = opts || {};
+    id = id == null ? null : String(id);
+    if (id !== null && !rowEl(id)) id = null;
+    selected = id;
+    paint();
+    var r = rowEl(id);
+    if (r && opts.scroll) r.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    if (!opts.quiet) document.dispatchEvent(new CustomEvent('rc:select', { detail: { row: id, from: opts.from || 'list' } }));
   }
+  function clearSel() { if (selected !== null) select(null, { from: 'idle' }); }
   function poke() {
     clearTimeout(idleTimer);
-    idleTimer = setTimeout(collapseAll, IDLE_COLLAPSE);
+    idleTimer = setTimeout(clearSel, IDLE_CLEAR);
   }
 
   // ---- camera images: a failed load says so instead of leaving an empty tile ----
-  // Every camera image frame: thumbnails, the pass card and the viewer.
-  var CAM_FRAMES = '.rc-thumb, .rc-pass-img, .rc-vw-imgwrap';
+  // Every camera image frame: the strip, the map preview and the viewer.
+  var CAM_FRAMES = '.rc-thumb, .rc-pv-img, .rc-pv-th, .rc-vw-imgwrap';
   function noImg(t) {
     if (t && t.tagName === 'IMG' && t.getAttribute('src') && t.parentNode && t.parentNode.matches(CAM_FRAMES)) {
       t.parentNode.classList.add('rc-noimg');
@@ -40,7 +55,7 @@
   document.addEventListener('error', function (e) { noImg(e.target); }, true);
   // An eager image can fail before this script runs, so its error event is gone: look for those too.
   function sweepImgs() {
-    document.querySelectorAll('.rc-thumb > img, .rc-pass-img > img').forEach(function (img) {
+    document.querySelectorAll('.rc-thumb > img, .rc-pv-img > img, .rc-pv-th > img').forEach(function (img) {
       if (img.complete && img.naturalWidth === 0) noImg(img);   // complete + no pixels = broken (a deferred lazy image isn't complete)
     });
   }
@@ -77,13 +92,15 @@
     var row = list.filter(function (x) { return x.dataset.row === c.dataset.row; });
     viewer.querySelector('.rc-pos').textContent = 'Camera ' + (row.indexOf(c) + 1) + ' of ' + row.length + ' on this section';
   }
-  function open(id) {
-    list = cams();
-    var i = list.findIndex(function (c) { return c.dataset.cam === id; });
-    if (i < 0) return;
-    lastFocus = document.activeElement;
+  // Opens on one section's cameras (the strip's order), whichever way it was reached.
+  function open(id, focusBack) {
+    var all = cams();
+    var hit = all.filter(function (c) { return c.dataset.cam === id; })[0];
+    if (!hit) return;
+    list = all.filter(function (c) { return c.dataset.row === hit.dataset.row; });
+    lastFocus = focusBack || document.activeElement;
     viewer.hidden = false;
-    show(i);
+    show(list.indexOf(hit));
     viewer.querySelector('.rc-vw-close').focus();
     stop();
   }
@@ -94,19 +111,25 @@
     schedule();
   }
   function step(d) { var i = pos + d; if (i >= 0 && i < list.length) show(i); }
+  function viewerOpen() { return !viewer.hidden; }
 
   document.addEventListener('click', function (e) {
-    var t = e.target.closest('[data-cam], [data-open-cam], [data-more-of], .rc-what');
+    if (!bodyEl.contains(e.target)) return;
+    var t = e.target.closest('[data-cam], [data-more-of], [data-showmap], .rc-what');
     if (!t) return;
     poke();
     if (t.dataset.cam) open(t.dataset.cam);
-    else if (t.dataset.openCam) open(t.dataset.openCam);
     else if (t.dataset.moreOf) {
-      var extra = document.querySelector('.rc-seg[data-rc-row="' + t.dataset.moreOf + '"] .rc-thumb.rc-extra');
-      if (extra) open(extra.dataset.cam);
+      var strip = document.querySelectorAll('.rc-seg[data-rc-row="' + t.dataset.moreOf + '"] .rc-thumb[data-cam]');
+      var first = strip[+t.dataset.from] || strip[0];
+      if (first) open(first.dataset.cam);
+    } else if (t.dataset.showmap) {
+      var m = document.getElementById('rc-mapc');
+      if (m) m.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      document.dispatchEvent(new CustomEvent('rc:showmap', { detail: { row: t.dataset.showmap } }));
     } else {
       var row = t.closest('.rc-seg');
-      setExpanded(row, !row.classList.contains('rc-expanded'));
+      select(row.dataset.rcRow === selected ? null : row.dataset.rcRow, { from: 'list' });
     }
   });
   viewer.addEventListener('click', function (e) {
@@ -118,10 +141,10 @@
   });
   document.addEventListener('keydown', function (e) {
     if (viewer.hidden) return;
-    if (e.key === 'Escape') close();
+    if (e.key === 'Escape') { e.stopPropagation(); close(); }
     else if (e.key === 'ArrowLeft') step(-1);
     else if (e.key === 'ArrowRight') step(1);
-  });
+  }, true);
   var x0 = null;
   viewer.addEventListener('touchstart', function (e) { x0 = e.touches.length === 1 ? e.touches[0].clientX : null; }, { passive: true });
   viewer.addEventListener('touchend', function (e) {
@@ -142,23 +165,38 @@
     var n = +meta().dataset.now;
     if (n) skew = n - Date.now();
   }
+  function clone(id) {
+    var tpl = id && document.getElementById(id);
+    return tpl ? tpl.content.firstElementChild.cloneNode(true) : null;
+  }
   function expire() {
-    var now = Date.now() + skew;
+    var now = Date.now() + skew, changed = false;
+    // Document order: the banner goes before the estimate inside it, so the estimate moves to the
+    // "Not updating" banner first and then lapses (or not) on its own clock.
     document.querySelectorAll('[data-expires]').forEach(function (el) {
       var t = +el.dataset.expires;
       if (!t || t > now) return;
       el.removeAttribute('data-expires');
-      var tpl = document.getElementById(el.dataset.expiredTpl);
+      changed = true;
+      var next = clone(el.dataset.expiredTpl);
       if (el.matches('.rc-seg')) {
         el.classList.remove('open', 'caution', 'closed');
         el.classList.add('unknown');
         el.dataset.rcExpired = '1';
         var chip = el.querySelector('.rc-chip');
-        if (chip && tpl) chip.replaceWith(tpl.content.firstElementChild.cloneNode(true));
-      } else if (tpl) {
-        el.replaceWith(tpl.content.firstElementChild.cloneNode(true));
+        if (chip && next) chip.replaceWith(next);
+      } else if (el.matches('.rc-banner')) {
+        if (!next) return;
+        var est = el.querySelector('.rc-est');
+        if (est) next.appendChild(est);
+        else next.classList.add('rc-noest');
+        el.replaceWith(next);
+      } else if (next) {
+        el.replaceWith(next);
+        if (next.hasAttribute('data-expires')) expire();   // a chain whose next step has already lapsed too
       }
     });
+    if (changed) document.dispatchEvent(new CustomEvent('rc:expired'));
   }
   window.rcExpire = expire;   // for tests
   setInterval(expire, 15000);
@@ -167,15 +205,34 @@
   });
 
   // ---- refresh ----
+  // Held while the viewer or a preview is open, or the trip menu has focus; the selection and the
+  // live map element survive the swap.
   function busy() {
-    if (!viewer.hidden) return true;
+    if (viewerOpen() || document.body.classList.contains('rc-preview-open')) return true;
     var a = document.activeElement;
-    return !!(a && a !== document.body && bodyEl.contains(a) && a.closest('.rc-seg, .rc-trip-menu'));
+    return !!(a && bodyEl.contains(a) && a.closest('.rc-trip-menu'));
   }
   function stop() { clearTimeout(timer); timer = null; }
   function schedule() {
     stop();
     timer = setTimeout(refresh, meta().dataset.cold === '1' ? COLD : REFRESH);
+  }
+  function swap(html) {
+    var map = document.getElementById('rc-map');
+    var a = document.activeElement, focusRow = a && bodyEl.contains(a) && a.closest('.rc-seg') ? a.closest('.rc-seg').dataset.rcRow : null;
+    var listEl = document.getElementById('rc-list'), top = listEl ? listEl.scrollTop : 0;
+    bodyEl.innerHTML = html;
+    var slot = document.getElementById('rc-map');
+    if (map && slot && slot !== map && map.dataset.rcLive) slot.replaceWith(map);
+    listEl = document.getElementById('rc-list');
+    if (listEl) listEl.scrollTop = top;
+    select(selected, { quiet: true });
+    if (focusRow != null) { var b = rowEl(focusRow); b = b && b.querySelector('.rc-what'); if (b) b.focus({ preventScroll: true }); }
+    applyNight();
+    syncClock();
+    expire();
+    sweepImgs();
+    document.dispatchEvent(new CustomEvent('rc:refreshed', { detail: { row: selected } }));
   }
   function refresh() {
     if (busy()) { schedule(); return; }
@@ -185,19 +242,19 @@
       return r.text();
     }).then(function (html) {
       if (busy()) return;
-      var open = Array.prototype.map.call(document.querySelectorAll('.rc-seg.rc-expanded'), function (r) { return r.dataset.rcRow; });
-      bodyEl.innerHTML = html;
-      open.forEach(function (idx) {
-        var r = document.querySelector('.rc-seg[data-rc-row="' + idx + '"]');
-        if (r) setExpanded(r, true);
-      });
-      applyNight();
-      syncClock();
-      expire();
-      sweepImgs();
+      swap(html);
     }).catch(function () { /* keep what's on screen (it expires by itself); the next tick tries again */ })
       .then(schedule);
   }
+
+  window.rcPage = {
+    select: function (id, opts) { poke(); select(id, opts); },
+    selected: function () { return selected; },
+    openCam: function (id, focusBack) { poke(); open(id, focusBack); },
+    viewerOpen: viewerOpen,
+    poke: poke,
+    refresh: refresh,   // for tests
+  };
 
   applyNight();
   syncClock();
