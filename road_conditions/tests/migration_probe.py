@@ -41,6 +41,31 @@ def _dump():
     return out
 
 
+def _untimed(route):
+    route = {k: v for k, v in route.items() if k != "durations"}
+    route["steps"] = [{k: v for k, v in s.items() if k != "duration"} for s in route["steps"]]
+    return route
+
+
+def _cached_trip(apps):
+    """A 0.1.x OSRM trip whose route answer is still in the HTTP cache (Mercer Island ↔ Pullman)."""
+    import gzip
+    from pathlib import Path
+
+    from road_conditions import routing, segments
+
+    body = json.load(gzip.open(Path(__file__).parent / "fixtures" / "osrm_pullman.json.gz"))
+    (olon, olat), (dlon, dlat) = body["waypoints"][0]["location"], body["waypoints"][-1]["location"]
+    o, d = (round(olat, 5), round(olon, 5)), (round(dlat, 5), round(dlon, 5))
+    apps.get_model("road_conditions", "Trip").objects.create(
+        name="Cached", origin_label="Mercer Island", origin_lat=o[0], origin_lon=o[1], dest_label="Pullman",
+        dest_lat=d[0], dest_lon=d[1], crossing="", shown_first=False, position=2, revision=5,
+        route=_untimed(segments.route_from_osrm(body)), sections=[{"idx": 0, "start": 0, "end": 1}],
+        route_source="osrm", built_at=T0)
+    apps.get_model("road_conditions", "HttpCache").objects.create(
+        key=routing._key("osrm", routing.route_url([o, d])), created_at=T0, body=body)
+
+
 def _old():
     from django.core.management import call_command
     from django.db import connection
@@ -50,6 +75,10 @@ def _old():
     apps = MigrationExecutor(connection).loader.project_state(("road_conditions", "0002_seed")).apps
     Trip = apps.get_model("road_conditions", "Trip")
     seed = Trip.objects.get()
+    # 0.1.x stored no step durations: strip what today's bundled seed carries.
+    seed.route = _untimed(seed.route)
+    seed.save()
+    _cached_trip(apps)
     Trip.objects.create(
         name="Custom", origin_label="A", origin_lat=47.57, origin_lon=-122.22, dest_label="B", dest_lat=46.73,
         dest_lon=-117.18, crossing="", shown_first=False, position=1, revision=3,

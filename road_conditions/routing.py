@@ -144,10 +144,21 @@ def search(q, http=None):
     return out
 
 
+def route_url(points):
+    """The OSRM request for a drive through ``points`` (also the key of its cached answer)."""
+    coords = ";".join(f"{lon:.5f},{lat:.5f}" for lat, lon in points)
+    return with_query(OSRM + coords, {"overview": "full", "steps": "true", "geometries": "polyline6"})
+
+
+def cached_route(points):
+    """The cached OSRM answer for ``points`` (any age; no network), or None."""
+    hit = HttpCache.objects.filter(key=_key("osrm", route_url(points))).first()
+    return hit.body if hit else None
+
+
 def route(points, http=None):
     """The OSRM answer for a drive through ``points`` (``[(lat, lon), ...]``)."""
-    coords = ";".join(f"{lon:.5f},{lat:.5f}" for lat, lon in points)
-    url = with_query(OSRM + coords, {"overview": "full", "steps": "true", "geometries": "polyline6"})
+    url = route_url(points)
     body = _get("osrm", url, http)
     if not isinstance(body, dict) or body.get("code") != "Ok" or not body.get("routes"):
         code = body.get("code") if isinstance(body, dict) else "bad answer"

@@ -25,6 +25,13 @@ class Trip(models.Model):
     sections = models.JSONField()     # segments.build_sections() output
     route_source = models.CharField(max_length=16, default="bundled")   # bundled | osrm
     built_at = models.DateTimeField()
+    # Drive times (durations.py). route_key is the route's identity (waypoints + geometry), set only
+    # when a route is written. backfill_key == route_key means the one automatic OSRM try for this
+    # route is spent; a route save or an explicit rebuild clears it. Neither bumps ``revision``.
+    route_key = models.CharField(max_length=64, blank=True, default="")
+    backfill_key = models.CharField(max_length=64, null=True, blank=True)
+    # An admin's "typical drive time" for the trip in seconds; None uses the calibrated time.
+    typical_drive_s = models.PositiveIntegerField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

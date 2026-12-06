@@ -139,6 +139,7 @@ def _loop():
         _wake.clear()
         try:
             _tick()
+            backfill(_http)
             if time.monotonic() - last_sweep > CAM_SWEEP:
                 last_sweep = time.monotonic()
                 from . import camproxy
@@ -176,6 +177,35 @@ def _tick():
     if pending:
         with _force_lock:
             _force.update(pending)
+
+
+def backfill(http):
+    """Give each untimed route its one automatic OSRM try (cache first). The try is claimed in the
+    database before any I/O, so restarts, crashes and a second process can't add tries; only a
+    route save or an explicit rebuild in Settings re-arms it. Returns the number of tries made."""
+    from . import durations as D
+    from . import routing, segments
+
+    tries = 0
+    for trip in store.backfill_candidates():
+        if not store.claim_backfill(trip):
+            continue
+        tries += 1
+        points = [(trip.origin_lat, trip.origin_lon), (trip.dest_lat, trip.dest_lon)]
+        route = dict(trip.route, durations=D.FAILED)
+        try:
+            body = routing.route(points, http)
+            fresh = segments.route_from_osrm(body)
+            if D.same_route(trip.route, fresh, points[0], points[1], D.osrm_waypoints(body)):
+                route = D.with_durations(trip.route, fresh)
+            else:
+                log.info("trip %s: drive times not added (OSRM gave another route)", trip.pk)
+        except routing.Busy:
+            log.info("trip %s: drive times not added (route service busy)", trip.pk)
+        except Exception as exc:  # noqa: BLE001 - one failed try, never a crash
+            log.info("trip %s: drive times not added (%s)", trip.pk, type(exc).__name__)
+        store.finish_backfill(trip, route)
+    return tries
 
 
 def _run(key):

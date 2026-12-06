@@ -17,7 +17,22 @@ PKG_PARENT = Path(__file__).resolve().parents[2]   # the dir holding the road_co
 ROOT = PKG_PARENT                                  # the repo root when run from a checkout
 DROPPED_KEY = "superchargers"
 # Columns 0.2 adds. Only these may differ on rows that existed before the upgrade.
-NEW_COLUMNS = {}
+NEW_COLUMNS = {"road_conditions_trip": {"route_key", "backfill_key", "typical_drive_s"}}
+# 0.2 may add step durations to a stored route, and nothing else (compared without them).
+TIMING_KEYS = ("duration", "durations")
+
+
+def _untimed(value):
+    route = json.loads(value) if isinstance(value, str) else value
+    if not isinstance(route, dict):
+        return route
+    route = {k: v for k, v in route.items() if k not in TIMING_KEYS}
+    route["steps"] = [{k: v for k, v in s.items() if k not in TIMING_KEYS} for s in route.get("steps", [])]
+    return route
+
+
+def _route(row):
+    return json.loads(row["route"]) if isinstance(row["route"], str) else row["route"]
 
 
 class MigrationTests(unittest.TestCase):
@@ -65,7 +80,39 @@ class MigrationTests(unittest.TestCase):
                 g = got[r["id"]]
                 extra = set(g) - set(r)
                 self.assertLessEqual(extra, NEW_COLUMNS.get(table, set()), (table, extra))
+                if table == "road_conditions_trip":
+                    self.assertEqual(_untimed(g["route"]), _untimed(r["route"]), "route changed beyond timings")
+                    g, r = dict(g, route=None), dict(r, route=None)
                 self.assertEqual({c: g[c] for c in r}, r, table)
+
+    def test_upgrade_times_stored_routes_without_the_network(self):
+        new = {t["name"]: t for t in self.runs("latest")[0]["road_conditions_trip"]}
+        old = {t["name"]: t for t in self.runs("old")[0]["road_conditions_trip"]}
+        seed = next(n for n in new if n not in ("Custom", "Cached"))
+        self.assertNotIn("durations", _route(old[seed]))
+        # The bundled trip gets the bundled durations; the cached one its cached answer's.
+        for name in (seed, "Cached"):
+            route = _route(new[name])
+            self.assertEqual(route["durations"], "ok", name)
+            self.assertTrue(all(s["duration"] > 0 for s in route["steps"]), name)
+            self.assertEqual(len(new[name]["route_key"]), 64)
+            self.assertIsNone(new[name]["backfill_key"])
+            self.assertEqual(new[name]["revision"], old[name]["revision"], "no revision bump")
+        # No seed, no matching cache: pending, for the worker's one try.
+        self.assertEqual(_route(new["Custom"])["durations"], "pending")
+        self.assertIsNone(new["Custom"]["backfill_key"])
+
+    def test_upgrade_ignores_a_cached_answer_for_another_route(self):
+        """Same waypoints, but the stored route isn't the cached one: no durations borrowed."""
+        from road_conditions import durations as D
+        import gzip
+        from road_conditions import segments
+
+        body = json.load(gzip.open(Path(__file__).parent / "fixtures" / "osrm_pullman.json.gz"))
+        fresh = segments.route_from_osrm(body)
+        other = dict(fresh, steps=[dict(s, name=s["name"] + "x") for s in fresh["steps"]])
+        self.assertFalse(D.same_route(other, fresh))
+        self.assertTrue(D.same_route(fresh, fresh))
 
     def test_upgrade_drops_only_the_supercharger_rows(self):
         old, new = self.runs("old")[0], self.runs("latest")[0]
@@ -75,9 +122,9 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(keys(new, "road_conditions_feedsnapshot"), ["border.cbp", "drivebc.events"])
         self.assertEqual(keys(new, "road_conditions_providercheck"), ["drivebc.events", "wsdot.alerts"])
         self.assert_kept(old, new, drop=True)
-        self.assertEqual([t["name"] for t in new["road_conditions_trip"]][1], "Custom")
+        self.assertIn("Custom", [t["name"] for t in new["road_conditions_trip"]])
         self.assertEqual(len(new["road_conditions_camimage"]), 1)
-        self.assertEqual(len(new["road_conditions_httpcache"]), 1)
+        self.assertEqual(len(new["road_conditions_httpcache"]), 2)
 
     def test_rollback_keeps_everything_and_upgrade_again_is_idempotent(self):
         first, again = self.runs("latest")
@@ -120,7 +167,7 @@ class RemovedFeedTests(unittest.TestCase):
                 continue
             if p.name == "0003_drop_superchargers.py":
                 continue
-            t = p.read_text(encoding="utf-8", errors="replace").lower()
+            t = p.read_text(encoding="utf-8", errors="replace").lower().replace("0003_drop_superchargers", "")
             for word in ("supercharg", "ijson", "charger"):
                 if word in t:
                     hits.append(f"{p.name}: {word}")

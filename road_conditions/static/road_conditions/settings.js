@@ -41,10 +41,12 @@
         var sumEl = document.getElementById('rcs-route-sum');
         var secsEl = document.getElementById('rcs-secs');
         var noteEl = document.getElementById('rcs-note');
+        var typEl = document.getElementById('rcs-typical');
         var start = snapshot();
 
         function snapshot() {
-            return JSON.stringify([nameEl.value.trim(), st.origin, st.dest, crossEl.value, firstEl.checked]);
+            return JSON.stringify([nameEl.value.trim(), st.origin, st.dest, crossEl.value, firstEl.checked,
+                typEl ? typEl.value.trim() : '']);
         }
         function refresh() {
             var dirty = snapshot() !== start;
@@ -202,15 +204,39 @@
         crossEl.addEventListener('change', function () { preview(); });
         nameEl.addEventListener('input', refresh);
         firstEl.addEventListener('change', refresh);
+        if (typEl) typEl.addEventListener('input', refresh);
+
+        var rebuildBtn = document.getElementById('rcs-rebuild');
+        if (rebuildBtn && trip) {
+            rebuildBtn.addEventListener('click', function () {
+                rebuildBtn.disabled = true;
+                rebuildBtn.textContent = 'Rebuilding…';
+                post(root.dataset.rebuild, {trip_id: trip.id, revision: trip.revision}).then(function (j) {
+                    if (j._status === 200 && j.ok) {
+                        window.location.href = root.dataset.home + '?trip=' + j.id;
+                        return;
+                    }
+                    rebuildBtn.textContent = 'Rebuild route';
+                    rebuildBtn.disabled = false;
+                    say(j.error || 'Not rebuilt. Try again.', j.tone);
+                }, function () {
+                    rebuildBtn.textContent = 'Rebuild route';
+                    rebuildBtn.disabled = false;
+                    say('Not rebuilt: couldn’t reach the hub. Try again.');
+                });
+            });
+        }
 
         form.addEventListener('submit', function (e) {
             e.preventDefault();
             if (saveBtn.disabled) return;
             saveBtn.disabled = true;
-            post(root.dataset.save, {
+            var body = {
                 trip_id: trip ? trip.id : null, revision: trip ? trip.revision : null,
                 name: nameEl.value.trim(), shown_first: firstEl.checked, token: st.placesChanged ? st.token : null
-            }).then(function (j) {
+            };
+            if (typEl) body.typical = typEl.value.trim();
+            post(root.dataset.save, body).then(function (j) {
                 if (j._status === 200 && j.ok) {
                     window.location.href = root.dataset.home + '?trip=' + j.id;
                     return;

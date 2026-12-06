@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import secrets as pysecrets
 from datetime import timedelta
 
@@ -21,7 +22,7 @@ from django.http import HttpResponseForbidden, JsonResponse
 from django.shortcuts import render
 from django.views.decorators.http import require_GET, require_POST
 
-from . import routing, segments, store
+from . import durations, estimate, routing, segments, store, text
 from .geo import haversine
 from .models import ProviderCheck, RouteDraft, Trip
 from .providers import FEEDS, REGIONS, Http, ProviderError, border, wsdot
@@ -124,12 +125,51 @@ def settings_page(request):
     if editing not in (None, "new"):
         ctx["trip"] = editing
         ctx["preview"] = _preview_view(editing.route, editing.sections, fm, have_code)
+        ctx["drive"] = _drive_view(editing)
         ctx["trip_json"] = {"id": editing.pk, "revision": editing.revision, "name": editing.name,
                             "origin": {"label": editing.origin_label, "lat": editing.origin_lat,
                                        "lon": editing.origin_lon},
                             "dest": {"label": editing.dest_label, "lat": editing.dest_lat, "lon": editing.dest_lon},
-                            "crossing": editing.crossing, "shown_first": editing.shown_first}
+                            "crossing": editing.crossing, "shown_first": editing.shown_first,
+                            "typical": ctx["drive"]["typical"]}
     return render(request, "road_conditions/settings.html", ctx)
+
+
+def hmm(seconds):
+    if not seconds:
+        return ""
+    m = int(round(seconds / 60))
+    return f"{m // 60}:{m % 60:02d}"
+
+
+_HMM = re.compile(r"^\s*(\d{1,2})\s*(?::|h)\s*(\d{1,2})\s*(?:m|min)?\s*$", re.I)
+
+
+def parse_hmm(value):
+    """``"3:30"`` / ``"3 h 30"`` → seconds; ``""`` → None; anything else raises ValueError."""
+    value = str(value or "").strip()
+    if not value:
+        return None
+    m = _HMM.match(value)
+    if not m or int(m[2]) >= 60 or (int(m[1]) == 0 and int(m[2]) == 0):
+        raise ValueError(value)
+    return (int(m[1]) * 60 + int(m[2])) * 60
+
+
+def _drive_view(trip):
+    """The "Drive time" row for a saved trip."""
+    calibrated = estimate.calibrated_seconds(trip.route, trip.sections)
+    st = durations.state(trip.route)
+    view = {"typical": hmm(trip.typical_drive_s), "calibrated": None, "rebuild": False, "text": ""}
+    if calibrated:
+        view["calibrated"] = hmm(calibrated)
+        view["text"] = (f"About {text.duration(estimate.round_part(calibrated / 60))} of driving, "
+                        f"from the route ({estimate.COPY_BASIS.lower()}).")
+    elif st == durations.PENDING and trip.backfill_key != trip.route_key:
+        view["text"] = "Working out the drive time. Check back in a minute."
+    else:
+        view.update(rebuild=True, text="Rebuild the route to get a drive time.")
+    return view
 
 
 def _roads(sections):
@@ -310,6 +350,27 @@ def save(request):
                       route_source="osrm", built_at=draft.created_at)
     elif trip_id is None:
         return _err("Pick both places from the list.")
+    if "typical" in data:
+        try:
+            typical = parse_hmm(data.get("typical"))
+        except ValueError:
+            return _err("Enter the typical drive time as hours:minutes, like 3:30.")
+        if typical is not None:
+            if "route" in fields:
+                route, sections = fields["route"], fields["sections"]
+            else:
+                current = store.get_trip(trip_id)
+                if current is None or current.revision != base:
+                    return _err(STALE_MSG, 409)
+                route, sections = current.route, current.sections
+            calibrated = estimate.calibrated_seconds(route, sections)
+            if not calibrated:
+                return _err("The typical drive time can be set once the route has a drive time.")
+            if not durations.override_ok(typical, calibrated):
+                lo, hi = (hmm(calibrated * f) for f in durations.OVERRIDE_RANGE)
+                return _err(f"That's far from the route's {hmm(calibrated)}. Enter a time between {lo} and {hi}, "
+                            "or leave it blank.")
+        fields["typical_drive_s"] = typical
     if trip_id is None:
         fields["position"] = (Trip.objects.aggregate(m=Max("position"))["m"] or 0) + 1
         fields["shown_first"] = shown_first or not Trip.objects.exists()
@@ -324,6 +385,46 @@ def save(request):
         return _err("That route preview was already used. Change a place to build it again.", 409)
     except store.TooMany:
         return _err(f"There can be at most {MAX_TRIPS} trips. Remove one first.")
+    return JsonResponse({"ok": True, "id": trip.pk, "revision": trip.revision})
+
+
+@require_POST
+def rebuild(request):
+    """Build a saved trip's route again from its own places (Settings "Rebuild route").
+
+    Saved like any route save: the revision moves on and the one automatic
+    drive-time try is re-armed, even if the route comes back identical. If the
+    route service can't be reached, the stored route stays and the worker gets
+    one more try for it.
+    """
+    if not is_admin(request):
+        return _forbidden()
+    data = _body(request)
+    trip_id, base = _int(data.get("trip_id")), _int(data.get("revision"))
+    trip = store.get_trip(trip_id) if trip_id is not None else None
+    if trip is None or trip.revision != base:
+        return _err(STALE_MSG, 409)
+    inputs = {"origin": {"label": trip.origin_label, "lat": trip.origin_lat, "lon": trip.origin_lon},
+              "dest": {"label": trip.dest_label, "lat": trip.dest_lat, "lon": trip.dest_lon},
+              "crossing": trip.crossing}
+    try:
+        route, sections = _build(inputs)
+    except (routing.Busy, ValueError) as exc:
+        store.rearm_backfill(trip.pk, base)
+        return _err(f"{exc} The trip keeps its route; the drive time will be tried again in the background.",
+                    429 if isinstance(exc, routing.Busy) else 400, tone="info")
+    fields = {"origin_label": trip.origin_label, "origin_lat": trip.origin_lat, "origin_lon": trip.origin_lon,
+              "dest_label": trip.dest_label, "dest_lat": trip.dest_lat, "dest_lon": trip.dest_lon,
+              "crossing": trip.crossing, "route": route, "sections": sections, "route_source": "osrm",
+              "built_at": store.now_utc()}
+    if trip.typical_drive_s:
+        calibrated = estimate.calibrated_seconds(route, sections)
+        if not calibrated or not durations.override_ok(trip.typical_drive_s, calibrated):
+            fields["typical_drive_s"] = None     # the old override no longer fits the new route
+    try:
+        trip = store.commit_trip(trip.pk, base, fields)
+    except store.StaleRevision:
+        return _err(STALE_MSG, 409)
     return JsonResponse({"ok": True, "id": trip.pk, "revision": trip.revision})
 
 

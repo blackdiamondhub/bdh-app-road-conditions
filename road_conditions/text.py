@@ -124,6 +124,24 @@ class Fmt:
         return f"Times are {utc}." if ambiguous else f"Times are {abbr} ({utc})."
 
 
+def duration(minutes):
+    """"3 h 30 min", "45 min", "4 h" (minutes already rounded by the caller)."""
+    m = int(round(minutes))
+    h, m = divmod(max(m, 0), 60)
+    if not h:
+        return f"{m} min"
+    return f"{h} h" if not m else f"{h} h {m} min"
+
+
+def duration_spoken(minutes):
+    """"three hours and thirty minutes", "one hour", "forty-five minutes"."""
+    m = int(round(minutes))
+    h, m = divmod(max(m, 0), 60)
+    hp = f"{number_words(h)} hour{'s' if h != 1 else ''}" if h else ""
+    mp = f"{number_words(m)} minute{'s' if m != 1 else ''}" if m or not h else ""
+    return " and ".join(p for p in (hp, mp) if p)
+
+
 def where(section):
     return section.get("where") or section.get("label") or "the road"
 

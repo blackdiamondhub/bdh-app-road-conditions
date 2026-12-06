@@ -22,7 +22,7 @@ from functools import lru_cache
 from django.db import transaction
 from django.db.models import F
 
-from . import match, segments, state, text
+from . import durations, estimate, match, segments, state, text
 from .geo import Line, decode_polyline, haversine
 from .models import Corridor, FeedSnapshot, ProviderCheck, RouteDraft, Trip
 from .providers import FEEDS, REGIONS, border
@@ -162,6 +162,12 @@ def commit_trip(trip_id, base_revision, fields, draft_token=None, max_trips=None
         _write_lock()
         if draft_token and RouteDraft.objects.filter(token=draft_token).delete()[0] != 1:
             raise DraftUsed()
+        if "route" in fields:
+            # A route write (save from a preview, or an explicit rebuild) sets the route's identity
+            # and re-arms its one automatic OSRM try, even when the identity is unchanged.
+            fields = dict(fields, backfill_key=None, route_key=durations.route_key(
+                (fields["origin_lat"], fields["origin_lon"]), (fields["dest_lat"], fields["dest_lon"]),
+                fields["route"]["polyline"]))
         if trip_id is None:
             if max_trips is not None and Trip.objects.count() >= max_trips:
                 raise TooMany()
@@ -204,6 +210,57 @@ def reorder(ids_with_revisions):
             if Trip.objects.filter(pk=tid, revision=rev).update(position=pos, revision=F("revision") + 1) != 1:
                 raise StaleRevision()
     _changed()
+
+
+# ── drive-time backfill: one automatic OSRM try per route identity ──
+
+def rearm_backfill(trip_id, base_revision):
+    """An admin asked for a rebuild that couldn't reach OSRM: give the worker one more try for this
+    route. Guarded by the revision (a stale page changes nothing); doesn't bump it."""
+    with transaction.atomic():
+        trip = Trip.objects.filter(pk=trip_id, revision=base_revision).first()
+        if trip is None:
+            return False
+        route = trip.route
+        if durations.state(route) != durations.OK:
+            route = dict(route, durations=durations.PENDING)
+        n = Trip.objects.filter(pk=trip_id, revision=base_revision).update(route=route, backfill_key=None)
+    if n:
+        worker_wake()
+    return n == 1
+
+
+def worker_wake():
+    from . import worker
+
+    worker.refresh_now(keys=[])
+
+
+def backfill_candidates():
+    """Trips whose route has no durations yet and whose one try isn't spent (cheap, no I/O)."""
+    out = []
+    for t in Trip.objects.all():
+        if durations.state(t.route) == durations.PENDING and t.route_key and t.backfill_key != t.route_key:
+            out.append(t)
+    return out
+
+
+def claim_backfill(trip):
+    """Spend the try **before** any I/O: True only for the one caller whose UPDATE changed the row.
+    A crash after this point leaves the try spent (no retry loop across restarts)."""
+    n = Trip.objects.filter(pk=trip.pk, revision=trip.revision, route_key=trip.route_key).exclude(
+        backfill_key=trip.route_key).update(backfill_key=trip.route_key)
+    return n == 1
+
+
+def finish_backfill(trip, route):
+    """Store the backfilled route (durations "ok" or "failed") if the trip still has that route.
+    No revision bump: a Settings page open on the trip stays valid."""
+    with transaction.atomic():
+        n = Trip.objects.filter(pk=trip.pk, revision=trip.revision, route_key=trip.route_key).update(route=route)
+    if n:
+        _match_cache.clear()
+    return n == 1
 
 
 def _changed():
@@ -414,6 +471,7 @@ def _evaluate(trip, direction, now, loaded):
     st["matched"] = m
     st["meta"] = meta
     st["trip"] = trip
+    st["estimate"] = estimate.for_trip(trip, trip.route, trip.sections, st, now)
     return st
 
 

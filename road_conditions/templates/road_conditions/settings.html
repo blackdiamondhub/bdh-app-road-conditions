@@ -7,6 +7,7 @@
 <div class="rcs" id="rcs"
      data-search="{% url 'road_conditions_search' %}" data-preview="{% url 'road_conditions_preview' %}"
      data-save="{% url 'road_conditions_save' %}" data-delete="{% url 'road_conditions_delete' %}"
+     data-rebuild="{% url 'road_conditions_rebuild' %}"
      data-wsdot="{% url 'road_conditions_wsdot' %}" data-home="{% url 'road_conditions_settings' %}">
 {% csrf_token %}
 <div class="hst-head">
@@ -87,6 +88,18 @@
         {% endfor %}
     </div>
     <div class="rcs-note amb" id="rcs-note"{% if not preview.note %} hidden{% endif %}>{{ preview.note|default:'' }}</div>
+    {% if drive %}
+    <div class="hst-row rcs-drive">
+        <span class="lbl"><b>Drive time</b><small id="rcs-drive-text"{% if drive.rebuild %} class="amb"{% endif %}>{{ drive.text }}</small></span>
+        {% if drive.rebuild %}<span class="ctl"><button type="button" class="hst-btn ghost rcs-btn" id="rcs-rebuild">Rebuild route</button></span>{% endif %}
+    </div>
+    {% if drive.calibrated %}
+    <div class="hst-row">
+        <label class="lbl" for="rcs-typical"><b>Typical drive time</b><small>Optional. If you know how long the drive usually takes on clear roads, enter it as hours:minutes and the page uses it instead of {{ drive.calibrated }}. Leave blank to use the route’s time.</small></label>
+        <span class="ctl"><input class="hst-in rcs-in rcs-typ" id="rcs-typical" name="typical" inputmode="numeric" placeholder="{{ drive.calibrated }}" value="{{ drive.typical }}" maxlength="8" aria-describedby="rcs-drive-text"></span>
+    </div>
+    {% endif %}
+    {% endif %}
     <div class="rcs-foot">
         <button class="hst-btn rcs-btn" type="submit" id="rcs-save" disabled>{% if editing == "new" %}Add trip{% else %}Save{% endif %}</button>
         <a class="hst-btn ghost rcs-btn" href="{% url 'road_conditions_settings' %}">Cancel</a>
