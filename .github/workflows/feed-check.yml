@@ -31,9 +31,27 @@ jobs:
         # The providers and the checker import neither Django nor bdh-sdk.
         run: pip install -q "requests>=2.31" "ijson>=3.2"
       - name: Check live feeds
+        # --debug turns on urllib3's request-line logging, so the next step
+        # proves the redaction holds on the real WSDOT URLs.
         env:
           WSDOT_ACCESS_CODE: ${{ secrets.WSDOT_ACCESS_CODE }}
-        run: python -m road_conditions.feedcheck
+        run: |
+          set -o pipefail
+          python -m road_conditions.feedcheck --debug > "$RUNNER_TEMP/feedcheck.log" 2>&1 \
+            && status=0 || status=$?
+          grep -v -i "accesscode=" "$RUNNER_TEMP/feedcheck.log" | grep -E "^(ok|FAIL|SKIP) " || true
+          echo "status=$status" >> "$GITHUB_ENV"
+      - name: The access code never reaches the output
+        env:
+          WSDOT_ACCESS_CODE: ${{ secrets.WSDOT_ACCESS_CODE }}
+        run: |
+          if [ -n "$WSDOT_ACCESS_CODE" ] && grep -q -F -- "$WSDOT_ACCESS_CODE" "$RUNNER_TEMP/feedcheck.log"; then
+            echo "::error::the WSDOT access code appeared in the checker output"; exit 1
+          fi
+          grep -q -i "accesscode=REDACTED" "$RUNNER_TEMP/feedcheck.log" || [ -z "$WSDOT_ACCESS_CODE" ] \
+            || { echo "::error::no redacted WSDOT request line seen: is DEBUG logging on?"; exit 1; }
+          rm -f "$RUNNER_TEMP/feedcheck.log"
+          exit "$status"
 
   keepalive:
     runs-on: ubuntu-latest

@@ -8,6 +8,7 @@ URLs or the access code.
 """
 from __future__ import annotations
 
+import logging
 import os
 import sys
 import time
@@ -85,6 +86,10 @@ def _patient(read):
 
 
 def main(argv=None):
+    from . import redact
+
+    redact.install()
+    logging.basicConfig(level=logging.DEBUG if "--debug" in (argv or []) else logging.WARNING)
     code = os.environ.get("WSDOT_ACCESS_CODE", "").strip()
     ctx = FetchContext(bbox=BBOX, secrets={"wsdot_access_code": code} if code else {}, http=Http(),
                        now=datetime.now(timezone.utc), page_delay=20.0)
