@@ -201,19 +201,126 @@ class StaggeredDelayTests(_Steps):
         self.assertTrue(all(delay_badge(h) is None for _, h in second["rows"].values()))
 
 
-class StepBudgetTests(_Steps):
-    def test_steps_are_capped_and_ordered(self):
+def walk(test, data, meta, url="/"):
+    """Apply the page's steps in order and hold it to the safety invariant at each step and a
+    second before the next: never less severe than a fresh render (a Closed server is a Closed
+    page) and a number on the page only when a fresh render shows the same number. Returns
+    ``[(at, page_state, server_state)]`` with states as ``(banner, word, est)``."""
+    from datetime import datetime, timezone
+
+    html = test.render(data, meta, url)
+    steps = parse_steps(html)
+    page = _banner_of(html)
+    out = []
+    checks = [(at - 1000, None) for at, _ in steps] + [(at, s) for at, s in steps]
+    for at, step in sorted(checks, key=lambda x: (x[0], x[1] is not None)):
+        if step is not None and step["banner"]:
+            page = (step["banner"], step["word"], step["est"])
+        t = datetime.fromtimestamp(at / 1000, timezone.utc)
+        if t <= NOW:
+            continue
+        server = _banner_of(test.at(copy.deepcopy(data), meta, t, url))
+        with test.subTest(at=t.isoformat(), page=page, server=server):
+            if server[0] == "closed":
+                test.assertEqual(page[0], "closed", "a closure on the server is a closure on the page")
+            if page[2] and page[2].startswith("About"):
+                test.assertEqual(page[2], server[2], "a number only when the server has that number")
+                test.assertNotEqual(server[0], "closed")
+        if step is not None:
+            out.append((at, page, server))
+    return out
+
+
+class ClosureFeedLapseTests(_Steps):
+    """The class: a closure that disappears only because its feed went stale turning back into a
+    drive time. Stale closure evidence is "No estimate", never a number."""
+
+    def test_a_closure_lost_to_staleness_never_brings_back_a_number(self):
+        from road_conditions import state
+
+        data, meta, _ = V.build("closed")
+        _event(data).update(intervals=[[(NOW - timedelta(hours=1)).isoformat(), None]], alt_intervals=[])
+        html = self.render(data, meta)
+        self.assertEqual(_banner_of(html)[::2], ("closed", "No estimate"))
+        feed_out = _ms(state.lapse(meta["drivebc.events"]["checked_at"], state.EVENTS_STALE))
+        seen = walk(self, data, meta)
+        self.assertIn(feed_out, [at for at, _, _ in seen], "the feed lapse is a step")
+        for at, page, server in seen:
+            with self.subTest(at=at):
+                self.assertEqual(page[2], "No estimate")
+                self.assertEqual(server[2], "No estimate")
+                if at >= feed_out:
+                    self.assertEqual(page[0], "unknown")
+        self.assertIn(present.estimate.WHY_CHECKING, self.at(copy.deepcopy(data), meta,
+                                                               NOW + timedelta(minutes=45)))
+
+    def test_a_fresh_render_on_stale_road_reports_has_no_number(self):
         data, meta, _ = V.build("open")
+        self.assertTrue(_banner_of(self.render(data, meta))[2].startswith("About"))
+        html = self.at(copy.deepcopy(data), meta, meta["drivebc.events"]["checked_at"] + timedelta(minutes=45))
+        self.assertEqual(_banner_of(html)[2], "No estimate")
+        self.assertIn(present.estimate.WHY_CHECKING, html)
+
+
+class StepBudgetTests(_Steps):
+    def minors(self, data, n, within):
         base = _event(V.build("closed")[0])
-        for i in range(present.MAX_STEPS + 20):
+        for i in range(n):
             ev = copy.deepcopy(base)
-            t = NOW + timedelta(minutes=1 + i % 25, seconds=i)
+            t = NOW + timedelta(seconds=1 + i * within.total_seconds() / n)
             ev.update(id=f"drivebc:CAP-{i}", closed=False, severity="MINOR",
                       intervals=[[t.isoformat(), None]], alt_intervals=[])
             data["drivebc.events"]["records"].append(ev)
+
+    def test_a_closure_after_many_minor_changes_is_never_left_out(self):
+        # The reviewer's case: 65 minor event starts before a closure at +5 min. The cap used to
+        # keep the first 64 times, so the frozen page stayed Open with its drive time.
+        data, meta, _ = V.build("open")
+        self.minors(data, 65, timedelta(minutes=4))
+        start = NOW + timedelta(minutes=5)
+        clos = copy.deepcopy(_event(V.build("closed")[0]))
+        clos.update(intervals=[[start.isoformat(), None]], alt_intervals=[])
+        data["drivebc.events"]["records"].append(clos)
+        seen = walk(self, data, meta)
+        self.assertLessEqual(len(seen), present.MAX_STEPS)
+        at_start = dict((at, page) for at, page, _ in seen).get(_ms(start))
+        self.assertIsNotNone(at_start, "the closure start is a step")
+        self.assertEqual((at_start[0], at_start[2]), ("closed", "No estimate"))
+        held = [page for at, page, _ in seen if at < _ms(start) and page[0] == "unknown"]
+        self.assertTrue(held, "the skipped minor changes hold the page at Unknown, no number")
+        self.assertTrue(all(p[2] == "No estimate" for p in held))
+
+    def test_steps_are_capped_and_ordered(self):
+        data, meta, _ = V.build("open")
+        self.minors(data, present.MAX_STEPS + 20, timedelta(minutes=25))
         ats = [at for at, _ in parse_steps(self.render(data, meta))]
         self.assertLessEqual(len(ats), present.MAX_STEPS)
         self.assertEqual(ats, sorted(ats))
+
+
+class BudgetPlanTests(_Steps):
+    """``present.budget`` on its own: closure times first, a hold from the first time left out."""
+
+    def t(self, n):
+        return NOW + timedelta(minutes=n)
+
+    def test_within_budget_nothing_is_held(self):
+        times = [(self.t(i), i % 3 == 0) for i in range(10)]
+        self.assertEqual(present.budget(times, 10), [(t, False) for t, _ in times])
+
+    def test_closure_times_are_kept_and_the_rest_held_after_the_cut(self):
+        times = [(self.t(i), i in (8, 9)) for i in range(10)]
+        plan = present.budget(times, 5)
+        # Room for 4 plus the hold: the closures at 8 and 9, then the earliest others (0, 1); the
+        # first left out (2) is where the page starts holding.
+        self.assertEqual(plan, [(self.t(0), False), (self.t(1), False), (self.t(2), True),
+                                (self.t(8), True), (self.t(9), True)])
+
+    def test_too_many_closure_times_hold_from_the_first_one_left_out(self):
+        times = [(self.t(i), True) for i in range(10)]
+        plan = present.budget(times, 4)
+        self.assertEqual([t for t, _ in plan], [self.t(i) for i in range(4)])
+        self.assertEqual([h for _, h in plan], [False, False, False, True])
 
 
 class BoundaryTests(_Steps):

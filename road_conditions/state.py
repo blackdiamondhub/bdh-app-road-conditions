@@ -395,23 +395,29 @@ def _shift(value, delta):
     return None if dt is None else dt + delta
 
 
-def change_times(sections, matched, feeds, borders, now, horizon=timedelta(hours=24)):
+def change_times(sections, matched, feeds, borders, now, horizon=timedelta(hours=24), kinds=False):
     """Every time after ``now`` at which :func:`evaluate` can give a different answer with no new data.
 
     The page renders itself at each of these (``present.steps``) so a failed or paused refresh can't
     leave a verdict on screen past its data: each piece of evidence lapses on its own clock (a feed
     going stale, a scheduled event starting or ending, a station or pass reading ageing out, a border
     wait lapsing), and nothing else is touched. Over-inclusive on purpose: a time that changes
-    nothing costs one re-evaluation. Both directions, every section."""
-    out = set()
+    nothing costs one re-evaluation. Both directions, every section.
 
-    def add(t):
+    ``kinds``: ``[(time, closure)]`` instead, ``closure`` True for a time that can start or end a
+    closure verdict (a closure event's start or end, a road-report feed lapsing). The step budget
+    never drops those."""
+    out, crit = set(), set()
+
+    def add(t, closure=False):
         if t is not None and now < t <= now + horizon:
             out.add(t)
+            if closure:
+                crit.add(t)
 
-    def reading(value, limit):
-        add(lapse(value, limit))                   # ages out
-        add(_shift(value, -FUTURE_SLACK))          # a reading from "the future" becomes usable
+    def reading(value, limit, closure=False):
+        add(lapse(value, limit), closure)          # ages out
+        add(_shift(value, -FUTURE_SLACK), closure)  # a reading from "the future" becomes usable
 
     seen_feeds = set()
     for sec in sections:
@@ -421,12 +427,13 @@ def change_times(sections, matched, feeds, borders, now, horizon=timedelta(hours
         key = cfg["events"]
         if key not in seen_feeds:
             seen_feeds.add(key)
-            reading((feeds.get(key) or {}).get("checked_at"), EVENTS_STALE)
+            reading((feeds.get(key) or {}).get("checked_at"), EVENTS_STALE, closure=True)
         m = matched["sections"][sec["idx"]] or {}
         for ev in m.get("events") or []:
+            closed = bool(ev.get("closed"))
             for s, e in list(ev.get("intervals") or []) + list(ev.get("alt_intervals") or []):
-                add(parse_iso(s) if s else None)
-                add(parse_iso(e) if e else None)
+                add(parse_iso(s) if s else None, closed)
+                add(parse_iso(e) if e else None, closed)
         for rep in m.get("pass_reports") or []:
             reading(rep.get("reported_at"), PASS_STALE)
         for key in ("summit", "station"):
@@ -437,4 +444,6 @@ def change_times(sections, matched, feeds, borders, now, horizon=timedelta(hours
     for rec in (borders or {}).values():
         if rec:
             reading(rec.get("reported_at"), BORDER_STALE)
+    if kinds:
+        return [(t, t in crit) for t in sorted(out)]
     return sorted(out)

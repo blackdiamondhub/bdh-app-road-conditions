@@ -67,8 +67,11 @@ class ToolTests(TestCase):
         self.assertEqual(assistant.tools(), [])
 
     def test_summary_shows_the_page(self, _loc):
+        from .test_views import _load
+
         t = store.trips()[0]
-        with mock.patch("road_conditions.worker.wait_for", return_value=False) as wait:
+        with mock.patch("road_conditions.worker.wait_for", return_value=False) as wait, \
+                mock.patch("road_conditions.worker.starting", return_value=False), _load("open"):
             res = assistant.summary({"direction": "to Sun Peaks"}, now=CAPTURED, wait=0)
         wait.assert_not_called()
         self.assertIsInstance(res, ToolResult)
@@ -78,6 +81,16 @@ class ToolTests(TestCase):
         # The seeded trip is timed, so the answer carries the estimate the page shows.
         self.assertIsInstance(res.answer["estimate_min"], int)
         self.assertIn(text.duration_spoken(res.answer["estimate_min"]), res.answer["say"])
+
+    def test_no_drive_time_while_road_reports_are_unread(self, _loc):
+        # No road report read yet: a closure could be there unseen, so no number is spoken.
+        from road_conditions import estimate
+
+        with mock.patch("road_conditions.worker.wait_for", return_value=False), \
+                mock.patch("road_conditions.worker.starting", return_value=False):
+            res = assistant.summary({"direction": "to Sun Peaks"}, now=CAPTURED, wait=0)
+        self.assertIsNone(res.answer["estimate_min"])
+        self.assertIn(estimate.SPOKEN_CHECKING, res.answer["say"])
 
     def test_waits_for_a_fresh_read_when_old(self, _loc):
         with mock.patch("road_conditions.worker.wait_for", return_value=True) as wait:

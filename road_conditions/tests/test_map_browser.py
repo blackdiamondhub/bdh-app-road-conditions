@@ -312,6 +312,32 @@ class MapTests(_B):
         self.assertEqual(d.find_elements("css selector", ".rc-seg.rc-sel"), [])
         self.assertNotIn("rc-line-sel", d.execute_script("return window.rcMap.lineClass(arguments[0]);", a))
 
+    def test_a_changed_route_refits_the_map_to_the_new_route(self):
+        # The class: the selection reset fits the old route's bounds, then the redraw keeps them
+        # ("already fitted"), so the map shows where the route used to go.
+        d = self.driver
+        self.open_page()
+        self.map_ready()
+        zoom_js = ("var b = L.latLngBounds([]); JSON.parse(document.getElementById('rc-state').textContent).secs"
+                   ".forEach(function (s) { s.line.forEach(function (p) { b.extend(p); }); });"
+                   "var m = window.rcMap.map; return {fit: m.getBoundsZoom(b, false, L.point(112, 112)), now: m.getZoom(),"
+                   " inside: m.getBounds().pad(0.01).contains(b)};")
+        before = d.execute_script(zoom_js)
+        self.assertTrue(before["inside"])
+        rows = d.execute_script("return Array.prototype.map.call(document.querySelectorAll('.rc-seg:not(.rc-stop)'), function (r) { return r.dataset.rcRow; });")
+        self.css(f'.rc-seg[data-rc-row="{rows[1]}"] .rc-what').click()
+        # The admin rebuilds the route: it now ends after its first two sections (a much smaller area).
+        t = store.trips()[0]
+        t.sections = t.sections[:2]
+        t.save()
+        store._match_cache.clear()
+        d.execute_script("document.getElementById('rc-list').dataset.old = '1'; window.rcPage.refresh();")
+        self.until(lambda drv: not drv.execute_script("return document.getElementById('rc-list').dataset.old"), "the refresh")
+        after = d.execute_script(zoom_js)
+        self.assertGreaterEqual(after["fit"], before["fit"] + 2, "the new route covers a much smaller area")
+        self.assertTrue(after["inside"], after)
+        self.assertGreaterEqual(after["now"], after["fit"] - 1, f"the map still shows the old route: {before} → {after}")
+
     def test_hostile_camera_labels_and_ids_stay_inert(self):
         from unittest import mock as _m
 
@@ -358,3 +384,24 @@ class MapTests(_B):
         self.assertEqual(bad, [])
         self.assertIsNone(d.execute_script("return window.__pwned === undefined ? null : window.__pwned;"))
         self.assertEqual(d.find_elements("css selector", "img[onerror], img[src='x']"), [])
+
+    def test_client_camera_urls_are_the_server_urls(self):
+        """Every camera URL the script builds (viewer, map card) is byte for byte the server's.
+
+        A differently escaped twin (``drivebc%3A608``) fetched the same picture twice and failed
+        any signer that signs the path as sent; the URL must have one form.
+        """
+        d = self.driver
+        self.open_page()
+        self.map_ready()
+        out = d.execute_script(
+            "var thumbs = Array.prototype.map.call(document.querySelectorAll('.rc-thumb[data-cam]'), function (t) {"
+            "  return [t.querySelector('img').getAttribute('src'), window.rcPage.camSrc(t.dataset.cam, t.dataset.v)]; });"
+            "var server = {}; thumbs.forEach(function (p) { server[p[0].split('?')[0]] = p[0]; });"
+            "var map = []; JSON.parse(document.getElementById('rc-state').textContent).secs.forEach(function (s) {"
+            "  (s.cams || []).forEach(function (c) { map.push([server['cam/' + c.id] || null, window.rcPage.camSrc(c.id, c.v)]); }); });"
+            "return {thumbs: thumbs, map: map};")
+        self.assertTrue(out["thumbs"] and out["map"])
+        for server, client in out["thumbs"] + out["map"]:
+            self.assertEqual(client, server)
+        self.assertEqual(d.execute_script("return window.rcPage.camSrc('wsdot:9592', 'x:1');"), "cam/wsdot:9592?v=0")

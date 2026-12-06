@@ -14,10 +14,14 @@
 
   // The only way a camera URL is made in the browser: a checked id, so a feed value can't make
   // the page request anything but this app's own camera endpoint.
+  // The id and version go in as they are (both checked URL-safe), so the URL is byte for byte
+  // the one the server renders: no second fetch of the same picture, and the path the hub signs
+  // is the path the app verifies (an escaped ':' would not be).
   var CAM_ID = /^(?:drivebc|wsdot):[A-Za-z0-9_-]{1,40}$/;
   function camSrc(id, v) {
     if (!CAM_ID.test(String(id || ''))) return '';
-    return 'cam/' + encodeURIComponent(id) + '?v=' + encodeURIComponent(String(v || ''));
+    var ver = String(v == null || v === '' ? 0 : v);
+    return 'cam/' + id + '?v=' + (/^\d{1,12}$/.test(ver) ? ver : '0');
   }
 
   function applyNight() {
@@ -273,7 +277,7 @@
     syncClock();
     expire();
     sweepImgs();
-    document.dispatchEvent(new CustomEvent('rc:refreshed', { detail: { row: selected } }));
+    document.dispatchEvent(new CustomEvent('rc:refreshed', { detail: { row: selected, changed: !same } }));
   }
   function refresh() {
     if (busy()) { schedule(); return; }

@@ -10,7 +10,10 @@ Nothing else is added. Shown with what it leaves out:
 * a route without step durations → no estimate (Settings offers a rebuild);
 * a stale or missing border wait → "Border wait unknown, not included";
 * a current caution with no explicit minutes, or "Expect delays" → "Delays possible, not included";
-* stale or missing road reports → the estimate stays, with "Road reports not updating".
+* a covered section whose road reports (closures) are stale, down or not read yet → no estimate
+  ("Checking for closures"): a closure could be there unseen;
+* a section no provider covers, or one whose provider isn't set up → the estimate stays, with
+  "Road conditions unknown" (nothing will report there, so there is nothing to wait for).
 
 Every part is rounded to 5 minutes (a non-zero part is at least 5) and the
 total is the sum of the shown parts. Parts that can lapse (border wait, posted
@@ -36,6 +39,7 @@ NOTE_STALE = "Road reports not updating"
 NOTE_UNKNOWN = "Road conditions unknown"
 WHY_CLOSED = "The route is closed"
 WHY_UNTIMED = "No drive time for this route yet"
+WHY_CHECKING = "Checking for closures"
 
 # ── posted delays: strict, whole-sentence patterns only (fixture-pinned in tests) ──
 _N = r"(\d{1,3})"
@@ -154,6 +158,12 @@ def for_trip(trip, route, sections, ev, now):
     if ev["state"] == "closed":
         out["why"] = WHY_CLOSED
         return out
+    # No number while any covered section's closure evidence isn't current (stale, down, or not
+    # read yet): a closure could be there unseen, and a closure lost only to staleness must not turn
+    # back into a drive time. Same function for the first render and every expiry step.
+    if any(r.get("stale") or r.get("down") or r["state"] == "checking" for r in ev["rows"]):
+        out["why"] = WHY_CHECKING
+        return out
 
     drive = round_part(sum(secs) / 60)
     parts = [{"kind": "drive", "min": drive, "label": "driving"}]
@@ -251,6 +261,7 @@ def headline(est):
 
 
 SPOKEN_CLOSED = "There's no drive time until it reopens."
+SPOKEN_CHECKING = "There's no drive time until the road reports update."
 SPOKEN_PART = {"border": "{d} at the border", "delay": "{d} of posted delays"}
 
 
@@ -261,7 +272,7 @@ def spoken(est, border_said=False):
     the opener, so it isn't repeated here; ``border_said``: a sentence before this one already says
     the wait isn't known."""
     if not est["ok"]:
-        return SPOKEN_CLOSED if est["why"] == WHY_CLOSED else ""
+        return {WHY_CLOSED: SPOKEN_CLOSED, WHY_CHECKING: SPOKEN_CHECKING}.get(est["why"], "")
     s = f"About {T.duration_spoken(est['minutes'])} of driving"
     extra = [p for p in est["parts"] if p["kind"] != "drive"]
     if extra:

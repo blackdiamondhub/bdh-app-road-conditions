@@ -55,9 +55,10 @@ def shots():
                 False, "expand"))
     out.append(("wall-day-live-camera", "sp", WALL, PAGE, {"variant": "live", "night": False}, False, False, "camera"))
     out.append(("phone-live-camera", "sp", PHONE, PAGE, {"variant": "live", "night": False}, False, False, "camera"))
+    # (Sun Peaks: the harness's WSDOT code is fake, so Pullman has no cameras.)
     # A camera whose still fails (the proxy answers 404): tile and viewer read "Image unavailable".
-    out.append(("wall-day-mi-noimg", "mi", WALL, PAGE, {"variant": "live", "night": False}, False, False, "noimg"))
-    out.append(("wall-day-mi-noimg-viewer", "mi", WALL, PAGE, {"variant": "live", "night": False}, False, False,
+    out.append(("wall-day-noimg", "sp", WALL, PAGE, {"variant": "live", "night": False}, False, False, "noimg"))
+    out.append(("wall-day-noimg-viewer", "sp", WALL, PAGE, {"variant": "live", "night": False}, False, False,
                 "noimg-viewer"))
     # The route map: a selected section, the camera preview (a bottom sheet on a phone), a group
     # card, the unavailable picture, and night mode.
@@ -93,10 +94,17 @@ CHECK = """() => {
   for (const e of document.querySelectorAll('body *')) {
     const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
     if (!r.width || cs.visibility === 'hidden' || e.closest('[hidden]')) continue;
+    // Inside the map, tiles, the line layer and labels run past its edge by design; the map clips
+    // them. The map element itself is still checked like everything else.
+    if (e.closest('.leaflet-container') && !e.matches('.leaflet-container')) {
+      if (e.matches('a[href]') && !e.closest('.leaflet-control-attribution') && (r.height < 47.5 || r.width < 47.5))
+        out.push('small map control ' + e.tagName.toLowerCase() + ' ' + Math.round(r.width) + 'x' + Math.round(r.height));
+      continue;
+    }
     if (r.width <= 1 || r.height <= 1) continue;  // screen-reader-only (visually-hidden, live regions)
     const id = e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + (typeof e.className === 'string' && e.className ? '.' + e.className.trim().split(/\\s+/).join('.') : '');
     if (r.right > vw + 1 && !scrolled(e)) out.push('overflow ' + id + ' ' + Math.round(r.right));
-    if (e.scrollWidth > e.clientWidth + 1 && e.clientWidth > 0 && cs.overflowX !== 'visible' && cs.overflowX !== 'auto'
+    if (!e.matches('.leaflet-container') && e.scrollWidth > e.clientWidth + 1 && e.clientWidth > 0 && cs.overflowX !== 'visible' && cs.overflowX !== 'auto'
         && cs.overflowX !== 'scroll' && !e.closest('[data-ellipsis]') && cs.textOverflow !== 'ellipsis')
       out.push('clip ' + id);
     if (e.matches('button, a[href], [role=button], select, input:not([type=hidden]), summary')
@@ -125,6 +133,8 @@ async def signer(route):
 
 
 NOIMG = "wsdot:9592"
+# The Referer each OSM tile request carried (the tile policy wants one); None = sent without.
+TILE_REFERERS = {}
 
 
 async def no_image(route):
@@ -141,6 +151,8 @@ async def open_page(browser, hub, size, path, admin, action=None):
     page.on("pageerror", lambda x: errors.append(str(x)))
     page.on("console", lambda m: m.type == "error" and errors.append(m.text))
     page.on("dialog", lambda d: errors.append("native dialog: " + d.type))
+    page.on("request", lambda r: "tile.openstreetmap.org" in r.url and TILE_REFERERS.__setitem__(
+        r.headers.get("referer"), TILE_REFERERS.get(r.headers.get("referer"), 0) + 1))
     await page.goto(f"http://127.0.0.1:{PORTS[hub]}{path}")
     await page.wait_for_load_state("networkidle")
     if action and action.startswith("noimg"):
@@ -161,9 +173,14 @@ async def act(page, action):
     if action == "expand":
         await page.click(".rc-seg .rc-what >> nth=2")
     elif action == "camera":
-        await page.click(".rc-thumb[data-cam] >> nth=0")
+        await page.click(".rc-seg:has(.rc-thumb[data-cam]) .rc-what >> nth=0")
+        await page.click(".rc-seg.rc-sel .rc-thumb[data-cam] >> nth=0")
         await page.wait_for_timeout(1500)
+    elif action == "noimg":
+        await page.click(f'.rc-seg:has(.rc-thumb[data-cam="{NOIMG}"]) .rc-what')
+        await page.wait_for_timeout(800)
     elif action == "noimg-viewer":
+        await page.click(f'.rc-seg:has(.rc-thumb[data-cam="{NOIMG}"]) .rc-what')
         await page.click(f'.rc-thumb[data-cam="{NOIMG}"]')
         await page.wait_for_timeout(1500)
     elif action.startswith("map-"):
@@ -264,6 +281,10 @@ async def run(out_dir, only):
                       *(f"\n    {w}: {v}" for w, v in list(fails.items())[:6]))
                 await ctx.close()
         await browser.close()
+    report["tile_referers"] = {str(k): v for k, v in TILE_REFERERS.items()}
+    print("OSM tile requests by Referer:", report["tile_referers"])
+    if not TILE_REFERERS or None in TILE_REFERERS:
+        bad += 1
     (out_dir / "report.json").write_text(json.dumps(report, indent=1))
     return bad
 

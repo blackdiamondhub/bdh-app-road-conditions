@@ -482,19 +482,43 @@ def _evaluate(trip, direction, now, loaded):
     return st
 
 
-def state_at(st, t, fmt_=None):
-    """``st`` re-evaluated at a later time ``t`` on the same data (no fetch, no start-up "checking")."""
+def state_at(st, t, fmt_=None, held=False):
+    """``st`` re-evaluated at a later time ``t`` on the same data (no fetch, no start-up "checking").
+
+    ``held``: the page has skipped some earlier change times (the step budget), so anything but a
+    closure may be out of date. Every section that isn't Closed reads Unknown, the banner is Closed
+    or Unknown, and there is no drive time; closures stay exact."""
     trip, (m, meta, borders) = st["trip"], st["inputs"]
     out = state.evaluate(trip_dict(trip), trip.sections, m, meta, st["direction"], t, fmt_ or fmt(),
                          borders, starting=False)
     out.update(matched=m, meta=meta, trip=trip, inputs=st["inputs"])
+    if held:
+        _hold(out)
+        out["estimate"] = dict(estimate.for_trip(trip, trip.route, trip.sections, out, t), ok=False,
+                               minutes=None, parts=[], notes=[], row_delays={}, withhold_at=None)
+        if out["state"] != "closed":
+            out["estimate"]["why"] = estimate.WHY_CHECKING
+        return out
     out["estimate"] = estimate.for_trip(trip, trip.route, trip.sections, out, t)
     return out
 
 
-def change_times(st, now):
+HELD_NOTE = "Waiting for an update"
+HELD_REASON = "This page hasn’t been able to update. Check the road reports before you leave."
+
+
+def _hold(out):
+    for r in out["rows"]:
+        if r["state"] != "closed":
+            r.update(state="unknown", note=HELD_NOTE, expires_at=None)
+    if out["state"] != "closed":
+        out.update(state="unknown", word="Unknown", reason=HELD_REASON, stale_banner=False)
+    out["expires_at"] = None
+
+
+def change_times(st, now, kinds=False):
     trip, (m, meta, borders) = st["trip"], st["inputs"]
-    return state.change_times(trip.sections, m, meta, borders, now)
+    return state.change_times(trip.sections, m, meta, borders, now, kinds=kinds)
 
 
 def _unpinned(trip, direction, now):

@@ -138,3 +138,85 @@ class StepsInTheBrowserTests(BrowserBase):
             self.assertEqual(self.css(f'.rc-seg[data-rc-row="{closing}"] .rc-what').get_attribute("aria-expanded"), "true")
         self.assertTrue({"closed", "unknown", "open"} <= seen, f"the scenario passes through every state: {seen}")
         self.assertTrue(self.css("#rc-viewer").is_displayed(), "steps don't wait for the viewer to close")
+
+    # ── the closure contract under expiry: safety at every step, parity where the page isn't held ──
+
+    def run_frozen(self, data, meta):
+        """Open the page on ``data``, stop the hub answering, then walk every step (and a second
+        before each): the page is never less severe than the server and shows a number only when
+        the server shows that number; where the step budget didn't hold the page, it is the
+        server's render. Returns the browser banners seen, in order."""
+        from road_conditions import present
+
+        d = self.driver
+        p = mock.patch.multiple("road_conditions.store", load_feeds=mock.Mock(return_value=(data, meta, [])),
+                                wsdot_code=mock.Mock(return_value="x"))
+        p.start()
+        self.addCleanup(p.stop)
+        store._match_cache.clear()
+        with mock.patch("road_conditions.store.now_utc", return_value=NOW):
+            st = store.trip_state(store.trips()[0], "fwd", NOW)
+        held = {int(t.timestamp() * 1000) for t, h in present.budget(store.change_times(st, NOW, kinds=True)) if h}
+        cut = min(held) if held else None
+        self.open_page()
+        self.until(lambda drv: drv.execute_script("return !!window.rcMap"), "the map")
+        # Stop the page's own clock: its 15 s tick would otherwise apply steps by real elapsed time
+        # while this walk (seconds apart, a server render each) is still behind it.
+        d.execute_script("var t0 = Date.now(); Date.now = function () { return t0; };")
+        d.execute_script("window.fetch = function () { return Promise.reject(new Error('hub away')); };"
+                         "window.rcPage.refresh();")
+        ats = d.execute_script("return Array.prototype.map.call(document.querySelectorAll('#rc-body template.rc-step'),"
+                               " function (t) { return +t.dataset.at; });")
+        self.assertLessEqual(len(ats), present.MAX_STEPS)
+        seen = []
+        for at in sorted({a - 1000 for a in ats} | set(ats)):
+            if at <= int(NOW.timestamp() * 1000):
+                continue
+            d.execute_script("window.rcExpire(arguments[0]);", at)
+            got = d.execute_script(BROWSER_VIEW)
+            want = self.server_at(datetime.fromtimestamp(at / 1000, timezone.utc))
+            with self.subTest(at=at, got=got["banner"], want=want["banner"]):
+                if want["banner"][0] == "closed":
+                    self.assertEqual(got["banner"][0], "closed")
+                if (got["banner"][2] or "").startswith("About"):
+                    self.assertEqual(got["banner"][2], want["banner"][2])
+                if cut is None or at < cut:
+                    self.assertEqual(got["banner"], want["banner"])
+                    self.assertEqual(got["rows"], want["rows"])
+                    self.assertEqual(got["map"], want["map"])
+                else:
+                    self.assertEqual(got["banner"][2], "No estimate", "held: no number")
+                    for k, (cls, _) in got["rows"].items():
+                        if want["rows"].get(k, [None])[0] == "closed":
+                            self.assertEqual(cls, "closed")
+            seen.append((at, got["banner"]))
+        return seen, cut
+
+    def test_a_closure_lost_to_staleness_stays_without_a_number_in_the_browser(self):
+        from road_conditions import state
+
+        data, meta, _ = V.build("closed")
+        _event(data).update(intervals=[[(NOW - timedelta(hours=1)).isoformat(), None]], alt_intervals=[])
+        seen, cut = self.run_frozen(data, meta)
+        self.assertIsNone(cut)
+        feed_out = int(state.lapse(meta["drivebc.events"]["checked_at"], state.EVENTS_STALE).timestamp() * 1000)
+        self.assertTrue(all(b[2] == "No estimate" for _, b in seen), seen)
+        self.assertTrue(any(at >= feed_out and b[0] == "unknown" for at, b in seen), seen)
+
+    def test_a_closure_beyond_the_step_budget_still_closes_the_frozen_page(self):
+        data, meta, _ = V.build("open")
+        base = _event(V.build("closed")[0])
+        for i in range(65):
+            ev = copy.deepcopy(base)
+            ev.update(id=f"drivebc:CAP-{i}", closed=False, severity="MINOR",
+                      intervals=[[(NOW + timedelta(seconds=2 + i * 3)).isoformat(), None]], alt_intervals=[])
+            data["drivebc.events"]["records"].append(ev)
+        clos = copy.deepcopy(base)
+        start = NOW + timedelta(minutes=5)
+        clos.update(intervals=[[start.isoformat(), None]], alt_intervals=[])
+        data["drivebc.events"]["records"].append(clos)
+        seen, cut = self.run_frozen(data, meta)
+        self.assertIsNotNone(cut, "the scenario is over budget")
+        ms = int(start.timestamp() * 1000)
+        self.assertIn(ms, [at for at, _ in seen])
+        self.assertEqual(dict(seen)[ms][::2], ["closed", "No estimate"])

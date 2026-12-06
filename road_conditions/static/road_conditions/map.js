@@ -427,9 +427,12 @@
     sel = e.detail.row;
     style(); fit(); drawCams(); later();
   });
-  document.addEventListener('rc:refreshed', function () {
-    // New data for the same trip: redraw in place; the view and the selection stay.
+  document.addEventListener('rc:refreshed', function (e) {
+    // New data for the same trip: redraw in place; the view and the selection stay. Another trip,
+    // direction or route (the sections changed): fit the new route once it is drawn, not the old
+    // bounds the selection reset fitted a moment ago.
     sel = window.rcPage.selected();
+    if (e.detail && e.detail.changed) { fitted = false; closePreview(); }
     map.invalidateSize();
     draw(); if (!PREV) drawCams(); later();
   });

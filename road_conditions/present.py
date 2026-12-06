@@ -242,7 +242,8 @@ def border_card(trip, st, fmt, now):
 def _est_words(e):
     if not e["ok"]:
         return {"ok": False, "headline": estimate.headline(e), "why": e["why"] or "",
-                "note": "Shown again when it reopens" if e["why"] == estimate.WHY_CLOSED else ""}
+                "note": {estimate.WHY_CLOSED: "Shown again when it reopens",
+                         estimate.WHY_CHECKING: "Shown again when road reports update"}.get(e["why"], "")}
     parts = [{"text": f"{T.duration(p['min'])} {p['label']}", "bold": p["kind"] == "delay"} for p in e["parts"]]
     return {"ok": True, "headline": estimate.headline(e), "parts": parts,
             "note": " · ".join(e["notes"] + [e["basis"]])}
@@ -313,6 +314,28 @@ def _view_at(trip, st, fmt, now, direction, needs_setup, route, cams_of=None):
 MAX_STEPS = 64
 
 
+def budget(times, limit=MAX_STEPS):
+    """Which change times the page gets, as ``[(time, held)]``, at most ``limit`` of them.
+
+    ``times`` is ``[(time, closure)]`` (``state.change_times(kinds=True)``). Within budget: all of
+    them, none held. Over it: every closure time first (a closure start or end, a road-report feed
+    lapsing), then the earliest others; from the first time left out, every step is ``held``
+    (``store.state_at``: Unknown, no drive time, closures exact), so a skipped lapse can never leave
+    a verdict or a number on screen past its data."""
+    if len(times) <= limit:
+        return [(t, False) for t, _ in times]
+    room = limit - 1                                  # one step for the hold itself
+    crit = [t for t, c in times if c]
+    keep = set(crit[:room])
+    for t, c in times:
+        if len(keep) >= room:
+            break
+        if not c:
+            keep.add(t)
+    cut = min(t for t, _ in times if t not in keep)
+    return [(t, t >= cut) for t in sorted(keep | {cut})]
+
+
 def steps(trip, st, fmt, now, direction, first, needs_setup, route):
     """What the page becomes at each later time its evidence lapses (``state.change_times``), as
     only the parts that change: road.js applies each one when its time comes, so a refresh that
@@ -322,13 +345,12 @@ def steps(trip, st, fmt, now, direction, first, needs_setup, route):
     from django.template.loader import render_to_string
     from django.utils.safestring import mark_safe
 
-    times = store.change_times(st, now)
-    if len(times) > MAX_STEPS:
-        times = times[:MAX_STEPS]
+    times = store.change_times(st, now, kinds=True)
+    plan = budget(times)
     cams_of = {v["idx"]: v["cams"] for v in first["rows"]}
     prev, out = first, []
-    for t in times:
-        s = store.state_at(st, t, fmt)
+    for t, held in plan:
+        s = store.state_at(st, t, fmt, held=held)
         cur = _view_at(trip, s, fmt, t, direction, needs_setup, route, cams_of)
         parts = []
         if (cur["banner"], cur["estimate"]) != (prev["banner"], prev["estimate"]):

@@ -289,6 +289,32 @@ class CameraViewTests(_Base):
     HOSTILE = ("..", "drivebc:..", "drivebc:a.b", "drivebc:a%2Fb", "wsdot:<b>", "drivebc:" + "9" * 41,
                "other:123", "drivebc:", "drivebc:1?x=1", "drivebc:1#x", "drivebc:a b")
 
+    def test_rendered_camera_urls_survive_hub_signing_as_sent(self):
+        """The class: a camera URL whose bytes differ from the path the app verifies.
+
+        A signer that signs the path as the browser sent it (the shoot harness, any proxy that
+        doesn't re-normalise) gets 403 for ``cam/drivebc%3A608`` because the app checks
+        ``get_full_path()``, which shows ``:``. Every URL the page renders must sign as sent.
+        """
+        from django.test import RequestFactory
+
+        from bdh_sdk.identity import signed_headers, verify
+
+        html = self.get(variant="open")
+        srcs = set(re.findall(r'src="(cam/[^"]+)"', html))
+        self.assertTrue(srcs)
+
+        def survives(sent):
+            req = RequestFactory().get(sent)
+            return verify("t", "GET", req.get_full_path(), signed_headers("t", "GET", sent)) is not None
+
+        for src in srcs:
+            with self.subTest(src):
+                sent = "/road_conditions/" + src.replace("&amp;", "&")
+                self.assertTrue(survives(sent), sent)
+        self.assertFalse(survives("/road_conditions/" + next(iter(srcs)).replace(":", "%3A")),
+                         "the escaped form must be the failing one, or this test proves nothing")
+
     def test_malformed_ids_are_rejected_before_any_lookup(self):
         with _load("open"), mock.patch("road_conditions.store.camera") as lookup:
             for bad in self.HOSTILE:
