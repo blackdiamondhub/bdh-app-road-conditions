@@ -109,3 +109,12 @@ window.MOCK = {
     },
   },
 };
+
+// Camera facing (from the feeds: DriveBC orientation, WSDOT direction) and image state for the preview mockup.
+// age = minutes since the image was taken; none = the image fails to load ("Image unavailable").
+MOCK.camDir = { 608: 'S', 1058: 'S', 1144: 'S', 798: 'S', 686: 'S', 380: 'S', 734: 'S', 675: 'S', 667: 'S',
+  899: 'W', 559: 'W', 1096: 'W', 204: 'W', 846: 'S', 260: 'S',
+  wa_mi: 'E', wa_iss: 'E', wa_nb: 'E', wa_090VC05130: 'E', wa_090VC05200: 'W', wa_090VC05347: 'E', wa_hyakhill: 'W',
+  wa_cle: 'E', wa_elk: 'E', wa_ell: 'W', wa_rye: 'E', wa_van: 'W', wa_wash: 'S', wa_colfax: 'N' };
+MOCK.trips.sumas.camState = { 734: { none: true }, 675: { none: true }, 380: { age: 38 } };
+MOCK.trips.pullman.camState = { wa_090VC05347: { none: true }, wa_hyakhill: { age: 24 } };

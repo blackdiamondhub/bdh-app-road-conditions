@@ -43,6 +43,7 @@
     x: S('<path d="M6 6l12 12M18 6L6 18"/>', 2.6),
     l: S('<path d="M15 5l-7 7 7 7"/>', 2.6), r: S('<path d="M9 5l7 7-7 7"/>', 2.6),
     therm: S('<path d="M10 14V5a2 2 0 0 1 4 0v9a4 4 0 1 1-4 0z"/>'),
+    expand: S('<path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>', 2.6),
     arrow: S('<path d="M4 12h15M13 6l6 6-6 6"/>'),
   };
   // Status lines: colour + pattern (colour-blind cue) + a dark casing so they read on any tile.
@@ -180,11 +181,23 @@
       <div class="nums">${nums.map(n => `<div class="num"><div class="v${n[2] ? ' txt' : ''}">${esc(n[0])}</div><div class="l">${n[1]}</div></div>`).join('')}</div>
       ${restr}${fc}</div>`;
   }
+  // ── camera images: one frame + fallback used by the strip, the map preview and the viewer ──
+  const CS = TRIP.camState || {}, NOW = TRIP.asOf + 2;
+  const DIRW = { N: 'north', S: 'south', E: 'east', W: 'west' };
+  const camAge = c => (CS[c.id] && CS[c.id].age) || 1 + (c.id.length + c.t) % 3;
+  const camOld = c => camAge(c) > 10; // rule 34: show the image time once it is over 10 minutes old
+  const camDirTxt = c => MOCK.camDir[c.id] ? `Looking ${DIRW[MOCK.camDir[c.id]]}` : '';
+  const ageTxt = c => { const a = camAge(c); return camOld(c) ? `${a} min ago · ${clock(NOW - a)}` : (a <= 1 ? 'Just now' : `${a} min ago`); };
+  // A failing image gets the same "Image unavailable" frame everywhere (the 0.1 rc-noimg fallback).
+  const camSrc = c => CS[c.id] && CS[c.id].none ? `cams/_unavailable_${c.id}.jpg` : `cams/${c.id}.jpg`;
+  const frame = (c, cls = '') => `<span class="cframe ${cls}"><img src="${camSrc(c)}" alt=""></span>`;
+  document.addEventListener('error', e => { const t = e.target; if (t.tagName === 'IMG' && t.parentNode.classList.contains('cframe')) t.parentNode.classList.add('noimg'); }, true);
+
   function strip(s) {
     if (!s.cams.length) return `<div class="ev none">${G.cam}No cameras on this section</div>`;
     const show = s.cams.slice(0, 4), more = s.cams.length - show.length;
     return `<div class="strip">${show.map(c => `<button class="thumb" data-sec="${s.id}" data-cam="${c.id}" aria-label="${esc(c.name)} camera, enlarge">
-        <img src="cams/${c.id}.jpg" alt=""><span class="n">${esc(c.name)}</span></button>`).join('')}
+        ${frame(c)}<span class="n">${esc(c.name)}</span></button>`).join('')}
       ${more > 0 ? `<button class="thumb more" data-sec="${s.id}" data-cam="${s.cams[4].id}">+${more}<small>more</small></button>` : ''}</div>`;
   }
   function row(s) {
@@ -230,7 +243,7 @@
     const casing = L.polyline(s.line, { color: '#0b0f16', weight: st.weight + 5, opacity: .9, lineCap: 'round', interactive: false }).addTo(map);
     const line = L.polyline(s.line, { color: st.color, weight: st.weight, dashArray: st.dash, lineCap: st.cap, opacity: 1 }).addTo(map);
     const hit = L.polyline(s.line, { color: '#000', weight: 34, opacity: 0 }).addTo(map); // ≥48 px finger target along the line
-    hit.on('click', () => select(s.id, 'map'));
+    hit.on('click', () => { if (!tapGuard()) select(s.id, 'map'); });
     layers[s.id] = { halo, casing, line, hit, markers: [], cams: [] };
     allBounds.extend(line.getBounds());
   });
@@ -254,7 +267,7 @@
     const pts = evs.length ? evs.map(e => [e.kind, e.at]) : [[s.status, s.line[Math.floor(s.line.length / 2)]]];
     pts.forEach(([k, at]) => {
       const m = L.marker(at, { icon: icon(k, G[k]), zIndexOffset: k === 'closed' ? 900 : 800, title: `${WORD[k]}: ${s.from} → ${s.to}` }).addTo(map);
-      m.on('click', () => select(s.id, 'map'));
+      m.on('click', () => { if (!tapGuard()) select(s.id, 'map'); });
       layers[s.id].markers.push(m); DECL.push({ m, pri: k === 'closed' ? 0 : 1 });
     });
   });
@@ -265,12 +278,12 @@
     const cls = onPass ? `pass st-${onPass.kind}` : 'pass';
     const m = L.marker(pi.at, { icon: icon(cls, G.pass + (onPass ? `<b class="badge">${G[onPass.kind]}</b>` : ''), `${pi.name}<small>${elev(pi.elev)}</small>`, true),
       zIndexOffset: onPass ? 850 : 500 }).addTo(map);
-    m.on('click', () => select(s.id, 'map'));
+    m.on('click', () => { if (!tapGuard()) select(s.id, 'map'); });
     layers[s.id].markers.push(m); DECL.push({ m, pri: onPass ? (onPass.kind === 'closed' ? 0 : 1) : 3 });
   }
   if (BORDER) {
     const m = L.marker(BORDER.at, { icon: icon('border', G.flag, `Border<small>${STALE ? `${BORDER.wait} min at ${clock(asOf)}` : BORDER.wait + ' min wait'}</small>`), zIndexOffset: 600 }).addTo(map);
-    m.on('click', () => select('border', 'map')); DECL.push({ m, pri: 2 });
+    m.on('click', () => { if (!tapGuard()) select('border', 'map'); }); DECL.push({ m, pri: 2 });
   }
   // Cameras: drawn for the selected section only, grouped when they'd overlap ("4" bubble opens the viewer on the first).
   const camLayer = L.layerGroup().addTo(map);
@@ -283,11 +296,16 @@
       const g = groups.find(g => g.p.distanceTo(p) < 44);
       g ? g.cams.push(c) : groups.push({ p, at: c.at, cams: [c] });
     });
+    window.__camGroups = groups.map(g => g.cams.map(c => c.id));
     groups.forEach(g => {
       const n = g.cams.length;
       const m = L.marker(g.at, { icon: icon('cam', G.cam + (n > 1 ? `<b class="cnt">${n}</b>` : '')), zIndexOffset: 300,
         title: g.cams.map(c => c.name).join(', ') }).addTo(camLayer);
-      m.on('click', () => openViewer(s.id, g.cams[0].id));
+      m.on('click', () => {
+        if (PREV && PREV.m === m) { closePreview(); return; } // tapping the open marker again closes it
+        openPreview(s, g.cams, m);
+      });
+      m._camIds = g.cams.map(c => c.id);
       DECL.push({ m, pri: 3.5, at: g.at });
     });
   }
@@ -316,16 +334,69 @@
       if (over(r)) lab.style.visibility = 'hidden'; else kept.push(r);
     });
   }
+  map.on('zoomstart', () => closePreview()); // a cluster may split on zoom, so its preview goes
   map.on('zoomend', () => { drawCams(); setTimeout(declutter, 0); });
   map.on('moveend', () => setTimeout(declutter, 0));
+  map.on('click', () => closePreview());
+
+  // ── camera preview: tap a camera marker → a card at the marker (wall/desktop) or a bottom sheet (phone).
+  // Tap the image (or a cluster thumbnail) → the full-screen viewer. Tap the map, another marker or × → close.
+  // While a preview is open, the first tap elsewhere on the map only closes it (it doesn't also change the selection).
+  let PREV = null;
+  const sheet = document.getElementById('sheet');
+  const PHONE = () => innerWidth <= 600;
+  function tapGuard() { if (!PREV) return false; closePreview(); return true; }
+  function previewHtml(s, cams) {
+    const x = `<button type="button" class="pv-x" data-pv="x" aria-label="Close preview">${G.x}</button>`;
+    if (cams.length === 1) {
+      const c = cams[0], dir = camDirTxt(c);
+      return `<div class="pv one"><div class="pv-h"><div class="tt">${esc(c.name)}<small>${dir ? dir + ' · ' : ''}${esc(s.road)}</small></div>${x}</div>
+        <button type="button" class="pv-img" data-pv="open" data-sec="${s.id}" data-cam="${c.id}" aria-label="${esc(c.name)} camera, full screen">
+          ${frame(c, 'big')}<span class="pv-zoom">${G.expand}</span></button>
+        <div class="pv-f">${CS[c.id] && CS[c.id].none ? '<span class="age">No picture right now</span>' : `<span class="age${camOld(c) ? ' old' : ''}">${G.unknown}${ageTxt(c)}</span>`}<span class="hint">${CS[c.id] && CS[c.id].none ? "Tap for the cameras nearby" : "Tap the picture for full screen"}</span></div></div>`;
+    }
+    const cap = PHONE() ? 4 : 6, show = cams.slice(0, cams.length > cap ? cap - 1 : cap), more = cams.length - show.length; // the last cell becomes "+N more"
+    return `<div class="pv many"><div class="pv-h"><div class="tt">${cams.length} cameras here<small>${esc(s.road)} · tap one for full screen</small></div>${x}</div>
+      <div class="pv-grid">${show.map(c => `<button type="button" class="pv-th" data-pv="open" data-sec="${s.id}" data-cam="${c.id}" aria-label="${esc(c.name)} camera, full screen">
+        ${frame(c)}<span class="n">${esc(c.name)}</span>${camOld(c) ? `<span class="oldb">${G.unknown}${camAge(c)} min</span>` : ''}</button>`).join('')}
+      ${more > 0 ? `<button type="button" class="pv-th more" data-pv="open" data-sec="${s.id}" data-cam="${cams[show.length].id}">+${more}<small>more</small></button>` : ''}</div></div>`;
+  }
+  function openPreview(s, cams, m) {
+    closePreview();
+    const html = previewHtml(s, cams);
+    m.getElement().firstChild.classList.add('on');
+    if (PHONE()) {
+      sheet.innerHTML = html; sheet.hidden = false; document.body.classList.add('sheet-open');
+      window.scrollTo(0, mapc.getBoundingClientRect().top + scrollY - 72); // keep the whole map visible above the sheet
+      PREV = { m, sheet: true };
+    } else {
+      const pop = L.popup({ closeButton: false, closeOnClick: false, autoPan: true, autoPanPaddingTopLeft: [72, 72], autoPanPaddingBottomRight: [24, 60], maxWidth: 440, minWidth: 0,
+        className: 'rc-pop', offset: [0, -20] }).setLatLng(m.getLatLng()).setContent(html).openOn(map);
+      L.DomEvent.disableClickPropagation(pop.getElement()); pop.getElement().addEventListener('click', onPreviewTap);
+      PREV = { m, pop };
+    }
+  }
+  function closePreview() {
+    if (!PREV) return;
+    const el = PREV.m.getElement(); if (el) el.firstChild.classList.remove('on');
+    if (PREV.pop) map.closePopup(PREV.pop); else { sheet.hidden = true; sheet.innerHTML = ''; document.body.classList.remove('sheet-open'); }
+    PREV = null;
+  }
+  function onPreviewTap(e) {
+    const b = e.target.closest('[data-pv]'); if (!b) return;
+    if (b.dataset.pv === 'x') { closePreview(); return; }
+    const sid = b.dataset.sec, cid = b.dataset.cam; closePreview(); openViewer(sid, cid);
+  }
+  sheet.addEventListener('click', onPreviewTap);
 
   const fitAll = () => map.fitBounds(allBounds, { padding: innerWidth <= 600 ? [24, 24] : [56, 56], animate: false });
   fitAll(); setTimeout(declutter, 0);
   const whole = document.getElementById('whole');
-  whole.addEventListener('click', () => select(null, 'map'));
+  whole.addEventListener('click', () => { closePreview(); select(null, 'map'); });
 
   // ── linking: one selection, tap toggles, list ↔ map ──
   function select(id, from) {
+    closePreview();
     SEL = (id && SEL === id) ? null : id;
     list.classList.toggle('has-sel', !!SEL);
     list.querySelectorAll('.seg').forEach(r => {
@@ -367,13 +438,12 @@
   }
   function drawViewer() {
     const c = vSec.cams[vIdx], n = vSec.cams.length;
-    const up = clock(asOf - 2 - (vIdx % 3));
     vw.innerHTML = `<div class="vw-head"><div class="tt">${esc(c.name)}<small>${esc(vSec.road)} · ${esc(vSec.from)} → ${esc(vSec.to)}</small></div>
         <button class="vw-btn" data-v="x" aria-label="Close">${G.x}</button></div>
       <div class="vw-body"><button class="vw-btn" data-v="p" aria-label="Previous camera">${G.l}</button>
-        <img src="cams/${c.id}.jpg" alt="${esc(c.name)} camera image">
+        ${frame(c, 'big')}
         <button class="vw-btn" data-v="n" aria-label="Next camera">${G.r}</button></div>
-      <div class="vw-foot"><span>Updated ${up}</span><span class="pos">${vIdx + 1} of ${n} on this section</span>
+      <div class="vw-foot">${CS[c.id] && CS[c.id].none ? '<span class="age">No picture right now</span>' : `<span class="age${camOld(c) ? ' old' : ''}">${G.unknown}${ageTxt(c)}</span>`}<span class="pos">${vIdx + 1} of ${n} on this section</span>
         <span class="nav"><button class="vw-btn" data-v="p" aria-label="Previous camera">${G.l}</button><button class="vw-btn" data-v="n" aria-label="Next camera">${G.r}</button></span></div>`;
   }
   vw.addEventListener('click', e => {
@@ -405,5 +475,7 @@
 
   if (SEL) { const s = SEL; SEL = null; select(s, 'map'); }
   if (Q.get('cam')) { const s = secs.find(x => x.cams.some(c => c.id === Q.get('cam'))); if (s) openViewer(s.id, Q.get('cam')); }
+  if (Q.get('prev')) { const id = Q.get('prev'); const m = camLayer.getLayers().find(l => l._camIds.includes(id));
+    if (m) m.fire('click'); }
   window.__mockReady = true;
 })();

@@ -1,3 +1,4 @@
+import re
 # Shoots the Road Conditions 0.2 mockup. Run in mcr.microsoft.com/playwright/python:v1.49.0-noble
 # with the mockup folder mounted at /m:  pip install playwright==1.49.0 && python /m/shoot.py
 import functools, http.server, os, threading, time
@@ -37,11 +38,23 @@ SHOTS = [  # name, size, query, full_page
     ("phone-closed-night", PHONE, "trip=sumas&state=closed&theme=night", True),
     ("phone-pullman-selected", PHONE, "trip=pullman&state=caution&sel=p2", True),
     ("phone-viewer", PHONE, "trip=sumas&state=caution&sel=s4&cam=686", False),
+    ("wall-day-preview", WALL, "trip=sumas&state=caution&sel=s4&prev=657", False),
+    ("wall-day-preview-cluster", WALL, "trip=sumas&state=caution&sel=s4&prev=686", False),
+    ("wall-night-preview-cluster", WALL, "trip=sumas&state=caution&sel=s4&prev=686&theme=night", False),
+    ("wall-day-preview-pullman", WALL, "trip=pullman&state=caution&sel=p2&prev=wa_090VC05200", False),
+    ("wall-day-preview-unavailable", WALL, "trip=sumas&state=caution&sel=s4&prev=675", False),
+    ("desk1440-preview", (1440, 900), "trip=sumas&state=caution&sel=s4&prev=657", False),
+    ("phone-preview", PHONE, "trip=pullman&state=caution&sel=p2&prev=wa_nb", False),
+    ("phone-preview-cluster", PHONE, "trip=sumas&state=caution&sel=s4&prev=686", False),
+    ("phone-viewer-unavailable", PHONE, "trip=sumas&state=caution&sel=s4&cam=734", False),
 ]
 
 with sync_playwright() as p:
     b = p.chromium.launch()
+    only = os.environ.get('ONLY')
     for name, (w, h), q, full in SHOTS:
+        if only and not re.search(only, name):
+            continue
         pg = b.new_page(viewport={"width": w, "height": h})
         errs = []
         pg.on("pageerror", lambda e: errs.append(str(e)))
@@ -57,7 +70,7 @@ with sync_playwright() as p:
             pg.evaluate('window.scrollTo(0, 0)')
         time.sleep(1.2)
         pg.screenshot(path=os.path.join(OUT, name + ".png"), full_page=full)
-        print(name, "errors:" if errs else "ok", "; ".join(errs))
+        print(name, "errors:" if errs else "ok", "; ".join(errs), pg.evaluate("JSON.stringify(window.__camGroups||null)"))
         pg.close()
     b.close()
 srv.shutdown()

@@ -16,6 +16,7 @@ Open `index.html` straight from disk. Map tiles need internet access. Tap a sect
 | `theme` | `day`, `night` |
 | `one` | `1` hides the trip picker (single trip) |
 | `cam` | a camera id; opens the viewer |
+| `prev` | a camera id; opens its map preview (needs `sel` set to its section) |
 | `shot` | `1` hides the mockup controls |
 
 ## Files

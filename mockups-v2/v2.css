@@ -276,3 +276,57 @@ body.shot .mockctl { display: none; }
 }
 .vw-foot .nav { display: none; }
 @media (max-width: 600px) { .vw-foot .nav { display: flex; } }
+
+/* ── Camera image frame + "Image unavailable" fallback (same as 0.1 rc-noimg), shared by strip, preview and viewer ── */
+.cframe { position: relative; display: block; width: 100%; height: 100%; background: #0a0f18; }
+.cframe img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cframe.noimg img { visibility: hidden; }
+.cframe.noimg::after { content: "Image unavailable"; position: absolute; inset: 0 0 auto; padding-top: 18px; text-align: center; color: var(--dim); font-size: 15px; }
+.cframe.big.noimg::after { inset: 0; padding: 0; display: grid; place-items: center; font-size: 20px; }
+.vw-body .cframe.big { background: none; height: 100%; min-height: 0; display: grid; place-items: center; }
+.vw-body .cframe.big img { width: auto; height: auto; max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 12px; }
+.vw-body .cframe.big.noimg { width: min(100%, 1200px); height: auto; aspect-ratio: 16 / 9; background: #0a0f18; border-radius: 12px; }
+.vw-body .cframe.big.noimg::after { font-size: 26px; }
+.age { display: inline-flex; align-items: center; gap: 6px; } .age svg { width: 18px; height: 18px; flex: none; }
+.age.old { color: var(--warn); }
+
+/* ── Camera preview: Leaflet popup in the shared hub map style (dark panel like the map controls) ── */
+.rc-mapc .rc-pop .leaflet-popup-content-wrapper { background: rgba(16,20,28,.95); color: #e8eef5; border: 1px solid #444; border-radius: 14px;
+  box-shadow: 0 14px 36px rgba(0,0,0,.6); padding: 0; }
+.rc-mapc .rc-pop .leaflet-popup-content { margin: 0; width: auto !important; font: 16px "Segoe UI", system-ui, sans-serif; line-height: 1.3; }
+.rc-mapc .rc-pop .leaflet-popup-tip { background: rgba(16,20,28,.95); border: 1px solid #444; box-shadow: none; }
+.pv { width: 380px; padding: 12px 14px 14px; font-family: Arial, sans-serif; }
+.pv.many { width: 404px; }
+.pv-h { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 10px; }
+.pv-h .tt { flex: 1; min-width: 0; font-size: 21px; font-weight: 700; line-height: 1.2; }
+.pv-h .tt small { display: block; font-size: 16px; font-weight: 400; color: #9aa5b1; margin-top: 3px; }
+.pv-x { all: unset; box-sizing: border-box; flex: 0 0 48px; width: 48px; height: 48px; margin: -4px -4px 0 0; border-radius: 50%; display: grid; place-items: center;
+  background: #2a2a30; border: 1px solid #444; color: #fff; cursor: pointer; }
+.pv-x svg { width: 22px; height: 22px; }
+.pv-img { all: unset; position: relative; display: block; width: 100%; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; cursor: pointer; }
+.pv-zoom { position: absolute; right: 8px; bottom: 8px; width: 40px; height: 40px; border-radius: 50%; background: rgba(0,0,0,.6); color: #fff; display: grid; place-items: center; }
+.pv-zoom svg { width: 20px; height: 20px; }
+.pv-img .noimg ~ .pv-zoom { display: none; }
+.pv-f { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 9px; font-size: 16px; color: #9aa5b1; }
+.pv-f .hint { text-align: right; }
+.pv-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pv-th { all: unset; position: relative; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; cursor: pointer; background: #0a0f18; }
+.pv-th .n { position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 8px 5px; font-size: 15px; color: #fff;
+  background: linear-gradient(transparent, rgba(0,0,0,.85)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pv-th .oldb { position: absolute; left: 6px; top: 6px; display: inline-flex; gap: 4px; align-items: center; padding: 2px 7px; border-radius: 8px;
+  background: rgba(0,0,0,.7); color: var(--warn); font-size: 13px; }
+.pv-th .oldb svg { width: 14px; height: 14px; }
+.pv-th.more { display: grid; place-items: center; align-content: center; background: rgba(255,255,255,.07); color: var(--acc); font-size: 22px; font-weight: 700; text-align: center; }
+.pv-th.more small { display: block; font-size: 14px; font-weight: 400; color: var(--mut); }
+.mk.cam.on i { background: var(--sel); color: #111; border-color: #111; transform: scale(1.2); }
+.mk.cam.on .cnt { background: #111; color: #fff; }
+
+/* Phone: the same card as a bottom sheet (a 380 px card doesn't fit a 260 px map) */
+.sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 1100; background: rgba(16,20,28,.97); color: #e8eef5; border-top: 1px solid #444;
+  border-radius: 18px 18px 0 0; box-shadow: 0 -12px 32px rgba(0,0,0,.55); padding: 8px 12px calc(14px + env(safe-area-inset-bottom)); }
+.sheet[hidden] { display: none; }
+.sheet::before { content: ""; display: block; width: 44px; height: 5px; border-radius: 3px; background: #555; margin: 0 auto 8px; }
+.sheet .pv, .sheet .pv.many { width: auto; padding: 0; }
+.sheet { max-height: 62vh; overflow-y: auto; }
+body.sheet-open { padding-bottom: 380px; }
+.rc-mapc { scroll-margin-top: 72px; }
