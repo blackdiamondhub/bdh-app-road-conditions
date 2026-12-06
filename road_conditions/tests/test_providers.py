@@ -389,3 +389,25 @@ class BaseTests(unittest.TestCase):
         for cfg in REGIONS.values():
             for kind in ("events", "cameras", "stations"):
                 self.assertIn(cfg[kind], FEEDS)
+
+
+class WsdotNameTests(unittest.TestCase):
+    def test_camera_short_names(self):
+        from road_conditions.providers.wsdot import short_name
+        self.assertEqual(short_name("SR 26 at MP 82.9: Washtucna (2)"), ("Washtucna", 82.9))
+        self.assertEqual(short_name("I-90 MP 110: I-90 @ I-82 Int"), ("I-90 @ I-82 Int", 110.0))
+        self.assertEqual(short_name("Snoqualmie Summit"), ("Snoqualmie Summit", None))
+
+    def test_station_names(self):
+        from road_conditions.providers.wsdot import station_name
+        self.assertEqual(station_name("Snoqualmie River Bridge on I-90 at mp 37.75 station"), "Snoqualmie River Bridge")
+        self.assertEqual(station_name("Rocky Canyon on I-90 at mp 103.10"), "Rocky Canyon")
+        self.assertEqual(station_name("S 144th St on SB I-5 at mp 155.32"), "S 144th St")
+        self.assertEqual(station_name("SR 9 / SR 547 (Sumas at Front St) at mp 97.50"), "Sumas at Front St")
+        self.assertEqual(station_name("US 395 at MP 167.90: Wandermere Rd"), "Wandermere Rd")
+
+    def test_no_fixture_station_keeps_a_milepost(self):
+        from .helpers import feed_data
+        for s in feed_data()["wsdot.weather"]["records"]:
+            with self.subTest(name=s["name"]):
+                self.assertNotRegex(s["name"], r"(?i)\bat mp\b|\bMP\s*\d|\bstation$")

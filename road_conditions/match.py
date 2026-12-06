@@ -208,18 +208,37 @@ def match_trip(trip_roads, sections, line, data):
     return out
 
 
-def pick_cameras(cameras, bearing):
-    """One camera per group: the orientation closest to the travel ``bearing``."""
+CAMS_PER_SECTION = 8     # the viewer's "Camera n of N" never runs longer than this
+SITE_GAP = 500           # metres: cameras closer than this along the route are one site
+
+
+def pick_cameras(cameras, bearing, cap=CAMS_PER_SECTION):
+    """One camera per site, facing the travel ``bearing``, at most ``cap`` spread along the section.
+
+    A site is the provider's group (DriveBC's group, WSDOT's road + milepost) and,
+    across providers, anything within :data:`SITE_GAP` of a camera already kept.
+    """
     groups = {}
     for cam in cameras:
         groups.setdefault(cam.get("group") or cam["id"], []).append(cam)
-    chosen = []
-    for cams in groups.values():
-        def diff(c):
-            o = _ORIENT.get((c.get("orientation") or "").upper())
-            return 360 if o is None else abs((o - bearing + 180) % 360 - 180)
-        chosen.append(min(cams, key=lambda c: (diff(c), c["id"])))
-    return sorted(chosen, key=lambda c: c["at"])
+
+    def diff(c):
+        o = _ORIENT.get((c.get("orientation") or "").upper())
+        return 360 if o is None else abs((o - bearing + 180) % 360 - 180)
+    chosen = sorted((min(cams, key=lambda c: (diff(c), c["id"])) for cams in groups.values()),
+                    key=lambda c: c["at"])
+    sites = []
+    for c in chosen:
+        if sites and c["at"] - sites[-1]["at"] < SITE_GAP:
+            if diff(c) < diff(sites[-1]):
+                sites[-1] = c
+            continue
+        sites.append(c)
+    if len(sites) <= cap:
+        return sites
+    # Evenly spread: the first, the last and cap-2 between.
+    step = (len(sites) - 1) / (cap - 1)
+    return [sites[round(k * step)] for k in range(cap)]
 
 
 def pass_points():

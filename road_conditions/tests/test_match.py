@@ -167,3 +167,45 @@ class SectionNamingTests(unittest.TestCase):
     def test_checker_catches_bad_names(self):
         for bad in ("km 105", "Hwy 97C", "SR 26", "I-90", "mp 82"):
             self.assertTrue(self.BAD.search(bad), bad)
+
+
+class CameraStripTests(unittest.TestCase):
+    """One camera per site, capped per section, with short names (UX 2)."""
+
+    MP = re.compile(r"(?i)^(I|SR|US)[- ]?\d+[A-Z]?\s+(at\s+)?MP\s*[\d.]+")
+
+    def _all_picks(self, fn):
+        trip, secs, line, m = _match(fn)
+        for s in secs:
+            for direction_bearing in (0, 90, 180, 270):
+                yield s, match.pick_cameras(m["sections"][s["idx"]]["cameras"], direction_bearing)
+
+    def test_cap_sites_and_spread(self):
+        for fn in (H.sumas, H.pullman):
+            for sec, picks in self._all_picks(fn):
+                with self.subTest(trip=fn.__name__, section=sec["idx"]):
+                    self.assertLessEqual(len(picks), match.CAMS_PER_SECTION)
+                    groups = [c.get("group") for c in picks]
+                    self.assertEqual(len(groups), len(set(groups)))
+                    ats = [c["at"] for c in picks]
+                    self.assertEqual(ats, sorted(ats))
+                    self.assertTrue(all(b - a >= match.SITE_GAP for a, b in zip(ats, ats[1:])))
+
+    def test_pullman_i90_spans_the_section(self):
+        trip, secs, line, m = _match(H.pullman)
+        cams = m["sections"][0]["cameras"]
+        picks = match.pick_cameras(cams, 90)
+        self.assertEqual(len(picks), match.CAMS_PER_SECTION)
+        self.assertEqual(picks[0]["at"], min(c["at"] for c in cams))
+        self.assertEqual(picks[-1]["at"], max(c["at"] for c in cams))
+
+    def test_one_washtucna(self):
+        trip, secs, line, m = _match(H.pullman)
+        names = [c["name"] for s in secs for c in match.pick_cameras(m["sections"][s["idx"]]["cameras"], 90)]
+        self.assertEqual(sum(n.startswith("Washtucna") for n in names), 1)
+
+    def test_no_milepost_prefix_in_any_wsdot_name(self):
+        for c in H.feed_data()["wsdot.cameras"]["records"]:
+            with self.subTest(name=c["name"]):
+                self.assertFalse(self.MP.search(c["name"]))
+                self.assertFalse(re.search(r"\(\d+\)$", c["name"]))

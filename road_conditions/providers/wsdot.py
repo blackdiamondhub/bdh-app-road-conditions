@@ -229,6 +229,44 @@ def fetch_cameras(ctx):
     return parse_cameras(_get(ctx, "wsdot.cameras", CAMERAS), ctx.bbox)
 
 
+_MP_PREFIX = re.compile(r"^\s*(?:I|SR|US)[- ]?\d+[A-Z]?\s+(?:at\s+)?MP\s*([\d.]+)[A-Z]?\b\s*(?:(?:East|West|North|South)\b)?\s*:?\s*", re.I)
+_LOOKING = re.compile(r"^\(?\s*looking\s+\w+\s*\)?$", re.I)
+_SITE_NO = re.compile(r"\s*\(\d+\)\s*$")
+_ROADS_ONLY = re.compile(r"^(?:(?:I|SR|US)[- ]?\d+[A-Z]?\s*/?\s*)+\((.+)\)\s*$", re.I)
+_STATION_TAIL = re.compile(r"\s+(?:(?:on\s+)?(?:(?:NB|SB|EB|WB)\s+)?(?:I|SR|US)[- ]?\d+[A-Z]?\s+)?at\s+mp\s*[\d.]+(?:\s+station)?\s*$", re.I)
+
+
+def short_name(title, lat=None, lon=None):
+    """WSDOT camera titles minus the "SR 26 at MP 82.9:" prefix; ``(name, milepost|None)``.
+
+    A title that is only a road and milepost ("I-5 at MP 73.3", "… (Looking East)")
+    becomes the nearest town from the bundled gazetteer when a position is given.
+    """
+    title = (title or "").strip()
+    m = _MP_PREFIX.match(title)
+    if not m:
+        return title, None
+    rest = _SITE_NO.sub("", title[m.end():]).strip()
+    if rest.startswith("(") and rest.endswith(")"):
+        rest = rest[1:-1].strip()
+    if not rest or _LOOKING.match(rest):
+        rest = ""
+        if lat is not None and lon is not None:
+            from ..towns import name_at
+
+            rest = name_at(lat, lon) or ""
+    return (rest or f"Milepost {m.group(1)}"), number(m.group(1))
+
+
+def station_name(name):
+    """WSDOT station names minus " on I-90 at mp 37.75 station"; "SR 9 / SR 547 (Sumas at Front St)" → the place."""
+    name = (name or "").strip()
+    name = short_name(name)[0]
+    name = _STATION_TAIL.sub("", name).strip()
+    m = _ROADS_ONLY.match(name)
+    return (m.group(1).strip() if m else name) or "Weather station"
+
+
 def parse_cameras(body, bbox):
     from urllib.parse import urlsplit
 
@@ -248,10 +286,14 @@ def parse_cameras(body, bbox):
         if road in ("Airports", "Ferries"):
             continue
         direction = str(loc.get("Direction") or "").upper()
+        name, mp = short_name(str(c.get("Title") or ""), lat, lon)
+        mp = mp if mp is not None else number(loc.get("MilePost"))
+        # One site = one road and milepost (WSDOT lists "Washtucna (1)", "(2)", "(3)" at MP 82.9).
+        group = f"wsdot:{road_key(road)}:{mp:.1f}" if mp is not None else f"wsdot:{c['CameraID']}"
         out.append({
             "id": f"wsdot:{c['CameraID']}",
             "provider": PROVIDER,
-            "name": str(c.get("Title") or "").strip() or f"Camera {c['CameraID']}",
+            "name": name or f"Camera {c['CameraID']}",
             "caption": "",
             "road": road_key(road),
             "lat": lat, "lon": lon,
@@ -260,8 +302,8 @@ def parse_cameras(body, bbox):
             "image_url": url,
             "image_time": None,
             "stale": False,
-            "group": f"wsdot:{c['CameraID']}",
-            "milepost": number(loc.get("MilePost")),
+            "group": group,
+            "milepost": mp,
         })
     return {"records": out}
 
@@ -284,7 +326,7 @@ def parse_weather(body, bbox):
         out.append({
             "id": f"wsdot:{s['StationID']}",
             "provider": PROVIDER,
-            "name": str(s.get("StationName") or "").strip(),
+            "name": station_name(str(s.get("StationName") or "")),
             "lat": lat, "lon": lon, "elevation": None,
             "air_c": f_to_c(s.get("TemperatureInFahrenheit")),
             "road_c": None, "surface": None, "snow_cm": None,
