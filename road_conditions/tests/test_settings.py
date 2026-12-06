@@ -283,11 +283,26 @@ class PreviewSaveTests(_Base):
         self.assertIn("WSDOT", {s["provider"] for s in j["sections"]})
         self.assertIsNone(j["note"])
 
-    def test_crossing_off_the_route_is_refused(self):
-        resp = self.preview(crossing="sumas")
-        self.assertEqual(resp.status_code, 400)
-        self.assertIn("doesn't go through the Sumas crossing", resp.json()["error"])
+    def test_mid_route_crossing_is_refused(self):
+        # Beta: a crossing must be a trip end. One part-way along (or merely near the route) could
+        # announce the wrong wait, so it's refused before any routing call.
+        kamloops = {"label": "Kamloops", "lat": 50.6745, "lon": -120.3273}
+        seattle = {"label": "Seattle", "lat": 47.6062, "lon": -122.3321}
+        for origin, dest in ((MERCER, PULLMAN), (kamloops, seattle), (seattle, kamloops)):
+            with mock.patch("road_conditions.routing.route") as route:
+                resp = self.post("/settings/preview", {"origin": origin, "dest": dest, "crossing": "sumas"})
+            self.assertEqual(resp.status_code, 400)
+            self.assertIn("has to be the start or end of the trip", resp.json()["error"])
+            route.assert_not_called()
         self.assertEqual(RouteDraft.objects.count(), 0)
+
+    def test_crossing_at_an_end_is_accepted(self):
+        kamloops = {"label": "Kamloops", "lat": 50.6745, "lon": -120.3273}
+        border = {"label": "Sumas border", "lat": 49.0020, "lon": -122.2650}
+        with mock.patch("road_conditions.routing.route", return_value=H.load("osrm_sumas_via11.json")):
+            resp = self.post("/settings/preview", {"origin": kamloops, "dest": border, "crossing": "sumas"})
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(RouteDraft.objects.count(), 1)
 
     def test_unknown_crossing_and_same_place(self):
         self.assertEqual(self.preview(crossing="nowhere").status_code, 400)

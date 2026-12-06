@@ -227,7 +227,10 @@ def _build(inputs):
         near_o = haversine(o["lat"], o["lon"], cross["lat"], cross["lon"]) < END_REACH
         near_d = haversine(d["lat"], d["lon"], cross["lat"], cross["lon"]) < END_REACH
         if not (near_o or near_d):
-            points.insert(1, (cross["lat"], cross["lon"]))
+            # Beta: the wait is picked from the trip's ends (CBP into the US, CBSA into Canada), so a
+            # crossing part-way along a trip could announce the wrong one. Mid-route crossings come later.
+            raise ValueError(f"A border crossing has to be the start or end of the trip. Make "
+                             f"{cross['short']} the start or end, or pick None.")
     fail = f"Couldn't find a route from {o['label']} to {d['label']}."
     try:
         route = segments.route_from_osrm(routing.route(points))

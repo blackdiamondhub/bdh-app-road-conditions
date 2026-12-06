@@ -68,7 +68,7 @@
         </span>
     </div>
     <div class="hst-row">
-        <label class="lbl" for="rcs-crossing"><b>Border crossing</b><small>The route goes through the crossing you pick, and the page shows its wait. Only crossings with published waits are listed.</small></label>
+        <label class="lbl" for="rcs-crossing"><b>Border crossing</b><small>The trip has to start or end at the crossing; the page shows its wait. Only crossings with published waits are listed.</small></label>
         <span class="ctl"><select class="hst-in rcs-in" id="rcs-crossing" name="crossing">
             <option value="">None</option>
             {% for c in crossings %}<option value="{{ c.id }}"{% if trip.crossing == c.id %} selected{% endif %}>{{ c.name }}</option>{% endfor %}

@@ -1,0 +1,1973 @@
+{
+"source": "DriveBC weather/current and WSDOT WeatherInformation",
+"stations": [
+{
+"id": "drivebc:476316",
+"provider": "drivebc",
+"name": "Porteau Cove",
+"lat": 49.54671,
+"lon": -123.23985,
+"elevation": 65.0
+},
+{
+"id": "drivebc:477197",
+"provider": "drivebc",
+"name": "Trout Lake",
+"lat": 49.50725,
+"lon": -123.87978,
+"elevation": 164.0
+},
+{
+"id": "drivebc:478012",
+"provider": "drivebc",
+"name": "Brandywine",
+"lat": 50.05417,
+"lon": -123.11806,
+"elevation": 496.0
+},
+{
+"id": "drivebc:478658",
+"provider": "drivebc",
+"name": "Jackass",
+"lat": 50.07614,
+"lon": -121.54745,
+"elevation": 350.0
+},
+{
+"id": "drivebc:478662",
+"provider": "drivebc",
+"name": "Barriere",
+"lat": 51.11278,
+"lon": -120.13575,
+"elevation": 390.0
+},
+{
+"id": "drivebc:478663",
+"provider": "drivebc",
+"name": "Fishtrap",
+"lat": 51.07958,
+"lon": -120.19237,
+"elevation": 388.0
+},
+{
+"id": "drivebc:478664",
+"provider": "drivebc",
+"name": "Mad River",
+"lat": 51.66977,
+"lon": -119.56591,
+"elevation": 545.0
+},
+{
+"id": "drivebc:478666",
+"provider": "drivebc",
+"name": "Malakwa",
+"lat": 50.93416,
+"lon": -118.78866,
+"elevation": 335.0
+},
+{
+"id": "drivebc:478667",
+"provider": "drivebc",
+"name": "Squilax",
+"lat": 50.87275,
+"lon": -119.57119,
+"elevation": 366.0
+},
+{
+"id": "drivebc:478674",
+"provider": "drivebc",
+"name": "Red Bluffs",
+"lat": 49.4754,
+"lon": -120.6236,
+"elevation": 830.0
+},
+{
+"id": "drivebc:478678",
+"provider": "drivebc",
+"name": "Comstock",
+"lat": 50.01752,
+"lon": -120.83635,
+"elevation": 945.0
+},
+{
+"id": "drivebc:478680",
+"provider": "drivebc",
+"name": "Gladwin",
+"lat": 50.24784,
+"lon": -121.49904,
+"elevation": 282.0
+},
+{
+"id": "drivebc:478682",
+"provider": "drivebc",
+"name": "Cayoosh Summit",
+"lat": 50.37965,
+"lon": -122.47411,
+"elevation": 1250.0
+},
+{
+"id": "drivebc:478687",
+"provider": "drivebc",
+"name": "Begbie Summit",
+"lat": 51.47622,
+"lon": -121.37107,
+"elevation": 1127.0
+},
+{
+"id": "drivebc:478689",
+"provider": "drivebc",
+"name": "Pothole Lake",
+"lat": 49.93958,
+"lon": -120.54668,
+"elevation": 1045.0
+},
+{
+"id": "drivebc:478695",
+"provider": "drivebc",
+"name": "Anarchist Summit",
+"lat": 49.0052,
+"lon": -119.31458,
+"elevation": 1097.0
+},
+{
+"id": "drivebc:478702",
+"provider": "drivebc",
+"name": "Summit Lake",
+"lat": 50.14753,
+"lon": -117.59269,
+"elevation": 780.0
+},
+{
+"id": "drivebc:478704",
+"provider": "drivebc",
+"name": "Canal Flats",
+"lat": 49.99432,
+"lon": -115.76106,
+"elevation": 870.0
+},
+{
+"id": "drivebc:478706",
+"provider": "drivebc",
+"name": "Kimberley",
+"lat": 49.66115,
+"lon": -115.96779,
+"elevation": 1035.0
+},
+{
+"id": "drivebc:478708",
+"provider": "drivebc",
+"name": "Morrissey",
+"lat": 49.39002,
+"lon": -115.02301,
+"elevation": 960.0
+},
+{
+"id": "drivebc:478715",
+"provider": "drivebc",
+"name": "Top Of Ten Mile 2",
+"lat": 51.27483,
+"lon": -116.76653,
+"elevation": 1140.0
+},
+{
+"id": "drivebc:478717",
+"provider": "drivebc",
+"name": "Quinn Creek",
+"lat": 51.02732,
+"lon": -116.53516,
+"elevation": 797.0
+},
+{
+"id": "drivebc:478719",
+"provider": "drivebc",
+"name": "Panorama",
+"lat": 50.46343,
+"lon": -116.23348,
+"elevation": 1150.0
+},
+{
+"id": "drivebc:478720",
+"provider": "drivebc",
+"name": "Revelstoke Yard",
+"lat": 51.00006,
+"lon": -118.22872,
+"elevation": 448.0
+},
+{
+"id": "drivebc:478786",
+"provider": "drivebc",
+"name": "Big Bar",
+"lat": 51.14644,
+"lon": -121.50182,
+"elevation": 1049.0
+},
+{
+"id": "drivebc:478788",
+"provider": "drivebc",
+"name": "Summerland Slide",
+"lat": 49.66532,
+"lon": -119.70539,
+"elevation": 423.0
+},
+{
+"id": "drivebc:478792",
+"provider": "drivebc",
+"name": "Highline",
+"lat": 50.62322,
+"lon": -122.44335,
+"elevation": 742.0
+},
+{
+"id": "drivebc:478800",
+"provider": "drivebc",
+"name": "Bradner Road",
+"lat": 49.07554,
+"lon": -122.42535,
+"elevation": 110.0
+},
+{
+"id": "drivebc:478804",
+"provider": "drivebc",
+"name": "Fish Lake",
+"lat": 50.04632,
+"lon": -117.17946,
+"elevation": 1080.0
+},
+{
+"id": "drivebc:478811",
+"provider": "drivebc",
+"name": "Mica",
+"lat": 51.95787,
+"lon": -118.56228,
+"elevation": 565.0
+},
+{
+"id": "drivebc:478813",
+"provider": "drivebc",
+"name": "Blanket",
+"lat": 50.80856,
+"lon": -118.06795,
+"elevation": 700.0
+},
+{
+"id": "drivebc:478817",
+"provider": "drivebc",
+"name": "West Twin Creek",
+"lat": 53.43982,
+"lon": -120.50713,
+"elevation": 895.0
+},
+{
+"id": "drivebc:478822",
+"provider": "drivebc",
+"name": "Dragon Lake",
+"lat": 52.93077,
+"lon": -122.43885,
+"elevation": 659.0
+},
+{
+"id": "drivebc:478823",
+"provider": "drivebc",
+"name": "Hush Lake",
+"lat": 53.15804,
+"lon": -122.36476,
+"elevation": 855.0
+},
+{
+"id": "drivebc:478825",
+"provider": "drivebc",
+"name": "Tupper",
+"lat": 55.4858,
+"lon": -120.03231,
+"elevation": 755.0
+},
+{
+"id": "drivebc:478826",
+"provider": "drivebc",
+"name": "73 Mile",
+"lat": 56.54111,
+"lon": -121.25264,
+"elevation": 850.0
+},
+{
+"id": "drivebc:478828",
+"provider": "drivebc",
+"name": "Powell Road",
+"lat": 56.04469,
+"lon": -121.88913,
+"elevation": 527.0
+},
+{
+"id": "drivebc:478830",
+"provider": "drivebc",
+"name": "Spencer Pit",
+"lat": 54.3456,
+"lon": -124.27644,
+"elevation": 727.0
+},
+{
+"id": "drivebc:478836",
+"provider": "drivebc",
+"name": "Heckman Pass",
+"lat": 52.4347,
+"lon": -125.87449,
+"elevation": 975.0
+},
+{
+"id": "drivebc:478838",
+"provider": "drivebc",
+"name": "Endgoal",
+"lat": 56.09987,
+"lon": -129.51218,
+"elevation": 370.0
+},
+{
+"id": "drivebc:478840",
+"provider": "drivebc",
+"name": "Cranberry Junction",
+"lat": 55.63222,
+"lon": -128.67278,
+"elevation": 356.0
+},
+{
+"id": "drivebc:478842",
+"provider": "drivebc",
+"name": "Legate Creek",
+"lat": 54.74639,
+"lon": -128.26111,
+"elevation": 130.0
+},
+{
+"id": "drivebc:478844",
+"provider": "drivebc",
+"name": "Onion Lake",
+"lat": 54.30222,
+"lon": -128.53778,
+"elevation": 220.0
+},
+{
+"id": "drivebc:478848",
+"provider": "drivebc",
+"name": "Grizzly Hill",
+"lat": 55.01849,
+"lon": -129.61817,
+"elevation": 120.0
+},
+{
+"id": "drivebc:478850",
+"provider": "drivebc",
+"name": "Carl's Corner",
+"lat": 56.92867,
+"lon": -130.0905,
+"elevation": 504.0
+},
+{
+"id": "drivebc:478867",
+"provider": "drivebc",
+"name": "Steamboat",
+"lat": 49.4744,
+"lon": -115.52456,
+"elevation": 822.0
+},
+{
+"id": "drivebc:478873",
+"provider": "drivebc",
+"name": "Larson Hill",
+"lat": 49.83118,
+"lon": -120.93477,
+"elevation": 1060.0
+},
+{
+"id": "drivebc:478874",
+"provider": "drivebc",
+"name": "Yellowhead",
+"lat": 52.88428,
+"lon": -118.46087,
+"elevation": 1145.0
+},
+{
+"id": "drivebc:478877",
+"provider": "drivebc",
+"name": "Chappel Creek",
+"lat": 52.38549,
+"lon": -119.17961,
+"elevation": 786.0
+},
+{
+"id": "drivebc:478880",
+"provider": "drivebc",
+"name": "Mcculloch",
+"lat": 49.75783,
+"lon": -119.12664,
+"elevation": 1200.0
+},
+{
+"id": "drivebc:478919",
+"provider": "drivebc",
+"name": "Tantalus",
+"lat": 49.84351,
+"lon": -123.14309,
+"elevation": 320.0
+},
+{
+"id": "drivebc:478920",
+"provider": "drivebc",
+"name": "Eagle Ridge",
+"lat": 49.3718,
+"lon": -123.26973,
+"elevation": 140.0
+},
+{
+"id": "drivebc:478921",
+"provider": "drivebc",
+"name": "Alex Fraser Bridge",
+"lat": 49.16003,
+"lon": -122.94308,
+"elevation": 60.0
+},
+{
+"id": "drivebc:478922",
+"provider": "drivebc",
+"name": "Annacis Island",
+"lat": 49.17153,
+"lon": -122.9516,
+"elevation": 4.0
+},
+{
+"id": "drivebc:478923",
+"provider": "drivebc",
+"name": "Nicolum Creek",
+"lat": 49.36286,
+"lon": -121.35641,
+"elevation": 244.0
+},
+{
+"id": "drivebc:478924",
+"provider": "drivebc",
+"name": "Hells Gate Roadside",
+"lat": 49.7569,
+"lon": -121.41807,
+"elevation": 280.0
+},
+{
+"id": "drivebc:478925",
+"provider": "drivebc",
+"name": "Allison Pass",
+"lat": 49.11564,
+"lon": -120.86744,
+"elevation": 1340.0
+},
+{
+"id": "drivebc:478926",
+"provider": "drivebc",
+"name": "Walloper",
+"lat": 50.52897,
+"lon": -120.47988,
+"elevation": 1327.0
+},
+{
+"id": "drivebc:478927",
+"provider": "drivebc",
+"name": "Annis Pit",
+"lat": 50.78946,
+"lon": -119.07954,
+"elevation": 420.0
+},
+{
+"id": "drivebc:478928",
+"provider": "drivebc",
+"name": "Kalamalka Lookout",
+"lat": 50.21116,
+"lon": -119.30613,
+"elevation": 570.0
+},
+{
+"id": "drivebc:478929",
+"provider": "drivebc",
+"name": "Bromley Rock",
+"lat": 49.40616,
+"lon": -120.26299,
+"elevation": 565.0
+},
+{
+"id": "drivebc:478930",
+"provider": "drivebc",
+"name": "Racetrack",
+"lat": 49.6725,
+"lon": -120.60468,
+"elevation": 877.0
+},
+{
+"id": "drivebc:478931",
+"provider": "drivebc",
+"name": "Apex Roadside",
+"lat": 49.39693,
+"lon": -119.9008,
+"elevation": 1750.0
+},
+{
+"id": "drivebc:478932",
+"provider": "drivebc",
+"name": "Yellow Lake",
+"lat": 49.34241,
+"lon": -119.72871,
+"elevation": 780.0
+},
+{
+"id": "drivebc:478933",
+"provider": "drivebc",
+"name": "Helmer Lake",
+"lat": 50.32083,
+"lon": -120.63661,
+"elevation": 1385.0
+},
+{
+"id": "drivebc:478934",
+"provider": "drivebc",
+"name": "Desmond Hill",
+"lat": 50.43967,
+"lon": -120.59907,
+"elevation": 1300.0
+},
+{
+"id": "drivebc:478935",
+"provider": "drivebc",
+"name": "Coquihalla Summit",
+"lat": 49.5941,
+"lon": -121.09948,
+"elevation": 1230.0
+},
+{
+"id": "drivebc:478936",
+"provider": "drivebc",
+"name": "Gold Bridge",
+"lat": 50.85442,
+"lon": -122.83625,
+"elevation": 685.0
+},
+{
+"id": "drivebc:478937",
+"provider": "drivebc",
+"name": "Fountain Slide",
+"lat": 50.73978,
+"lon": -121.86144,
+"elevation": 378.0
+},
+{
+"id": "drivebc:478938",
+"provider": "drivebc",
+"name": "Chasm Road",
+"lat": 51.19279,
+"lon": -121.52943,
+"elevation": 1093.0
+},
+{
+"id": "drivebc:478939",
+"provider": "drivebc",
+"name": "Pennask Summit",
+"lat": 49.90728,
+"lon": -120.01679,
+"elevation": 1700.0
+},
+{
+"id": "drivebc:478940",
+"provider": "drivebc",
+"name": "Brenda Mine",
+"lat": 49.86973,
+"lon": -119.93646,
+"elevation": 1270.0
+},
+{
+"id": "drivebc:478941",
+"provider": "drivebc",
+"name": "Hall Creek",
+"lat": 49.37314,
+"lon": -117.2424,
+"elevation": 860.0
+},
+{
+"id": "drivebc:478942",
+"provider": "drivebc",
+"name": "Beasley Bluffs",
+"lat": 49.48772,
+"lon": -117.41986,
+"elevation": 580.0
+},
+{
+"id": "drivebc:478943",
+"provider": "drivebc",
+"name": "Strawberry Pass",
+"lat": 49.20455,
+"lon": -117.8976,
+"elevation": 1575.0
+},
+{
+"id": "drivebc:478944",
+"provider": "drivebc",
+"name": "Eholt",
+"lat": 49.14818,
+"lon": -118.53021,
+"elevation": 998.0
+},
+{
+"id": "drivebc:478945",
+"provider": "drivebc",
+"name": "Paulson Summit",
+"lat": 49.24368,
+"lon": -118.05205,
+"elevation": 1535.0
+},
+{
+"id": "drivebc:478946",
+"provider": "drivebc",
+"name": "Monashee Pass",
+"lat": 50.05093,
+"lon": -118.39705,
+"elevation": 1223.0
+},
+{
+"id": "drivebc:478947",
+"provider": "drivebc",
+"name": "Coffee Creek",
+"lat": 49.71441,
+"lon": -116.90724,
+"elevation": 610.0
+},
+{
+"id": "drivebc:478948",
+"provider": "drivebc",
+"name": "Slocan Lake",
+"lat": 49.87759,
+"lon": -117.39829,
+"elevation": 808.0
+},
+{
+"id": "drivebc:478949",
+"provider": "drivebc",
+"name": "Moyie",
+"lat": 49.32627,
+"lon": -115.82887,
+"elevation": 975.0
+},
+{
+"id": "drivebc:478950",
+"provider": "drivebc",
+"name": "Irishman",
+"lat": 49.17101,
+"lon": -116.00792,
+"elevation": 910.0
+},
+{
+"id": "drivebc:478951",
+"provider": "drivebc",
+"name": "Line Creek",
+"lat": 49.88395,
+"lon": -114.89041,
+"elevation": 1246.0
+},
+{
+"id": "drivebc:478952",
+"provider": "drivebc",
+"name": "Crowsnest",
+"lat": 49.65019,
+"lon": -114.71286,
+"elevation": 1353.0
+},
+{
+"id": "drivebc:478953",
+"provider": "drivebc",
+"name": "Vermillion Pit",
+"lat": 50.73821,
+"lon": -116.17658,
+"elevation": 870.0
+},
+{
+"id": "drivebc:478954",
+"provider": "drivebc",
+"name": "Quartz Creek",
+"lat": 51.47995,
+"lon": -117.35812,
+"elevation": 1068.0
+},
+{
+"id": "drivebc:478955",
+"provider": "drivebc",
+"name": "Blaeberry",
+"lat": 51.42959,
+"lon": -117.06418,
+"elevation": 798.0
+},
+{
+"id": "drivebc:478956",
+"provider": "drivebc",
+"name": "Toby Creek",
+"lat": 50.45067,
+"lon": -116.25764,
+"elevation": 1180.0
+},
+{
+"id": "drivebc:478957",
+"provider": "drivebc",
+"name": "Clanwilliam",
+"lat": 50.96248,
+"lon": -118.37777,
+"elevation": 610.0
+},
+{
+"id": "drivebc:478958",
+"provider": "drivebc",
+"name": "Albert Canyon",
+"lat": 51.18808,
+"lon": -117.75616,
+"elevation": 999.0
+},
+{
+"id": "drivebc:478960",
+"provider": "drivebc",
+"name": "Fred Laing Lower",
+"lat": 52.05307,
+"lon": -118.58543,
+"elevation": 580.0
+},
+{
+"id": "drivebc:478961",
+"provider": "drivebc",
+"name": "Galena Road",
+"lat": 50.70117,
+"lon": -117.74365,
+"elevation": 884.0
+},
+{
+"id": "drivebc:478962",
+"provider": "drivebc",
+"name": "Kootenay Pass",
+"lat": 49.05806,
+"lon": -117.04,
+"elevation": 1780.0
+},
+{
+"id": "drivebc:478963",
+"provider": "drivebc",
+"name": "Goatfell",
+"lat": 49.10928,
+"lon": -116.16947,
+"elevation": 893.0
+},
+{
+"id": "drivebc:478964",
+"provider": "drivebc",
+"name": "Whiskers Point",
+"lat": 54.90389,
+"lon": -122.9275,
+"elevation": 710.0
+},
+{
+"id": "drivebc:478965",
+"provider": "drivebc",
+"name": "Tamarack",
+"lat": 53.83139,
+"lon": -123.13222,
+"elevation": 715.0
+},
+{
+"id": "drivebc:478966",
+"provider": "drivebc",
+"name": "Slim Creek",
+"lat": 53.72531,
+"lon": -121.13636,
+"elevation": 726.0
+},
+{
+"id": "drivebc:478967",
+"provider": "drivebc",
+"name": "Jutland Road",
+"lat": 53.8252,
+"lon": -122.86621,
+"elevation": 758.0
+},
+{
+"id": "drivebc:478969",
+"provider": "drivebc",
+"name": "Braden Road",
+"lat": 55.7815,
+"lon": -120.76256,
+"elevation": 760.0
+},
+{
+"id": "drivebc:478970",
+"provider": "drivebc",
+"name": "South Taylor Hill",
+"lat": 56.07938,
+"lon": -120.64055,
+"elevation": 750.0
+},
+{
+"id": "drivebc:478971",
+"provider": "drivebc",
+"name": "Fort Fraser Hills",
+"lat": 54.05579,
+"lon": -124.4777,
+"elevation": 800.0
+},
+{
+"id": "drivebc:478972",
+"provider": "drivebc",
+"name": "Pinchi Lake Road",
+"lat": 54.59746,
+"lon": -124.13494,
+"elevation": 761.0
+},
+{
+"id": "drivebc:478974",
+"provider": "drivebc",
+"name": "Lee's Hill",
+"lat": 51.93747,
+"lon": -122.98594,
+"elevation": 1090.0
+},
+{
+"id": "drivebc:478975",
+"provider": "drivebc",
+"name": "Bull Mountain Road",
+"lat": 52.24473,
+"lon": -122.11796,
+"elevation": 799.0
+},
+{
+"id": "drivebc:478976",
+"provider": "drivebc",
+"name": "Bella Coola Precip",
+"lat": 52.37015,
+"lon": -126.75395,
+"elevation": 20.0
+},
+{
+"id": "drivebc:478977",
+"provider": "drivebc",
+"name": "Stewart",
+"lat": 55.94808,
+"lon": -129.98264,
+"elevation": 15.0
+},
+{
+"id": "drivebc:478978",
+"provider": "drivebc",
+"name": "Gitanyow",
+"lat": 55.24679,
+"lon": -128.05074,
+"elevation": 320.0
+},
+{
+"id": "drivebc:478979",
+"provider": "drivebc",
+"name": "Rosswood",
+"lat": 54.93722,
+"lon": -128.89361,
+"elevation": 280.0
+},
+{
+"id": "drivebc:478980",
+"provider": "drivebc",
+"name": "Salvus",
+"lat": 54.31355,
+"lon": -129.35075,
+"elevation": 12.0
+},
+{
+"id": "drivebc:478981",
+"provider": "drivebc",
+"name": "Rainbow East",
+"lat": 54.20842,
+"lon": -129.98169,
+"elevation": 12.0
+},
+{
+"id": "drivebc:478983",
+"provider": "drivebc",
+"name": "Snowbank Road",
+"lat": 56.75389,
+"lon": -129.935,
+"elevation": 588.0
+},
+{
+"id": "drivebc:478984",
+"provider": "drivebc",
+"name": "Dease Lake Raws",
+"lat": 58.43425,
+"lon": -129.98617,
+"elevation": 814.0
+},
+{
+"id": "drivebc:478992",
+"provider": "drivebc",
+"name": "Similkameen Falls",
+"lat": 49.16592,
+"lon": -120.56813,
+"elevation": 988.0
+},
+{
+"id": "drivebc:478994",
+"provider": "drivebc",
+"name": "50 Mile",
+"lat": 51.59914,
+"lon": -118.60147,
+"elevation": 650.0
+},
+{
+"id": "drivebc:479028",
+"provider": "drivebc",
+"name": "Robson Roadside",
+"lat": 53.03303,
+"lon": -119.2003,
+"elevation": 944.0
+},
+{
+"id": "drivebc:479061",
+"provider": "drivebc",
+"name": "North Burrage",
+"lat": 57.30477,
+"lon": -130.25056,
+"elevation": 820.0
+},
+{
+"id": "drivebc:479062",
+"provider": "drivebc",
+"name": "Jade City",
+"lat": 59.24917,
+"lon": -129.65722,
+"elevation": 940.0
+},
+{
+"id": "drivebc:479063",
+"provider": "drivebc",
+"name": "Telegraph",
+"lat": 57.91278,
+"lon": -131.13111,
+"elevation": 290.0
+},
+{
+"id": "drivebc:479064",
+"provider": "drivebc",
+"name": "Hungry Hill",
+"lat": 54.48194,
+"lon": -126.74361,
+"elevation": 820.0
+},
+{
+"id": "drivebc:479065",
+"provider": "drivebc",
+"name": "Trout Creek",
+"lat": 54.94143,
+"lon": -127.3261,
+"elevation": 410.0
+},
+{
+"id": "drivebc:479066",
+"provider": "drivebc",
+"name": "Stearns",
+"lat": 54.19167,
+"lon": -125.53639,
+"elevation": 719.0
+},
+{
+"id": "drivebc:479067",
+"provider": "drivebc",
+"name": "6 Mile Hill",
+"lat": 54.45944,
+"lon": -126.1961,
+"elevation": 840.0
+},
+{
+"id": "drivebc:479068",
+"provider": "drivebc",
+"name": "Malahat",
+"lat": 48.5678,
+"lon": -123.54214,
+"elevation": 340.0
+},
+{
+"id": "drivebc:479069",
+"provider": "drivebc",
+"name": "Cameron Lake",
+"lat": 49.28907,
+"lon": -124.61096,
+"elevation": 194.0
+},
+{
+"id": "drivebc:479070",
+"provider": "drivebc",
+"name": "Mt Underwood",
+"lat": 49.14239,
+"lon": -124.78431,
+"elevation": 136.0
+},
+{
+"id": "drivebc:479071",
+"provider": "drivebc",
+"name": "Cochrane",
+"lat": 49.37045,
+"lon": -124.61605,
+"elevation": 115.0
+},
+{
+"id": "drivebc:479072",
+"provider": "drivebc",
+"name": "Kennedy Lake",
+"lat": 49.10059,
+"lon": -125.4524,
+"elevation": 35.0
+},
+{
+"id": "drivebc:479073",
+"provider": "drivebc",
+"name": "Tsitika Summit",
+"lat": 50.28238,
+"lon": -126.35525,
+"elevation": 436.0
+},
+{
+"id": "drivebc:479074",
+"provider": "drivebc",
+"name": "Menzies Hill",
+"lat": 50.17163,
+"lon": -125.47886,
+"elevation": 300.0
+},
+{
+"id": "drivebc:479075",
+"provider": "drivebc",
+"name": "North Courtenay",
+"lat": 49.82972,
+"lon": -125.18942,
+"elevation": 100.0
+},
+{
+"id": "drivebc:479076",
+"provider": "drivebc",
+"name": "Nordic 2",
+"lat": 51.507,
+"lon": -117.42179,
+"elevation": 1041.0
+},
+{
+"id": "drivebc:479077",
+"provider": "drivebc",
+"name": "Link Creek",
+"lat": 55.50111,
+"lon": -122.65694,
+"elevation": 730.0
+},
+{
+"id": "drivebc:479078",
+"provider": "drivebc",
+"name": "Enterprise",
+"lat": 51.96149,
+"lon": -121.79284,
+"elevation": 730.0
+},
+{
+"id": "drivebc:479079",
+"provider": "drivebc",
+"name": "Meadows Junction",
+"lat": 49.18693,
+"lon": -117.44061,
+"elevation": 700.0
+},
+{
+"id": "drivebc:479080",
+"provider": "drivebc",
+"name": "Sliding Mountain Precip",
+"lat": 53.15434,
+"lon": -121.50459,
+"elevation": 1199.0
+},
+{
+"id": "drivebc:479081",
+"provider": "drivebc",
+"name": "Shames",
+"lat": 54.48671,
+"lon": -128.95367,
+"elevation": 742.0
+},
+{
+"id": "drivebc:479114",
+"provider": "drivebc",
+"name": "Johnson Hill",
+"lat": 49.20528,
+"lon": -122.80202,
+"elevation": 93.0
+},
+{
+"id": "wsdot:1909",
+"provider": "wsdot",
+"name": "S 144th St",
+"lat": 47.4748,
+"lon": -122.2704,
+"elevation": null
+},
+{
+"id": "wsdot:1910",
+"provider": "wsdot",
+"name": "NE 195th",
+"lat": 47.76063,
+"lon": -122.18405,
+"elevation": null
+},
+{
+"id": "wsdot:1928",
+"provider": "wsdot",
+"name": "EB I-90 / SR-18 (Echo Lake)",
+"lat": 47.509,
+"lon": -121.885,
+"elevation": null
+},
+{
+"id": "wsdot:1966",
+"provider": "wsdot",
+"name": "NE 130th Street",
+"lat": 47.726,
+"lon": -122.324,
+"elevation": null
+},
+{
+"id": "wsdot:1968",
+"provider": "wsdot",
+"name": "Alpowa Summit",
+"lat": 46.436,
+"lon": -117.35,
+"elevation": null
+},
+{
+"id": "wsdot:1970",
+"provider": "wsdot",
+"name": "Rock Candy Mountain",
+"lat": 47.0338,
+"lon": -123.0971,
+"elevation": null
+},
+{
+"id": "wsdot:1972",
+"provider": "wsdot",
+"name": "Dryden Road",
+"lat": 47.5555,
+"lon": -120.5866,
+"elevation": null
+},
+{
+"id": "wsdot:1975",
+"provider": "wsdot",
+"name": "Heckelsville Shed",
+"lat": 48.0703,
+"lon": -124.049,
+"elevation": null
+},
+{
+"id": "wsdot:1977",
+"provider": "wsdot",
+"name": "Manastash Ridge Eastbound",
+"lat": 46.887,
+"lon": -120.427,
+"elevation": null
+},
+{
+"id": "wsdot:1978",
+"provider": "wsdot",
+"name": "Manastash Ridge Westbound",
+"lat": 46.928,
+"lon": -120.5,
+"elevation": null
+},
+{
+"id": "wsdot:1979",
+"provider": "wsdot",
+"name": "Stampede Overpass",
+"lat": 47.32788,
+"lon": -121.33648,
+"elevation": null
+},
+{
+"id": "wsdot:1980",
+"provider": "wsdot",
+"name": "Rocky Canyon",
+"lat": 47.078,
+"lon": -120.724,
+"elevation": null
+},
+{
+"id": "wsdot:1981",
+"provider": "wsdot",
+"name": "Ryegrass Summit",
+"lat": 46.943,
+"lon": -120.165,
+"elevation": null
+},
+{
+"id": "wsdot:1982",
+"provider": "wsdot",
+"name": "Lake Samish Park and Ride",
+"lat": 48.688,
+"lon": -122.4,
+"elevation": null
+},
+{
+"id": "wsdot:1983",
+"provider": "wsdot",
+"name": "Satus Pass",
+"lat": 45.985,
+"lon": -120.652,
+"elevation": null
+},
+{
+"id": "wsdot:1984",
+"provider": "wsdot",
+"name": "Stevens Pass",
+"lat": 47.7459,
+"lon": -121.0891,
+"elevation": null
+},
+{
+"id": "wsdot:1985",
+"provider": "wsdot",
+"name": "Sumas at Front St",
+"lat": 48.992,
+"lon": -122.272,
+"elevation": null
+},
+{
+"id": "wsdot:1987",
+"provider": "wsdot",
+"name": "Silica Road",
+"lat": 47.043,
+"lon": -119.916,
+"elevation": null
+},
+{
+"id": "wsdot:1989",
+"provider": "wsdot",
+"name": "Elk Heights",
+"lat": 47.113,
+"lon": -120.786,
+"elevation": null
+},
+{
+"id": "wsdot:2044",
+"provider": "wsdot",
+"name": "Diamond Point",
+"lat": 48.0504,
+"lon": -122.9523,
+"elevation": null
+},
+{
+"id": "wsdot:2045",
+"provider": "wsdot",
+"name": "Seibert Creek Bridge",
+"lat": 48.0938,
+"lon": -123.2783,
+"elevation": null
+},
+{
+"id": "wsdot:2061",
+"provider": "wsdot",
+"name": "Cape Horn",
+"lat": 45.569,
+"lon": -122.203,
+"elevation": null
+},
+{
+"id": "wsdot:2068",
+"provider": "wsdot",
+"name": "Snoqualmie River Bridge",
+"lat": 47.4435,
+"lon": -121.6694,
+"elevation": null
+},
+{
+"id": "wsdot:2069",
+"provider": "wsdot",
+"name": "Tanner Crossing",
+"lat": 47.473,
+"lon": -121.742,
+"elevation": null
+},
+{
+"id": "wsdot:2085",
+"provider": "wsdot",
+"name": "Snoqualmie Pass Summit",
+"lat": 47.427,
+"lon": -121.418,
+"elevation": null
+},
+{
+"id": "wsdot:2086",
+"provider": "wsdot",
+"name": "Denny Creek",
+"lat": 47.4187,
+"lon": -121.4439,
+"elevation": null
+},
+{
+"id": "wsdot:2087",
+"provider": "wsdot",
+"name": "Franklin Falls",
+"lat": 47.426,
+"lon": -121.432,
+"elevation": null
+},
+{
+"id": "wsdot:2139",
+"provider": "wsdot",
+"name": "White Pass Summit",
+"lat": 46.638,
+"lon": -121.39,
+"elevation": null
+},
+{
+"id": "wsdot:2173",
+"provider": "wsdot",
+"name": "Palisades",
+"lat": 47.3019,
+"lon": -120.0678,
+"elevation": null
+},
+{
+"id": "wsdot:2194",
+"provider": "wsdot",
+"name": "Waterville (Pine Canyon)",
+"lat": 47.6504,
+"lon": -120.1475,
+"elevation": null
+},
+{
+"id": "wsdot:2248",
+"provider": "wsdot",
+"name": "Laurier",
+"lat": 48.9983,
+"lon": -118.2245,
+"elevation": null
+},
+{
+"id": "wsdot:2249",
+"provider": "wsdot",
+"name": "Sherman Pass",
+"lat": 48.608,
+"lon": -118.479,
+"elevation": null
+},
+{
+"id": "wsdot:2250",
+"provider": "wsdot",
+"name": "Othello",
+"lat": 46.8091,
+"lon": -119.1287,
+"elevation": null
+},
+{
+"id": "wsdot:2255",
+"provider": "wsdot",
+"name": "Ferry County Line",
+"lat": 48.661,
+"lon": -118.835,
+"elevation": null
+},
+{
+"id": "wsdot:2280",
+"provider": "wsdot",
+"name": "Cosmopolis Hill",
+"lat": 46.9343,
+"lon": -123.7282,
+"elevation": null
+},
+{
+"id": "wsdot:2281",
+"provider": "wsdot",
+"name": "State Camp Hill",
+"lat": 47.1402,
+"lon": -123.8922,
+"elevation": null
+},
+{
+"id": "wsdot:2282",
+"provider": "wsdot",
+"name": "Maryhill",
+"lat": 45.6981,
+"lon": -120.8147,
+"elevation": null
+},
+{
+"id": "wsdot:2686",
+"provider": "wsdot",
+"name": "Clayton Rd",
+"lat": 48.0284,
+"lon": -117.5981,
+"elevation": null
+},
+{
+"id": "wsdot:2687",
+"provider": "wsdot",
+"name": "Perry Curves",
+"lat": 47.6531,
+"lon": -117.392,
+"elevation": null
+},
+{
+"id": "wsdot:2688",
+"provider": "wsdot",
+"name": "Nine Mile",
+"lat": 47.7773,
+"lon": -117.544,
+"elevation": null
+},
+{
+"id": "wsdot:2689",
+"provider": "wsdot",
+"name": "Wandermere Rd",
+"lat": 47.78711,
+"lon": -117.40669,
+"elevation": null
+},
+{
+"id": "wsdot:2690",
+"provider": "wsdot",
+"name": "I-90 / SR 904 Interchange (Tyler Rd)",
+"lat": 47.4384,
+"lon": -117.7883,
+"elevation": null
+},
+{
+"id": "wsdot:2693",
+"provider": "wsdot",
+"name": "Garden Springs",
+"lat": 47.63712,
+"lon": -117.47412,
+"elevation": null
+},
+{
+"id": "wsdot:2694",
+"provider": "wsdot",
+"name": "Medical Lake",
+"lat": 47.59374,
+"lon": -117.5621,
+"elevation": null
+},
+{
+"id": "wsdot:2695",
+"provider": "wsdot",
+"name": "Liberty Lake",
+"lat": 47.6703,
+"lon": -117.1108,
+"elevation": null
+},
+{
+"id": "wsdot:2696",
+"provider": "wsdot",
+"name": "I-90 / SR 395 Interchange (Ritzville)",
+"lat": 47.1095,
+"lon": -118.395,
+"elevation": null
+},
+{
+"id": "wsdot:2701",
+"provider": "wsdot",
+"name": "Blaine",
+"lat": 49.0,
+"lon": -122.7352,
+"elevation": null
+},
+{
+"id": "wsdot:2789",
+"provider": "wsdot",
+"name": "KM Mountain",
+"lat": 46.34605,
+"lon": -123.51037,
+"elevation": null
+},
+{
+"id": "wsdot:2901",
+"provider": "wsdot",
+"name": "South Umtanum",
+"lat": 46.7137,
+"lon": -120.414,
+"elevation": null
+},
+{
+"id": "wsdot:2902",
+"provider": "wsdot",
+"name": "Uniontown",
+"lat": 46.51726,
+"lon": -117.08113,
+"elevation": null
+},
+{
+"id": "wsdot:2903",
+"provider": "wsdot",
+"name": "Spangle",
+"lat": 47.4492,
+"lon": -117.3853,
+"elevation": null
+},
+{
+"id": "wsdot:2904",
+"provider": "wsdot",
+"name": "Mt Walker",
+"lat": 47.7565,
+"lon": -122.8938,
+"elevation": null
+},
+{
+"id": "wsdot:2955",
+"provider": "wsdot",
+"name": "Asahel Curtis",
+"lat": 47.3933,
+"lon": -121.4734,
+"elevation": null
+},
+{
+"id": "wsdot:2956",
+"provider": "wsdot",
+"name": "Queets",
+"lat": 47.5358,
+"lon": -124.333,
+"elevation": null
+},
+{
+"id": "wsdot:2957",
+"provider": "wsdot",
+"name": "Oyster Bay Rd",
+"lat": 47.0849,
+"lon": -123.0331,
+"elevation": null
+},
+{
+"id": "wsdot:2958",
+"provider": "wsdot",
+"name": "Pt. Grenville",
+"lat": 47.3029,
+"lon": -124.2504,
+"elevation": null
+},
+{
+"id": "wsdot:2994",
+"provider": "wsdot",
+"name": "Dodson Road",
+"lat": 47.1036,
+"lon": -119.5586,
+"elevation": null
+},
+{
+"id": "wsdot:2995",
+"provider": "wsdot",
+"name": "Horse Heaven",
+"lat": 46.0446,
+"lon": -119.2246,
+"elevation": null
+},
+{
+"id": "wsdot:2996",
+"provider": "wsdot",
+"name": "Delaney",
+"lat": 46.4964,
+"lon": -117.9716,
+"elevation": null
+},
+{
+"id": "wsdot:3002",
+"provider": "wsdot",
+"name": "Bullfrog",
+"lat": 47.1821,
+"lon": -121.0313,
+"elevation": null
+},
+{
+"id": "wsdot:3004",
+"provider": "wsdot",
+"name": "Sellards Road on SR 221",
+"lat": 46.1314,
+"lon": -119.6017,
+"elevation": null
+},
+{
+"id": "wsdot:3005",
+"provider": "wsdot",
+"name": "I-82 / I-182 Interchange",
+"lat": 46.2504,
+"lon": -119.3695,
+"elevation": null
+},
+{
+"id": "wsdot:3006",
+"provider": "wsdot",
+"name": "Yakima County line",
+"lat": 46.0456,
+"lon": -120.5671,
+"elevation": null
+},
+{
+"id": "wsdot:3007",
+"provider": "wsdot",
+"name": "Metaline Fall",
+"lat": 48.876,
+"lon": -117.3483,
+"elevation": null
+},
+{
+"id": "wsdot:3028",
+"provider": "wsdot",
+"name": "Indian Valley",
+"lat": 48.0691,
+"lon": -123.626,
+"elevation": null
+},
+{
+"id": "wsdot:3110",
+"provider": "wsdot",
+"name": "Prosser",
+"lat": 46.2176,
+"lon": -119.7489,
+"elevation": null
+},
+{
+"id": "wsdot:3111",
+"provider": "wsdot",
+"name": "Parker",
+"lat": 46.49755,
+"lon": -120.43998,
+"elevation": null
+},
+{
+"id": "wsdot:3112",
+"provider": "wsdot",
+"name": "Union Gap",
+"lat": 46.54136,
+"lon": -120.47103,
+"elevation": null
+},
+{
+"id": "wsdot:3113",
+"provider": "wsdot",
+"name": "Zillah",
+"lat": 46.393,
+"lon": -120.2411,
+"elevation": null
+},
+{
+"id": "wsdot:3114",
+"provider": "wsdot",
+"name": "Outlook",
+"lat": 46.3266,
+"lon": -120.0779,
+"elevation": null
+},
+{
+"id": "wsdot:3233",
+"provider": "wsdot",
+"name": "Paradise Point",
+"lat": 45.8715,
+"lon": -122.7099,
+"elevation": null
+},
+{
+"id": "wsdot:3234",
+"provider": "wsdot",
+"name": "Nisqually",
+"lat": 47.0677,
+"lon": -122.7158,
+"elevation": null
+},
+{
+"id": "wsdot:3235",
+"provider": "wsdot",
+"name": "Loup Loup Pass",
+"lat": 48.3904,
+"lon": -119.8792,
+"elevation": null
+},
+{
+"id": "wsdot:3266",
+"provider": "wsdot",
+"name": "SR 24 / SR 241 Interchange (Hanford)",
+"lat": 46.5341,
+"lon": -119.8798,
+"elevation": null
+},
+{
+"id": "wsdot:3267",
+"provider": "wsdot",
+"name": "SR 20 / SR 536 at Mount Vernon",
+"lat": 48.446,
+"lon": -122.432,
+"elevation": null
+},
+{
+"id": "wsdot:3268",
+"provider": "wsdot",
+"name": "I-5 / SR526 Interchange",
+"lat": 47.9163,
+"lon": -122.2072,
+"elevation": null
+},
+{
+"id": "wsdot:3269",
+"provider": "wsdot",
+"name": "I-5 / SR2 Interchange (Everett)",
+"lat": 47.9803,
+"lon": -122.188,
+"elevation": null
+},
+{
+"id": "wsdot:3270",
+"provider": "wsdot",
+"name": "Stilliguamish River",
+"lat": 48.2042,
+"lon": -122.2142,
+"elevation": null
+},
+{
+"id": "wsdot:3271",
+"provider": "wsdot",
+"name": "Index-Galena Road",
+"lat": 47.8139,
+"lon": -121.5709,
+"elevation": null
+},
+{
+"id": "wsdot:3272",
+"provider": "wsdot",
+"name": "Burnt Mountain",
+"lat": 48.1771,
+"lon": -124.2147,
+"elevation": null
+},
+{
+"id": "wsdot:3273",
+"provider": "wsdot",
+"name": "Beloit",
+"lat": 46.50028,
+"lon": -119.61167,
+"elevation": null
+},
+{
+"id": "wsdot:3274",
+"provider": "wsdot",
+"name": "Mid Hanford",
+"lat": 46.46706,
+"lon": -119.54111,
+"elevation": null
+},
+{
+"id": "wsdot:3275",
+"provider": "wsdot",
+"name": "Horn Rd",
+"lat": 46.38316,
+"lon": -119.42279,
+"elevation": null
+},
+{
+"id": "wsdot:3276",
+"provider": "wsdot",
+"name": "Twin Bridges",
+"lat": 46.32557,
+"lon": -119.31613,
+"elevation": null
+},
+{
+"id": "wsdot:3277",
+"provider": "wsdot",
+"name": "C St SW in Auburn",
+"lat": 47.30352,
+"lon": -122.23295,
+"elevation": null
+},
+{
+"id": "wsdot:3295",
+"provider": "wsdot",
+"name": "Frenchtown Rd",
+"lat": 46.04948,
+"lon": -118.49592,
+"elevation": null
+},
+{
+"id": "wsdot:3752",
+"provider": "wsdot",
+"name": "I-5 / I-405 Interchange",
+"lat": 47.83097,
+"lon": -122.26236,
+"elevation": null
+},
+{
+"id": "wsdot:3776",
+"provider": "wsdot",
+"name": "Grand Mound",
+"lat": 46.80226,
+"lon": -123.00716,
+"elevation": null
+},
+{
+"id": "wsdot:3832",
+"provider": "wsdot",
+"name": "Badger Rd",
+"lat": 48.96385,
+"lon": -122.48491,
+"elevation": null
+},
+{
+"id": "wsdot:3833",
+"provider": "wsdot",
+"name": "SR 539 / SR 544 Interchange (Pole Rd)",
+"lat": 48.89198,
+"lon": -122.48569,
+"elevation": null
+},
+{
+"id": "wsdot:3841",
+"provider": "wsdot",
+"name": "Main St",
+"lat": 47.84741,
+"lon": -122.00976,
+"elevation": null
+},
+{
+"id": "wsdot:3852",
+"provider": "wsdot",
+"name": "S 277th St",
+"lat": 47.35339,
+"lon": -122.24457,
+"elevation": null
+},
+{
+"id": "wsdot:3854",
+"provider": "wsdot",
+"name": "Tacoma Narrows Bridge",
+"lat": 47.26383,
+"lon": -122.54566,
+"elevation": null
+},
+{
+"id": "wsdot:3856",
+"provider": "wsdot",
+"name": "Washtucna",
+"lat": 46.75846,
+"lon": -118.30906,
+"elevation": null
+},
+{
+"id": "wsdot:3857",
+"provider": "wsdot",
+"name": "Dusty",
+"lat": 46.8093,
+"lon": -117.65544,
+"elevation": null
+},
+{
+"id": "wsdot:3860",
+"provider": "wsdot",
+"name": "Wauconda Pass",
+"lat": 48.72755,
+"lon": -118.96258,
+"elevation": null
+},
+{
+"id": "wsdot:3865",
+"provider": "wsdot",
+"name": "Puyallup River Bridge",
+"lat": 47.24002,
+"lon": -122.40222,
+"elevation": null
+},
+{
+"id": "wsdot:5659",
+"provider": "wsdot",
+"name": "Alderdale",
+"lat": 45.83562,
+"lon": -119.93454,
+"elevation": null
+},
+{
+"id": "wsdot:5660",
+"provider": "wsdot",
+"name": "I-5 @ 78th Street",
+"lat": 45.67658,
+"lon": -122.66488,
+"elevation": null
+},
+{
+"id": "wsdot:5661",
+"provider": "wsdot",
+"name": "I-5 @ Mill Plain Blvd",
+"lat": 45.63071,
+"lon": -122.66598,
+"elevation": null
+},
+{
+"id": "wsdot:5673",
+"provider": "wsdot",
+"name": "Mesa/SR17 Interchange",
+"lat": 46.57141,
+"lon": -118.98851,
+"elevation": null
+},
+{
+"id": "wsdot:5678",
+"provider": "wsdot",
+"name": "I5 SB at SR 16 I/C Flyover",
+"lat": 47.231,
+"lon": -122.45741,
+"elevation": null
+},
+{
+"id": "wsdot:5680",
+"provider": "wsdot",
+"name": "SR 16 at I5 I/C HOV",
+"lat": 47.2313,
+"lon": -122.46101,
+"elevation": null
+},
+{
+"id": "wsdot:5883",
+"provider": "wsdot",
+"name": "Touchet Road Interchange",
+"lat": 46.05456,
+"lon": -118.66769,
+"elevation": null
+},
+{
+"id": "wsdot:5927",
+"provider": "wsdot",
+"name": "US-195 @ I-90 Ramp Meter",
+"lat": 47.64578,
+"lon": -117.44991,
+"elevation": null
+},
+{
+"id": "wsdot:6001",
+"provider": "wsdot",
+"name": "Lauderdale Junction",
+"lat": 47.204,
+"lon": -120.70733,
+"elevation": null
+},
+{
+"id": "wsdot:6005",
+"provider": "wsdot",
+"name": "Avalanche Bridge",
+"lat": 47.35534,
+"lon": -121.36625,
+"elevation": null
+},
+{
+"id": "wsdot:6006",
+"provider": "wsdot",
+"name": "Ray Rock",
+"lat": 48.66139,
+"lon": -119.19775,
+"elevation": null
+},
+{
+"id": "wsdot:6030",
+"provider": "wsdot",
+"name": "Coles Corner",
+"lat": 47.75651,
+"lon": -120.73998,
+"elevation": null
+}
+]
+}

@@ -1,0 +1,212 @@
+"""Missing inputs never read as Open; a verdict never outlives a known change.
+
+Classes of bug covered (the final review round):
+- a feed that drops a station's record turns its section green (station roster);
+- a WSDOT pass report with no road condition or restriction status counts;
+- an Open verdict lasts past the start of a closure it already knows about;
+- a WSDOT closure whose two ends are both off the route vanishes between the
+  parser and the verdict.
+"""
+import copy
+import gzip
+import json
+import unittest
+from datetime import timedelta
+from pathlib import Path
+from unittest import mock
+
+from road_conditions import match, store
+from road_conditions.providers import wsdot
+
+from . import helpers as H
+from . import variants as V
+from .test_state import BC, NOW, WA, run
+from .test_views import _Base
+
+FIX = Path(__file__).resolve().parent / "fixtures"
+
+
+def _ms(dt):
+    return int(dt.timestamp() * 1000)
+
+
+class StationRosterTests(unittest.TestCase):
+    def test_dropped_station_records_are_not_open(self):
+        # The reviewer's probe: every ordinary station removed from the recording, only the summit left.
+        data, meta, _ = V.build("open")
+        recs = data["drivebc.stations"]["records"]
+        data["drivebc.stations"]["records"] = [r for r in recs if r["name"] == "Coquihalla Summit"]
+        st = run(H.sumas, data, meta)
+        self.assertNotEqual(st["state"], "open")
+        self.assertEqual(st["state"], "unknown")
+        self.assertIn("weather station", st["reason"])
+        had = self._sections_with_station(H.sumas, V.build("open")[0])
+        for row in st["rows"]:
+            if row["idx"] in had and not row["section"].get("pass"):
+                self.assertEqual(row["state"], "unknown", row["idx"])
+                self.assertEqual(row["note"], "Weather station not updating")
+        self.assertIsNone(st["expires_at"])
+
+    def test_empty_station_feed_is_not_open(self):
+        for trip, key, fmt in ((H.sumas, "drivebc.stations", BC), (H.pullman, "wsdot.weather", WA)):
+            data, meta, _ = V.build("open")
+            data[key]["records"] = []
+            self.assertEqual(run(trip, data, meta, fmt=fmt)["state"], "unknown", key)
+
+    def test_section_without_any_roster_station_can_still_be_open(self):
+        # "No weather station" is a fact about the road, not a fault: Sun Peaks Rd has none.
+        data, meta, _ = V.build("open")
+        data["drivebc.stations"]["records"] = []
+        st = run(H.sumas, data, meta)
+        self.assertEqual(st["rows"][0]["state"], "open")
+        self.assertIsNone(st["rows"][0]["station_stale"])
+
+    def test_one_missing_station_is_covered_by_another_in_the_section(self):
+        data, meta, _ = V.build("open")
+        trip, secs, line = H.sumas()
+        m = match.match_trip(H.roads(secs), secs, line, data)
+        for idx, sm in m["sections"].items():
+            st = sm["station"]
+            if not st:
+                continue
+            others = [r for r in data["drivebc.stations"]["records"] if r["id"] != st["id"]]
+            got = match.match_trip(H.roads(secs), secs, line, dict(data, **{"drivebc.stations": {"records": others}}))
+            sub = got["sections"][idx]["station"]
+            if sub and not sub.get("missing"):
+                return  # a section with two stations still reads from the other one
+        self.skipTest("no section on the recording has two stations")
+
+    def test_roster_covers_every_station_on_the_recorded_routes(self):
+        ids = {s["id"] for s in match.roster()}
+        data, _, _ = V.build("open")
+        for trip in (H.sumas, H.pullman):
+            _, secs, line = trip()
+            m = match.match_trip(H.roads(secs), secs, line, data)
+            for sm in m["sections"].values():
+                if sm["station"]:
+                    self.assertIn(sm["station"]["id"], ids)
+                    self.assertFalse(sm["station"].get("missing"))
+
+    @staticmethod
+    def _sections_with_station(trip_fn, data):
+        _, secs, line = trip_fn()
+        m = match.match_trip(H.roads(secs), secs, line, data)
+        return {i for i, sm in m["sections"].items() if sm["station"]}
+
+
+class PassReportTests(unittest.TestCase):
+    def _with(self, **changes):
+        data, meta, _ = V.build("open")
+        p = next(x for x in data["wsdot.passes"]["records"] if "Snoqualmie" in x["name"])
+        p.update(changes)
+        return run(H.pullman, data, meta, fmt=WA)
+
+    def test_recorded_pass_counts(self):
+        self.assertEqual(self._with()["state"], "open")
+
+    def test_time_and_temperature_alone_do_not_count(self):
+        for changes in ({"road_condition": "", "restrictions": []},
+                        {"road_condition": "", "restrictions": [{"direction": "Eastbound", "text": " ", "level": "none"}]},
+                        {"restrictions": []},
+                        {"road_condition": None}):
+            st = self._with(**changes)
+            self.assertEqual(st["state"], "unknown", changes)
+            self.assertIn("Snoqualmie Pass", st["reason"])
+
+
+class KnownChangeExpiryTests(unittest.TestCase):
+    def _closure_starting(self, delta, direction="B"):
+        data, meta, _ = V.build("closed")
+        ev = next(e for e in data["drivebc.events"]["records"] if e["id"] == "drivebc:RIDE-109453")
+        start = NOW + delta
+        ev.update(intervals=[[start.isoformat(), None]], alt_intervals=[], interval_error=False, direction=direction)
+        return data, meta, start
+
+    def test_open_ends_when_a_known_closure_starts(self):
+        for delta in (timedelta(seconds=10), timedelta(minutes=7), timedelta(hours=2)):
+            data, meta, start = self._closure_starting(delta)
+            st = run(H.sumas, data, meta)
+            self.assertNotEqual(st["state"], "closed")
+            self.assertIsNotNone(st["expires_at"])
+            self.assertLessEqual(st["expires_at"], start, delta)
+            row = next(r for r in st["rows"] if any(ln.get("future") for ln in r["lines"]))
+            self.assertLessEqual(row["expires_at"], start)
+            # Once it has started, the same data says Closed (Unknown if the feeds have gone stale by then).
+            later = run(H.sumas, data, meta, now=start + timedelta(seconds=1))["state"]
+            self.assertEqual(later, "closed" if delta < timedelta(minutes=20) else "unknown", delta)
+
+    def test_other_direction_closure_does_not_shorten_the_verdict(self):
+        data, meta, start = self._closure_starting(timedelta(seconds=10), direction="N")   # Sun Peaks-bound
+        st = run(H.sumas, data, meta, "fwd")
+        self.assertGreater(st["expires_at"], start)
+
+    def test_future_info_event_does_not_shorten_the_verdict(self):
+        data, meta, start = self._closure_starting(timedelta(seconds=10))
+        ev = next(e for e in data["drivebc.events"]["records"] if e["id"] == "drivebc:RIDE-109453")
+        ev.update(closed=False, severity="MINOR", chain=None, state_missing=False)
+        st = run(H.sumas, data, meta)
+        self.assertGreater(st["expires_at"], start)
+
+
+class KnownChangeDomTests(_Base):
+    def test_page_stamps_the_closure_start_as_the_expiry(self):
+        data, meta, _ = V.build("closed")
+        ev = next(e for e in data["drivebc.events"]["records"] if e["id"] == "drivebc:RIDE-109453")
+        start = NOW + timedelta(seconds=10)
+        ev.update(intervals=[[start.isoformat(), None]], alt_intervals=[], interval_error=False)
+        store._match_cache.clear()
+        with mock.patch.multiple("road_conditions.store", load_feeds=mock.Mock(return_value=(data, meta, [])),
+                                 wsdot_code=mock.Mock(return_value="x")):
+            html = self.client.get("/").content.decode()
+        banner = html[html.index('<section class="rc-banner'):]
+        banner = banner[:banner.index(">")]
+        self.assertIn('data-rc-state="open"', banner)
+        self.assertIn(f'data-expires="{_ms(start)}"', banner)
+        # The row holding the closure expires then too, so road.js flips both without a refresh.
+        self.assertIn(f'data-expires="{_ms(start)}" data-expired-tpl="rc-x-chip"', html)
+
+
+def _raw_alert(start, end, headline):
+    raw = json.load(gzip.open(FIX / "wsdot_alerts.json.gz"))
+    a = copy.deepcopy(next(x for x in raw if x["AlertID"] == 687259))
+    a["AlertID"] = 990001
+    a["HeadlineDescription"] = headline
+    for loc, (lat, lon, mp) in (("StartRoadwayLocation", start), ("EndRoadwayLocation", end)):
+        a[loc].update(Latitude=lat, Longitude=lon, MilePost=mp, RoadName="090", Direction="B")
+    return a
+
+
+class WsdotExtentTests(unittest.TestCase):
+    """Parser to verdict: a WSDOT extent is placed by road and extent, not only by its two ends."""
+
+    def _run(self, alert):
+        data, meta, _ = V.build("open")
+        rec = wsdot.parse_alerts([alert], None)["records"]
+        self.assertEqual(len(rec), 1)
+        data["wsdot.alerts"]["records"] = data["wsdot.alerts"]["records"] + rec
+        return run(H.pullman, data, meta, fmt=WA), rec[0]
+
+    def test_closure_past_both_ends_of_the_trips_stretch_closes_it(self):
+        # I-90 closed from Seattle (west of the trip's start) to George (east of where it leaves I-90):
+        # neither end is on the route, but the trip drives inside the closure.
+        alert = _raw_alert((47.5903, -122.3105, 3.0), (47.0790, -119.8560, 149.0),
+                           "I-90: all lanes closed in both directions due to a collision.")
+        st, rec = self._run(alert)
+        self.assertTrue(rec["closed"])
+        self.assertEqual(st["state"], "closed", st["reason"])
+        self.assertEqual(st["rows"][0]["state"], "closed")
+
+    def test_closure_near_the_route_that_cannot_be_placed_is_not_open(self):
+        # Both ends ~3 km off I-90 near Cle Elum: on the trip's road, close, but not placeable.
+        alert = _raw_alert((47.222, -120.98, 85.0), (47.222, -120.94, 87.0),
+                           "I-90: all lanes closed in both directions due to a collision.")
+        st, _ = self._run(alert)
+        self.assertNotEqual(st["state"], "open")
+        self.assertEqual(st["state"], "unknown")
+
+    def test_far_closure_on_the_same_road_leaves_the_trip_open(self):
+        # I-90 near Spokane: same road number, nowhere near the trip.
+        alert = _raw_alert((47.66, -117.43, 281.0), (47.67, -117.30, 287.0),
+                           "I-90: all lanes closed in both directions due to a collision.")
+        st, _ = self._run(alert)
+        self.assertEqual(st["state"], "open", st["reason"])

@@ -11,7 +11,9 @@ route's own direction (origin → destination).
 """
 from __future__ import annotations
 
+import json
 import math
+import os
 
 from . import geo
 from .geo import densify, haversine
@@ -22,6 +24,9 @@ EVENT_LINE_REACH = 200
 EVENT_POINT_REACH = 300
 EVENT_MIN_OVERLAP = 500
 STATION_REACH = 1000
+EXTENT_PAD = 1500      # metres around a WSDOT extent's bounding box
+EXTENT_STEP = 250      # route sampling step when matching a WSDOT extent
+UNPLACED_REACH = 5000   # a closure on the trip's road this close that can't be placed: don't say Open
 SUMMIT_REACH = 8000
 CHARGER_REACH = 3000
 ON_ROUTE = 200
@@ -66,12 +71,15 @@ def place_event(ev, line, sections):
         return None
     coords = geom["coordinates"]
     if geom.get("endpoints"):
-        # WSDOT: a line is just its two ends; each must land on the route.
+        # WSDOT: a line is just its two ends. Each end that lands on the route on the same road counts;
+        # a closure can also run past both ends of the piece the trip drives, so the trip's own stretch
+        # of that road inside the extent counts too.
         hits = []
         for lon, lat in coords:
             hit = line.project(lat, lon, EVENT_POINT_REACH, near=hits[-1] if hits else None)
             if hit and _road_ok(keys, section_at(sections, hit[0]), hit[0]):
                 hits.append(hit[0])
+        hits += _road_within(coords, keys, line, sections)
         if not hits:
             return None
         return (min(hits), max(hits))
@@ -89,6 +97,35 @@ def place_event(ev, line, sections):
     if not matched or overlap < min(EVENT_MIN_OVERLAP, 0.5 * length):
         return None
     return (min(matched), max(matched))
+
+
+def _road_within(coords, keys, line, sections, pad=EXTENT_PAD, step=EXTENT_STEP):
+    """Chainages where the route runs on one of ``keys`` inside the extent's (padded) bounding box."""
+    if not keys or len(coords) < 2:
+        return []
+    lats = [lat for _, lat in coords]
+    lons = [lon for lon, _ in coords]
+    dlat = pad / 111_320
+    dlon = pad / (111_320 * max(0.2, math.cos(math.radians(sum(lats) / len(lats)))))
+    s, n, w, e = min(lats) - dlat, max(lats) + dlat, min(lons) - dlon, max(lons) + dlon
+    out = []
+    c = 0.0
+    while c <= line.length:
+        lat, lon = line.point_at(c)
+        if s <= lat <= n and w <= lon <= e and _road_ok(keys, section_at(sections, c), c):
+            out.append(c)
+        c += step
+    return out
+
+
+def _near_but_unplaced(ev, line, trip_roads):
+    """A WSDOT closure or warning on one of the trip's roads, close to it, that couldn't be placed."""
+    geom = ev.get("geom") or {}
+    if not geom.get("endpoints") or ev.get("info_only") or not (set(ev.get("roads") or []) & trip_roads):
+        return False
+    if not (ev.get("closed") or ev.get("severity") == "MAJOR" or ev.get("chain")):
+        return False
+    return any(line.project(lat, lon, UNPLACED_REACH) for lon, lat in geom["coordinates"])
 
 
 def event_applies(ev, rng, line):
@@ -143,6 +180,8 @@ def match_trip(trip_roads, sections, line, data):
                 if not ev.get("geom") and not ev.get("info_only") and \
                         (not ev.get("roads") or set(ev["roads"]) & trip_roads):
                     out["unplaced"].append(ev["id"])
+                elif _near_but_unplaced(ev, line, trip_roads):
+                    out["unplaced"].append(ev["id"])
                 continue
             entry = dict(ev, range=[round(rng[0], 1), round(rng[1], 1)], applies=event_applies(ev, rng, line))
             entry.pop("geom", None)
@@ -170,12 +209,27 @@ def match_trip(trip_roads, sections, line, data):
         hit = line.project(st["lat"], st["lon"], STATION_REACH)
         if hit:
             placed.append((hit[0], st))
+    # Roster stations the feeds didn't deliver this time: the section expects a reading it hasn't got.
+    have = {st["id"] for st in stations}
+    expected = []
+    for st in roster():
+        if st["id"] in have or REGION_OF.get(st["provider"]) not in regions:
+            continue
+        hit = line.project(st["lat"], st["lon"], STATION_REACH)
+        if hit:
+            expected.append((hit[0], st))
     for s in sections:
         mid = (s["start"] + s["end"]) / 2
         mine = [(c, st) for c, st in placed if s["start"] <= c <= s["end"]]
         if mine:
             c, st = min(mine, key=lambda p: abs(p[0] - mid))
             by[s["idx"]]["station"] = dict(st, at=round(c, 1))
+        else:
+            gone = [(c, st) for c, st in expected if s["start"] <= c <= s["end"]]
+            if gone:
+                c, st = min(gone, key=lambda p: abs(p[0] - mid))
+                by[s["idx"]]["station"] = dict(st, at=round(c, 1), missing=True, reported_at=None,
+                                               air_c=None, road_c=None, surface=None)
         p = s.get("pass")
         if p:
             hit = line.project(p["lat"], p["lon"], SUMMIT_REACH, near=mid)
@@ -210,6 +264,18 @@ def match_trip(trip_roads, sections, line, data):
 
 CAMS_PER_SECTION = 8     # the viewer's "Camera n of N" never runs longer than this
 SITE_GAP = 500           # metres: cameras closer than this along the route are one site
+REGION_OF = {"drivebc": "BC", "wsdot": "WA"}
+_roster = None
+
+
+def roster():
+    """Known weather stations (data/stations.json, rebuilt by tools/make_roster.py)."""
+    global _roster
+    if _roster is None:
+        path = os.path.join(os.path.dirname(__file__), "data", "stations.json")
+        with open(path, encoding="utf-8") as fh:
+            _roster = json.load(fh)["stations"]
+    return _roster
 
 
 def pick_cameras(cameras, bearing, cap=CAMS_PER_SECTION):

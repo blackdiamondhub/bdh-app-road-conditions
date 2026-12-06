@@ -57,11 +57,15 @@ def station_ok(st, now):
 
 
 def pass_report_ok(rep, now):
-    """A WSDOT pass report may count: fresh and carrying a condition, a temperature or restrictions."""
+    """A WSDOT pass report may count: fresh, with a road condition *and* a restriction status.
+
+    A temperature alone says nothing about whether the pass is passable, and a
+    report without its restriction lines can't rule out a closure or chains.
+    """
     if not rep or not fresh(rep.get("reported_at"), now, PASS_STALE):
         return False
     has_restriction = any((r.get("text") or "").strip() for r in rep.get("restrictions") or [])
-    return bool((rep.get("road_condition") or "").strip()) or rep.get("air_c") is not None or has_restriction
+    return bool((rep.get("road_condition") or "").strip()) and has_restriction
 
 
 def _earliest(*times):
@@ -140,6 +144,9 @@ def _section(sec, sections, m, feeds, direction, now, fmt, starting):
             start = starts_later(ev, now)
             if start is None:
                 continue
+            if mine and kind != "info" and not stale:
+                # The verdict ends when a known closure or warning starts, whatever the page is doing then.
+                expires.append(start)
             line.update(kind="info", future=True, text=T.future_prefix(start, fmt, now) + line["text"])
         if not mine:
             line["text"] = "Other direction: " + line["text"]

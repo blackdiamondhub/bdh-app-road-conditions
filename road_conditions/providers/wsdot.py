@@ -117,7 +117,7 @@ def parse_alerts(body, bbox):
     return {"records": out}
 
 
-_CLOSED_ALL = re.compile(r"\b(is|are|remain[s]?) (fully )?closed\b(?! to (commercial|trucks|oversize))", re.I)
+_CLOSED_ALL = re.compile(r"\b(?:(?:is|are|remain[s]?) (?:fully )?|all lanes (?:are )?)closed\b(?! to (commercial|trucks|oversize))", re.I)
 
 
 def _strip_html(text):
