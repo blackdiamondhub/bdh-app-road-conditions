@@ -35,6 +35,15 @@ CLOSURE_SOURCES = {
     "wsdot_pass": PASS_STALE,   # a WSDOT mountain pass report (restrictions can say Closed)
 }
 CLOSURE_NOTE = "Checking for closures"
+DIRECTIONS = ("fwd", "rev")
+
+
+def covers(*ways):
+    """The travel directions that evidence for ``ways`` ("fwd", "rev", "both") speaks for."""
+    out = set()
+    for w in ways:
+        out |= set(DIRECTIONS) if w == "both" else {w} & set(DIRECTIONS)
+    return out
 
 WINTER_SURFACES = ("wet", "snow", "snowy", "slush", "slushy", "ice", "icy", "frost", "frosty")
 RANK = {"open": 0, "unknown": 1, "caution": 2, "closed": 3}
@@ -206,11 +215,16 @@ def _section(sec, sections, m, feeds, direction, now, fmt, starting):
     lines.sort(key=lambda ln: (ln["other"], -LINE_RANK[ln["kind"]],
                                ln["at"] if direction == "fwd" else -ln["at"]))
     row["lines"] = lines
-    # The one closure rule: every source that could close this section must be current, or the
-    # section is Unknown (a closure could be there unseen) and the trip has no drive time.
-    sources = {"events": not down and not stale}
+    # The one closure rule. Each source that could close this section gives the directions its
+    # current evidence covers; a report with no direction covers both. The section's closure
+    # evidence is current only when every source covers the direction being travelled, or the
+    # section is Unknown (a closure could be there unseen) and the trip has no drive time. An
+    # events read is a whole-feed snapshot with no direction: it covers both, or neither once lapsed.
+    evidence = {"events": set() if down or stale else covers("both")}
     if pass_state and pass_state["kind"] == "wsdot":
-        sources["wsdot_pass"] = bool(pass_state.get("live"))
+        evidence["wsdot_pass"] = set(pass_state["covers"])
+    row["closure_evidence"] = {k: sorted(v) for k, v in evidence.items()}
+    sources = {k: direction in v for k, v in evidence.items()}
     row["closure_sources"] = sources
     row["closure_current"] = all(sources.values())
     mine_kinds = {ln["kind"] for ln in lines if not ln["other"] and not ln.get("future") and not ln.get("stale")}
@@ -247,20 +261,29 @@ def _pass(sec, p, m, direction, now, fmt, lines):
     """Pass readings for this section; adds caution/closed lines. Returns the pass card state."""
     name = p["name"]
     out = {"name": name, "fresh": False, "kind": None, "reading": None, "restrictions": [], "reported_at": None,
-           "at": m.get("pass_at")}
+           "at": m.get("pass_at"), "covers": []}
     if sec["region"] == "WA" and p.get("wsdot"):
         reports = m.get("pass_reports") or []
         rep = reports[0] if reports else None
         out.update(kind="wsdot", reading=rep)
-        def is_mine(r):
+
+        def way_of(r):
             letter = ((r.get("direction") or "")[:1]).upper()
-            way = applies(letter, m.get("pass_bearing", 90.0)) if letter and letter in "NSEW" else "both"
-            return way in ("both", direction)
+            return applies(letter, m.get("pass_bearing", 90.0)) if letter and letter in "NSEW" else "both"
+
+        def is_mine(r):
+            return way_of(r) in ("both", direction)
 
         if rep:
             out["reported_at"] = rep["reported_at"]
             out["live"] = pass_report_live(rep, now)
             out["fresh"] = pass_report_ok(rep, now, is_mine)
+            if out["live"]:
+                # What the report says something about: each restriction line for its direction
+                # (one with no direction for both). A time-fresh report that is silent on my
+                # direction is no evidence that my direction reopened.
+                out["covers"] = sorted(covers(*(way_of(r) for r in rep.get("restrictions") or []
+                                                if (r.get("text") or "").strip())))
         if rep and out.get("live"):
             # Closures and warnings count whenever the report is current, even if the
             # report is too incomplete to say Open.

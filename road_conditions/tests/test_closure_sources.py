@@ -1,14 +1,21 @@
 """One closure-expiry rule for every closure source (``state.CLOSURE_SOURCES``).
 
 The class of bug: a closure that disappears only because the evidence for it lapsed turning back
-into a drive time, through some source the rule forgot (a WSDOT pass report did, while the events
-gate only watched the road-report feeds). Every source is a row in one table; a source added to
-``CLOSURE_SOURCES`` without a row here fails ``test_every_closure_source_is_in_the_table``.
+into a drive time, through some source or some direction the rule forgot (a WSDOT pass report did:
+first on any later timestamp, then on a fresh report that spoke only of the other direction).
 
-For each source, with only that source's evidence lapsing (everything else still current):
+The rule: evidence that a section is (still) passable counts only for the direction(s) it covers;
+a report with no direction covers both. Every closure feed is a row in one table, and a source
+added to ``CLOSURE_SOURCES`` without a row fails ``test_every_closure_source_is_in_the_table``.
+
+For each row, with only that row's evidence lapsing (everything else current):
 - before the lapse: Closed, no drive time;
-- after it, on a fresh render, on the frozen page's steps and in the voice answer: the section is
-  Unknown, there is no number, and the reason is "Checking for closures".
+- after it (fresh render, the frozen page's steps, voice): Unknown, no number, "Checking for closures";
+- an unrelated fresh update (another feed for the same section) changes nothing;
+- the direction-mismatch row: a report covering only the other direction leaves mine without a
+  drive time while the other direction counts it; a source whose reports carry no direction (a
+  whole-feed read) lapses and reopens both directions together;
+- an applicable reopening (my direction, or no direction) brings the drive time back.
 
 Also here: more closure changes than any step cap all reach the page, checked at every time the
 server's answer can change, emitted as a step or not.
@@ -20,12 +27,14 @@ from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 from road_conditions import assistant, estimate, present, segments, state, store
+from road_conditions.providers import wsdot
 
 from . import helpers as H
 from . import variants as V
 from .test_steps import CLOSURE, NOW, _banner_of, _event, _ms, _Steps, parse_steps, walk
 
 SNOQUALMIE = "Snoqualmie"
+NO_RESTRICTIONS = "No restrictions"
 
 
 def _pullman_trip():
@@ -38,13 +47,58 @@ def _pullman_trip():
     return store.commit_trip(None, None, f)
 
 
-def _events(test):
+def _undirected_feed(feed, closure_id):
+    """Refreshes for a whole-feed read: it has no direction, so the only reopening is ``none``."""
+    def refresh(data, meta, t, scope):
+        if scope != "none":
+            return False
+        meta[feed]["checked_at"] = t
+        data[feed]["records"] = [e for e in data[feed]["records"] if e["id"] != closure_id]
+        return True
+    return refresh
+
+
+def _drivebc_events(test):
     """A no-end DriveBC closure on the Sumas trip; only the BC road-report feed lapses (at +30 min)."""
     data, meta, _ = V.build("closed")
     _event(data).update(intervals=[[(NOW - timedelta(hours=1)).isoformat(), None]], alt_intervals=[])
-    lapse = state.lapse(meta["drivebc.events"]["checked_at"], state.EVENTS_STALE)
-    return {"data": data, "meta": meta, "url": "/?dir=fwd", "trip": store.trips()[0], "say": "to the border",
-            "lapse": lapse}
+    return {"source": "events", "data": data, "meta": meta, "trip": store.trips()[0], "say": "to the border",
+            "url": "/?dir=fwd", "lapse": state.lapse(meta["drivebc.events"]["checked_at"], state.EVENTS_STALE),
+            "unrelated": "drivebc.stations", "refresh": _undirected_feed("drivebc.events", CLOSURE)}
+
+
+WSDOT_CLOSURE = {
+    "AlertID": 990001, "EventCategory": "Closure", "Priority": "Highest",
+    "HeadlineDescription": "I-90 is closed in both directions near Snoqualmie Pass due to a collision.",
+    "StartRoadwayLocation": {"RoadName": "090", "Direction": "Both", "MilePost": 47.0,
+                             "Latitude": 47.4040, "Longitude": -121.4640},
+    "EndRoadwayLocation": {"RoadName": "090", "Direction": "Both", "MilePost": 55.0,
+                           "Latitude": 47.4290, "Longitude": -121.3800},
+    "StartTime": f"/Date({int((NOW - timedelta(hours=1)).timestamp() * 1000)}-0800)/", "EndTime": None,
+}
+
+
+def _wsdot_alerts(test):
+    """A WSDOT highway-alert closure of I-90 near Snoqualmie on the Pullman trip; the alerts read is
+    25 min old, so it lapses at +5 min while the pass report and everything else stay current."""
+    trip = _pullman_trip()
+    data, meta, _ = V.build("open")
+    data["wsdot.alerts"]["records"] = data["wsdot.alerts"]["records"] + \
+        wsdot.parse_alerts([WSDOT_CLOSURE], None)["records"]
+    meta["wsdot.alerts"]["checked_at"] = NOW - timedelta(minutes=25)
+    return {"source": "events", "data": data, "meta": meta, "trip": trip, "say": "to Pullman",
+            "url": f"/?trip={trip.pk}&dir=fwd", "lapse": state.lapse(meta["wsdot.alerts"]["checked_at"],
+                                                                     state.EVENTS_STALE),
+            "unrelated": "wsdot.weather", "refresh": _undirected_feed("wsdot.alerts", "wsdot:990001")}
+
+
+def _pass_refresh(data, meta, t, scope):
+    """A newer Snoqualmie report whose only restriction line is for ``scope``: ``other`` (westbound,
+    the Pullman trip's reverse), ``mine`` (eastbound) or ``none`` (no direction)."""
+    rep = next(x for x in data["wsdot.passes"]["records"] if SNOQUALMIE in x["name"])
+    way = {"other": "Westbound", "mine": "Eastbound", "none": ""}[scope]
+    rep.update(reported_at=t.isoformat(), restrictions=[{"direction": way, "text": NO_RESTRICTIONS, "level": "none"}])
+    return True
 
 
 def _wsdot_pass(test):
@@ -56,23 +110,27 @@ def _wsdot_pass(test):
     at = NOW - timedelta(minutes=85)
     rep.update(reported_at=at.isoformat(),
                restrictions=[{"direction": "Eastbound", "text": "Pass closed due to collision.", "level": "closed"},
-                             {"direction": "Westbound", "text": "No restrictions", "level": "none"}])
-    return {"data": data, "meta": meta, "url": f"/?trip={trip.pk}&dir=fwd", "trip": trip, "say": "to Pullman",
-            "lapse": state.lapse(at, state.PASS_STALE)}
+                             {"direction": "Westbound", "text": NO_RESTRICTIONS, "level": "none"}])
+    return {"source": "wsdot_pass", "data": data, "meta": meta, "trip": trip, "say": "to Pullman",
+            "url": f"/?trip={trip.pk}&dir=fwd", "lapse": state.lapse(at, state.PASS_STALE),
+            "unrelated": "wsdot.weather", "refresh": _pass_refresh}
 
 
-SCENARIOS = {"events": _events, "wsdot_pass": _wsdot_pass}
+# feed → (closure source, scenario)
+SCENARIOS = {"drivebc.events": ("events", _drivebc_events), "wsdot.alerts": ("events", _wsdot_alerts),
+             "wsdot.passes": ("wsdot_pass", _wsdot_pass)}
 
 
 class ClosureSourceTableTests(_Steps):
     def test_every_closure_source_is_in_the_table(self):
-        self.assertEqual(set(SCENARIOS), set(state.CLOSURE_SOURCES))
+        self.assertEqual({src for src, _ in SCENARIOS.values()}, set(state.CLOSURE_SOURCES))
 
-    def _st(self, sc, t):
+    def _st(self, sc, t, direction="fwd", data=None, meta=None):
         store._match_cache.clear()
-        with mock.patch.multiple("road_conditions.store", load_feeds=mock.Mock(return_value=(sc["data"], sc["meta"], [])),
+        loaded = (data or sc["data"], meta or sc["meta"], [])
+        with mock.patch.multiple("road_conditions.store", load_feeds=mock.Mock(return_value=loaded),
                                  wsdot_code=mock.Mock(return_value="x")):
-            return store.trip_state(store.get_trip(sc["trip"].pk), "fwd", t)
+            return store.trip_state(store.get_trip(sc["trip"].pk), direction, t)
 
     def _voice(self, sc, t):
         store._match_cache.clear()
@@ -80,9 +138,20 @@ class ClosureSourceTableTests(_Steps):
                                  wsdot_code=mock.Mock(return_value="x")):
             return assistant.summary({"trip": sc["trip"].name, "direction": sc["say"]}, now=t, wait=0).answer
 
+    def _no_time(self, st, msg):
+        self.assertFalse(st["estimate"]["ok"], msg)
+        self.assertIsNone(st["estimate"]["minutes"], msg)
+        self.assertEqual(st["estimate"]["why"], estimate.WHY_CHECKING, msg)
+        self.assertTrue(any(r["note"] == state.CLOSURE_NOTE or r["state"] == "stale" for r in st["rows"]), msg)
+
+    def _a_time(self, st, msg):
+        self.assertTrue(all(r["closure_current"] for r in st["rows"]), msg)
+        self.assertIsNotNone(st["estimate"]["minutes"], (msg, st["estimate"]))
+        self.assertNotEqual(st["state"], "closed", msg)
+
     def test_a_lapsed_closure_source_is_unknown_with_no_drive_time(self):
-        for source, build in SCENARIOS.items():
-            with self.subTest(source=source):
+        for feed, (source, build) in SCENARIOS.items():
+            with self.subTest(feed=feed):
                 sc = build(self)
                 before, after = sc["lapse"] - timedelta(seconds=1), sc["lapse"] + timedelta(seconds=1)
                 # Only this source lapses in the window: every other closure source is still current.
@@ -107,9 +176,7 @@ class ClosureSourceTableTests(_Steps):
                 for r in lapsed:
                     self.assertIn(r["state"], ("unknown", "stale"), r["idx"])
                     self.assertFalse(r["closure_current"])
-                self.assertFalse(st["estimate"]["ok"])
-                self.assertIsNone(st["estimate"]["minutes"])
-                self.assertEqual(st["estimate"]["why"], estimate.WHY_CHECKING)
+                self._no_time(st, "after the lapse")
 
                 html = self.at(copy.deepcopy(sc["data"]), sc["meta"], after, sc["url"])
                 self.assertEqual(_banner_of(html)[2], "No estimate")
@@ -119,9 +186,49 @@ class ClosureSourceTableTests(_Steps):
                 self.assertIsNone(said["estimate_min"])
                 self.assertIn(estimate.SPOKEN_CHECKING, said["say"])
 
+    def _updated(self, sc, t, scope=None, unrelated=False):
+        data, meta = copy.deepcopy(sc["data"]), copy.deepcopy(sc["meta"])
+        if unrelated:
+            meta[sc["unrelated"]]["checked_at"] = t
+        ok = True if scope is None else sc["refresh"](data, meta, t, scope)
+        return ok, data, meta
+
+    def test_only_evidence_for_my_direction_brings_the_drive_time_back(self):
+        for feed, (source, build) in SCENARIOS.items():
+            with self.subTest(feed=feed):
+                sc = build(self)
+                t = sc["lapse"] + timedelta(seconds=30)
+                at = t + timedelta(seconds=1)
+
+                # expired closure → unrelated fresh update: still no drive time
+                _, data, meta = self._updated(sc, t, unrelated=True)
+                self._no_time(self._st(sc, at, data=data, meta=meta), "after an unrelated update")
+
+                # the direction-mismatch row
+                ok, data, meta = self._updated(sc, t, scope="other")
+                if ok:
+                    mine = self._st(sc, at, "fwd", data, meta)
+                    self._no_time(mine, "a report for the other direction only")
+                    self.assertTrue(any(r["closure_evidence"].get(source) == ["rev"] for r in mine["rows"]))
+                    rev = self._st(sc, at, "rev", data, meta)
+                    self.assertTrue(all(r["closure_sources"].get(source, True) for r in rev["rows"]),
+                                    "the other direction counts it")
+                else:
+                    # No direction on the source's reports: the lapse holds both directions...
+                    self._no_time(self._st(sc, at, "rev"), "the lapse covers the other direction too")
+                    # ...and its fresh read reopens both.
+                    _, data, meta = self._updated(sc, t, scope="none")
+                    self._a_time(self._st(sc, at, "rev", data, meta), "a read with no direction covers rev")
+
+                # an applicable reopening: my direction, or no direction
+                for scope in ("mine", "none"):
+                    ok, data, meta = self._updated(sc, t, scope=scope)
+                    if ok:
+                        self._a_time(self._st(sc, at, "fwd", data, meta), f"reopened ({scope})")
+
     def test_the_frozen_page_never_shows_a_number_after_a_closure_source_lapses(self):
-        for source, build in SCENARIOS.items():
-            with self.subTest(source=source):
+        for feed, (source, build) in SCENARIOS.items():
+            with self.subTest(feed=feed):
                 sc = build(self)
                 html = self.render(sc["data"], sc["meta"], sc["url"])
                 self.assertIn(_ms(sc["lapse"]), [at for at, _ in parse_steps(html)], "the lapse is a step")
