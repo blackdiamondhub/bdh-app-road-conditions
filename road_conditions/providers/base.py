@@ -250,6 +250,40 @@ def in_bbox(lon, lat, bbox):
     return bbox[0] <= lon <= bbox[2] and bbox[1] <= lat <= bbox[3]
 
 
+def line_in_bbox(pts, bbox):
+    """Whether a polyline of ``[lon, lat]`` points touches the bbox, including a
+    segment that crosses it with both ends outside (Liang–Barsky clip)."""
+    if bbox is None:
+        return True
+    if any(in_bbox(p[0], p[1], bbox) for p in pts):
+        return True
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+        dx, dy = x1 - x0, y1 - y0
+        t0, t1 = 0.0, 1.0
+        for p, q in ((-dx, x0 - bbox[0]), (dx, bbox[2] - x0), (-dy, y0 - bbox[1]), (dy, bbox[3] - y0)):
+            if p == 0:
+                if q < 0:
+                    break
+                continue
+            t = q / p
+            if p < 0:
+                t0 = max(t0, t)
+            else:
+                t1 = min(t1, t)
+            if t0 > t1:
+                break
+        else:
+            return True
+    return False
+
+
+def synthetic_id(raw):
+    """A stable id for a record the feed sent without one (never dropped for lacking it)."""
+    import hashlib
+    blob = json.dumps(raw, sort_keys=True, default=str).encode()
+    return "noid-" + hashlib.sha1(blob).hexdigest()[:12]
+
+
 def road_key(text):
     """The route number in a road name or ref: ``"Highway 5"``, ``"YH 5"``, ``"I-90"``, ``"090"``,
     ``"SR 26"``, ``"97C"`` → ``"5"``, ``"5"``, ``"90"``, ``"90"``, ``"26"``, ``"97C"``. None if none."""

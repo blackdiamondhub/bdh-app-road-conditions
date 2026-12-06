@@ -61,10 +61,42 @@ class Open511Tests(unittest.TestCase):
         with self.assertRaises(ProviderError):
             drivebc.parse_events([evs], None, NOW)
 
-    def test_many_unreadable_off_corridor_fails(self):
-        evs = [{"id": f"x{i}"} for i in range(5)] + self.body["events"][:20]
+    def test_a_record_that_is_not_an_object_fails_the_read(self):
         with self.assertRaises(ProviderError):
-            drivebc.parse_events([evs], None, NOW)
+            drivebc.parse_events([self.body["events"][:5] + ["junk"]], None, NOW)
+
+    def test_nothing_is_dropped_for_lacking_an_id_or_geometry(self):
+        # The class of bug: a record skipped for a missing field can be the closure.
+        evs = [dict(e) for e in self.body["events"][:20]]
+        noid = dict(evs[0])
+        noid.pop("id")
+        nogeo = dict(evs[1])
+        nogeo.pop("geography")
+        nogeo.pop("roads")
+        out = drivebc.parse_events([evs[2:] + [noid, nogeo]], None, NOW)["records"]
+        self.assertEqual(len(out), 20)
+        ids = {e["id"] for e in out}
+        self.assertTrue(any(i.startswith("drivebc:noid-") for i in ids))
+        kept = [e for e in out if e["geom"] is None]
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(kept[0]["roads"], [])
+
+    def test_missing_lane_state_is_flagged_not_open(self):
+        e = dict(self.body["events"][0])
+        e["roads"] = [{k: v for k, v in r.items() if k != "state"} for r in e["roads"]]
+        ev = drivebc.parse_events([[e]], None, NOW)["records"][0]
+        self.assertFalse(ev["closed"])
+        self.assertTrue(ev["state_missing"])
+        e["roads"] = [dict(r, state="SOMETHING_NEW") for r in e["roads"]]
+        self.assertTrue(drivebc.parse_events([[e]], None, NOW)["records"][0]["state_missing"])
+
+    def test_an_event_crossing_the_corridor_with_both_ends_outside_is_kept(self):
+        e = dict(self.body["events"][0])
+        e["geography"] = {"type": "LineString", "coordinates": [[-121.0, 49.0], [-119.0, 51.0]]}
+        bbox = (-120.2, 49.8, -119.8, 50.2)  # the line passes through it; no vertex inside
+        self.assertEqual(len(drivebc.parse_events([[e]], bbox, NOW)["records"]), 1)
+        e["geography"] = {"type": "LineString", "coordinates": [[-121.0, 49.0], [-121.0, 51.0]]}
+        self.assertEqual(drivebc.parse_events([[e]], bbox, NOW)["records"], [])
 
     def _fake(self, total, clamp=None, end="1008"):
         sample = self.body["events"][0]
@@ -72,6 +104,7 @@ class Open511Tests(unittest.TestCase):
 
         class FakeHttp:
             def fetch(self, key, url, params, ok=(200,)):
+                self.params = params
                 off, lim = params["offset"], clamp or params["limit"]
                 calls.append(off)
                 n = max(0, min(lim, total - off))
@@ -84,32 +117,46 @@ class Open511Tests(unittest.TestCase):
 
         return FakeHttp(), calls
 
-    def _ctx(self, http):
-        return type("C", (), {"http": http, "bbox": None, "now": NOW})()
+    def _ctx(self, http, bbox=None):
+        return type("C", (), {"http": http, "bbox": bbox, "now": NOW})()
 
-    def test_terminal_check_after_the_last_page(self):
+    def test_a_short_page_is_the_end(self):
         http, calls = self._fake(177)
-        out = drivebc.fetch_events(self._ctx(http))
-        self.assertEqual(calls, [0, 177])
+        out = drivebc.fetch_events(self._ctx(http, bbox=(-125, 45, -110, 55)))
+        self.assertEqual(calls, [0])
         self.assertEqual(len(out["records"]), 177)
+        # Open511 BC answers every bbox query with 500/1008, so the app never sends one.
+        self.assertNotIn("bbox", http.params)
 
-    def test_clamped_server_keeps_paging(self):
-        http, calls = self._fake(250, clamp=100)
+    def test_full_pages_keep_paging(self):
+        http, calls = self._fake(1100)
         out = drivebc.fetch_events(self._ctx(http))
-        self.assertEqual(calls, [0, 100, 200, 250])
-        self.assertEqual(len(out["records"]), 250)
+        self.assertEqual(calls, [0, 500, 1000])
+        self.assertEqual(len(out["records"]), 1100)
 
-    def test_empty_terminal_page_also_ends(self):
-        http, calls = self._fake(120, end="empty")
-        self.assertEqual(len(drivebc.fetch_events(self._ctx(http))["records"]), 120)
+    def test_full_page_then_empty_page_ends(self):
+        http, calls = self._fake(500, end="empty")
+        self.assertEqual(len(drivebc.fetch_events(self._ctx(http))["records"]), 500)
+        self.assertEqual(calls, [0, 500])
+
+    def test_1008_is_never_read_as_the_end(self):
+        # 1008 is Open511 BC's generic processing error (bbox queries get it too).
+        http, _ = self._fake(500, end="1008")
+        with self.assertRaises(ProviderError):
+            drivebc.fetch_events(self._ctx(http))
 
     def test_other_500_fails(self):
-        http, _ = self._fake(120, end="other500")
+        http, _ = self._fake(500, end="other500")
+        with self.assertRaises(ProviderError):
+            drivebc.fetch_events(self._ctx(http))
+
+    def test_an_empty_province_fails(self):
+        http, _ = self._fake(0)
         with self.assertRaises(ProviderError):
             drivebc.fetch_events(self._ctx(http))
 
     def test_page_cap(self):
-        http, _ = self._fake(10_000, clamp=100)
+        http, _ = self._fake(10_000)
         with self.assertRaises(ProviderError):
             drivebc.fetch_events(self._ctx(http))
 

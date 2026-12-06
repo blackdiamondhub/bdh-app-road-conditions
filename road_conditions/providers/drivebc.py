@@ -12,7 +12,8 @@ import time
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from .base import (ProviderError, feed, in_bbox, iso, number, parse_iso, parse_json, road_key)
+from .base import (ProviderError, feed, in_bbox, iso, line_in_bbox, number, parse_iso, parse_json, road_key,
+                   synthetic_id)
 
 PROVIDER = "drivebc"
 CREDIT = "DriveBC (Open Government Licence – British Columbia)"
@@ -37,25 +38,31 @@ BC_ZONE = "America/Vancouver"
 
 @feed("drivebc.events", PROVIDER, "DriveBC road reports", interval_s=300, stale_s=30 * 60)
 def fetch_events(ctx):
+    """Every active BC event, filtered to the corridor here.
+
+    Open511 BC answers any ``bbox=`` query, and any offset at or past the end,
+    with the same HTTP 500 / ``error_code`` 1008 (probed 2026-12-05), so neither
+    can be used: the app asks for the whole province (~300 events, one page)
+    and a page shorter than the limit is the end. Every 500, including 1008
+    after a full page, fails the read; the daily feed check confirms the server
+    still honours the page limit.
+    """
     params = {"format": "json", "status": "ACTIVE", "limit": PAGE_LIMIT}
-    if ctx.bbox:
-        params["bbox"] = ",".join(f"{v:.4f}" for v in ctx.bbox)
     pages = []
     offset = 0
-    for i in range(MAX_PAGES + 1):  # MAX_PAGES pages plus the terminal check
+    for i in range(MAX_PAGES):
         if i and getattr(ctx, "page_delay", 0):
             time.sleep(ctx.page_delay)
         status, raw = ctx.http.fetch("drivebc.events", OPEN511, {**params, "offset": offset}, ok=(200, 500))
         if status == 500:
-            if offset and _past_end(raw):
-                return parse_events(pages, ctx.bbox, ctx.now)
-            raise ProviderError("drivebc.events", "HTTP 500")
+            raise ProviderError("drivebc.events", "HTTP 500" + (" (1008)" if _is_1008(raw) else ""))
         events = read_page(parse_json("drivebc.events", raw), offset)
-        if not events:
-            # The terminal check: a request at offset = total received came back empty.
-            return parse_events(pages, ctx.bbox, ctx.now)
+        if not events and not offset:
+            raise ProviderError("drivebc.events", "no active events anywhere in BC")
         pages.append(events)
         offset += len(events)
+        if len(events) < PAGE_LIMIT:
+            return parse_events(pages, ctx.bbox, ctx.now)
     raise ProviderError("drivebc.events", f"no end after {MAX_PAGES} pages")
 
 
@@ -87,12 +94,8 @@ def prose_start_check(raw_events):
     return checked, wrong
 
 
-def _past_end(raw):
-    """Open511 BC answers an offset past the last event with HTTP 500 and ``error_code`` 1008.
-
-    Only that exact answer counts as the end of the list (checked live
-    2026-12-05); any other 500 fails the read.
-    """
+def _is_1008(raw):
+    """Open511 BC's generic "Error processing OP5 event data" (bbox queries, offsets past the end)."""
     try:
         body = parse_json("drivebc.events", raw)
     except ProviderError:
@@ -114,24 +117,28 @@ def read_page(body, offset):
 
 
 def parse_events(pages, bbox, now):
-    """Normalised events from complete pages; any repeated id fails the read."""
-    seen, out, skipped = set(), [], 0
+    """Normalised events from complete pages. Nothing is dropped silently.
+
+    - A record that isn't an object, or a repeated id, fails the read.
+    - A record without an id gets a synthetic one.
+    - A record without usable geometry is kept with ``geom`` None; matching
+      reports it as *unplaced* when it may be on the trip's roads, which makes
+      the banner Unknown.
+    - A record on the corridor that is missing a critical field fails the read.
+    - A record whose lane state is missing or unrecognised is kept with
+      ``state_missing`` (it counts as Caution, never as open road).
+    """
+    seen, out = set(), []
     for page in pages:
         for raw in page:
-            if not isinstance(raw, dict) or not raw.get("id"):
-                skipped += 1
-                continue
-            if raw["id"] in seen:
+            if not isinstance(raw, dict):
+                raise ProviderError("drivebc.events", "event is not an object")
+            rid = raw.get("id") or synthetic_id(raw)
+            if rid in seen:
                 raise ProviderError("drivebc.events", "repeated page")
-            seen.add(raw["id"])
-            ev = open511_event(raw, now)
-            if ev is None:
-                skipped += 1
-                continue
+            seen.add(rid)
+            ev = open511_event({**raw, "id": rid}, now)
             geom = ev["geom"]
-            if geom is None and ev.get("broken"):
-                skipped += 1
-                continue
             if geom is not None and bbox and not _geom_in_bbox(geom, bbox):
                 continue
             if geom is not None and ev.get("broken"):
@@ -139,16 +146,16 @@ def parse_events(pages, bbox, now):
                 raise ProviderError("drivebc.events", f"unreadable event on the corridor ({ev['broken']})")
             ev.pop("broken", None)
             out.append(ev)
-    total = sum(len(p) for p in pages)
-    if total and skipped > total * 0.1:
-        raise ProviderError("drivebc.events", f"{skipped} of {total} events unreadable")
     return {"records": out}
 
 
 def _geom_in_bbox(geom, bbox):
     pts = geom["coordinates"] if geom["type"] == "LineString" else [geom["coordinates"]]
-    return any(in_bbox(p[0], p[1], bbox) for p in pts)
+    return line_in_bbox(pts, bbox)
 
+
+# Open511 lane states that aren't a closure. Anything else (or none) is "state_missing".
+_LANE_STATES = {"ALL_LANES_OPEN", "SOME_LANES_CLOSED", "SINGLE_LANE_ALTERNATING", "ONE_LANE_OPEN"}
 
 _DIRS = {"N": "N", "S": "S", "E": "E", "W": "W", "BOTH": "B", "NORTHBOUND": "N", "SOUTHBOUND": "S",
          "EASTBOUND": "E", "WESTBOUND": "W"}
@@ -169,16 +176,20 @@ def open511_event(raw, now):
     if not isinstance(schedule, dict):
         broken = broken or "schedule"
         schedule = {}
-    roads, directions, closed = [], set(), False
+    roads, directions, closed, state_missing = [], set(), False, False
     for r in roads_raw:
         if not isinstance(r, dict):
+            broken = broken or "roads"
             continue
         key = road_key(r.get("name"))
         if key:
             roads.append(key)
         directions.add(_DIRS.get(str(r.get("direction") or "").upper(), "?"))
-        if str(r.get("state") or "").upper() == "CLOSED":
+        lane_state = str(r.get("state") or "").upper()
+        if lane_state == "CLOSED":
             closed = True
+        elif lane_state not in _LANE_STATES:
+            state_missing = True
     direction = directions.pop() if len(directions) == 1 else "B"
     zone = NAIVE_INTERVAL_ZONE
     if raw.get("timezone"):
@@ -197,6 +208,7 @@ def open511_event(raw, now):
         "subtypes": subtypes,
         "severity": severity if severity in ("MINOR", "MODERATE", "MAJOR") else "UNKNOWN",
         "closed": closed,
+        "state_missing": state_missing and not closed,
         "roads": sorted(set(roads)),
         "direction": direction,
         "geom": geom,

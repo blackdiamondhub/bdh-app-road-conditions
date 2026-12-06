@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from .base import ProviderError, f_to_c, feed, in_bbox, iso, ms_date, number, road_key
+from .base import ProviderError, f_to_c, feed, in_bbox, iso, line_in_bbox, ms_date, number, road_key, synthetic_id
 
 PROVIDER = "wsdot"
 CREDIT = "WSDOT"
@@ -59,18 +59,25 @@ def fetch_alerts(ctx):
 
 
 def parse_alerts(body, bbox):
-    out, bad = [], 0
+    """WSDOT alerts. Like the Open511 parser, nothing is dropped silently: a
+    non-object fails the read, a missing AlertID gets a synthetic id, and an
+    alert without coordinates is kept unplaced (Unknown if it's on the trip's roads)."""
+    out = []
     for a in body:
-        if not isinstance(a, dict) or a.get("AlertID") is None:
-            bad += 1
-            continue
+        if not isinstance(a, dict):
+            raise ProviderError("wsdot.alerts", "alert is not an object")
+        aid = a.get("AlertID")
+        if aid is None or str(aid).strip() == "":
+            aid = synthetic_id(a)
         start, end = a.get("StartRoadwayLocation") or {}, a.get("EndRoadwayLocation") or {}
+        if not isinstance(start, dict) or not isinstance(end, dict):
+            raise ProviderError("wsdot.alerts", "roadway location is not an object")
         pts = []
         for loc in (start, end):
             lat, lon = number(loc.get("Latitude")), number(loc.get("Longitude"))
             if lat and lon and abs(lat) > 1 and abs(lon) > 1:
                 pts.append([lon, lat])
-        if pts and bbox and not any(in_bbox(p[0], p[1], bbox) for p in pts):
+        if pts and bbox and not line_in_bbox(pts, bbox):
             continue
         cat = str(a.get("EventCategory") or "")
         prio = str(a.get("Priority") or "")
@@ -85,7 +92,7 @@ def parse_alerts(body, bbox):
         info = cat in ("Road Report", "Pass Report", "Rest Area")
         closed = not info and (cat in ("Closure", "Pass Closure") or bool(_CLOSED_ALL.search(head)))
         out.append({
-            "id": f"wsdot:{a['AlertID']}",
+            "id": f"wsdot:{aid}",
             "provider": PROVIDER,
             "source": "WSDOT",
             "event_type": cat,
@@ -107,8 +114,6 @@ def parse_alerts(body, bbox):
             "surface": _surface(head) if cat == "Road Report" else None,
             "text": text[:1200],
         })
-    if body and bad > len(body) * 0.1:
-        raise ProviderError("wsdot.alerts", f"{bad} of {len(body)} alerts unreadable")
     return {"records": out}
 
 

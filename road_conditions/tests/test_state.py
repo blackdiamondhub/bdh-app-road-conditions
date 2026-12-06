@@ -262,6 +262,70 @@ class FreshnessTests(unittest.TestCase):
         self.assertTrue(all(r["expires_at"] for r in st["rows"]))
 
 
+class ParserToVerdictTests(unittest.TestCase):
+    """Raw feed record → parser → snapshot → match → verdict. A record the parser
+    can't fully read must never leave the trip Open."""
+
+    CLOSURE = "RIDE-109453"  # the Coquihalla slippery-sections report, on the route
+
+    def _run(self, mutate, wsdot=False):
+        from road_conditions.providers import drivebc
+
+        raw = H.load("open511_events.json")["events"]
+        target = next(e for e in raw if e["id"].endswith(self.CLOSURE))
+        mutate(target)
+        data, meta, _ = V.build("open")
+        data["drivebc.events"] = drivebc.parse_events([raw], None, NOW)
+        return run(H.sumas, data, meta)
+
+    def test_baseline_is_open(self):
+        self.assertEqual(self._run(lambda e: None)["state"], "open")
+
+    def test_closure_without_an_id_still_closes(self):
+        def m(e):
+            e.pop("id")
+            for r in e["roads"]:
+                r["state"] = "CLOSED"
+        self.assertEqual(self._run(m)["state"], "closed")
+
+    def test_closure_without_geometry_or_roads_is_unknown(self):
+        def m(e):
+            e.pop("geography")
+            e.pop("roads")
+            for k in ("severity",):
+                e[k] = "MAJOR"
+        st = self._run(m)
+        self.assertEqual(st["state"], "unknown")
+        self.assertIn("couldn’t be placed", st["reason"])
+
+    def test_closure_without_geometry_on_a_trip_road_is_unknown(self):
+        def m(e):
+            e.pop("geography")
+            for r in e["roads"]:
+                r["state"] = "CLOSED"
+        self.assertEqual(self._run(m)["state"], "unknown")
+
+    def test_missing_lane_state_is_caution_not_open(self):
+        def m(e):
+            for r in e["roads"]:
+                r.pop("state", None)
+        self.assertEqual(self._run(m)["state"], "caution")
+
+    def test_wsdot_alert_without_id_or_coordinates_is_never_open(self):
+        from road_conditions.providers import wsdot
+
+        raw = H.load("wsdot_alerts.json")
+        closure = {"EventCategory": "Closure", "Priority": "Highest",
+                   "HeadlineDescription": "I-90 is closed in both directions.",
+                   "StartRoadwayLocation": {"RoadName": "090", "Direction": "Both"},
+                   "EndRoadwayLocation": {"RoadName": "090"}}
+        data, meta, _ = V.build("open")
+        self.assertNotEqual(run(H.pullman, data, meta, fmt=WA)["state"], "unknown")
+        data["wsdot.alerts"] = wsdot.parse_alerts(raw + [closure], None)
+        st = run(H.pullman, data, meta, fmt=WA)
+        self.assertEqual(st["state"], "unknown")
+
+
 class BorderTests(unittest.TestCase):
     def test_into_and_order(self):
         fwd, rev = variant("open"), variant("open", direction="rev")
