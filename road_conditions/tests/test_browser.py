@@ -145,6 +145,22 @@ class BrowserTests(StaticLiveServerTestCase):
                          self.live_server_url + reverse("road_conditions_index") + "cam/no-such-camera")
         self.until(lambda drv: drv.find_elements("css selector", ".rc-thumb.rc-noimg"), "the image-unavailable state")
 
+    def test_failed_camera_images_say_unavailable_everywhere(self):
+        # Every camera fetch fails (e.g. the proxy is down): no frame may show a broken-image icon,
+        # including the pass card's eager image, which can fail before road.js is running.
+        with mock.patch("road_conditions.camproxy.image", return_value=None):
+            self.open_page()
+            self.driver.execute_script("document.querySelectorAll('.rc-thumb img').forEach(function (i) { i.loading = 'eager'; });")
+            self.until(lambda drv: drv.find_elements("css selector", ".rc-pass-img.rc-noimg"), "the pass card fallback")
+            self.until(lambda drv: drv.execute_script(
+                "return Array.prototype.every.call(document.querySelectorAll('.rc-thumb > img, .rc-pass-img > img'),"
+                " function (i) { return !i.complete || i.naturalWidth > 0 || i.parentNode.classList.contains('rc-noimg'); });"),
+                "every failed camera image to show the fallback")
+            after = self.driver.execute_script(
+                "var e = document.querySelector('.rc-pass-img.rc-noimg'); return getComputedStyle(e, '::after').content;")
+            self.assertEqual(after, '"Image unavailable"')
+            self.shot("3-pass-unavailable")
+
     def test_verdict_expires_on_the_page_without_a_refresh(self):
         # The refresh is blocked (viewer open) and the fetch would fail anyway: the page must still
         # stop saying Open once its data passes the stale limit.

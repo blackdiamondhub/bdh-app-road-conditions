@@ -68,6 +68,18 @@ def opener(resp):
     return open_
 
 
+# These tests drive the direct path with fake openers; a proxy in the runner's env must not leak in.
+_env = mock.patch.dict("os.environ", {k: "" for k in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy")})
+
+
+def setUpModule():
+    _env.start()
+
+
+def tearDownModule():
+    _env.stop()
+
+
 GOOD = "https://www.drivebc.ca/images/123.jpg"
 PUBLIC = resolver("142.34.1.10")
 

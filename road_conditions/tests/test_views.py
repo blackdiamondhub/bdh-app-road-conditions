@@ -296,5 +296,26 @@ class StaticRuleTests(TestCase):
         self.assertRegex(css, r"\.rc-vw-pnav button \{[^}]*min-height: 56px")
         self.assertRegex(css, r"\.rc-seg-ctl a \{[^}]*min-height: 48px")
 
+    def test_every_camera_image_has_the_unavailable_fallback(self):
+        # Each <img> showing a proxied camera (src from /cam/) must sit in a frame road.js marks
+        # "Image unavailable" on error, or a failed image shows the browser's broken-image icon.
+        js = (STATIC / "road.js").read_text(encoding="utf-8")
+        frames = set(re.findall(r"\.(rc-[\w-]+)", re.search(r"CAM_FRAMES = '([^']+)'", js).group(1)))
+        swept = set(re.findall(r"\.(rc-[\w-]+) > img", re.search(r"function sweepImgs[\s\S]*?\n  \}", js).group(0)))
+        found = 0
+        for f in TEMPLATES.rglob("*.html"):
+            html = re.sub(r"\{%.*?%\}", " ", f.read_text(encoding="utf-8"))  # tags may hold ">"
+            for m in re.finditer(r"<img\b[^>]*\bsrc=\"\{\{[^}]*\.src \}\}\"", html):
+                found += 1
+                parent = re.findall(r"<(?:button|div|a|span)\b[^>]*class=\"([^\"]+)\"[^>]*>(?:(?!</?(?:button|div|a|span)\b)[\s\S])*$",
+                                    html[:m.start()])
+                self.assertTrue(parent, f"{f.name}: camera <img> with no framing element")
+                cls = set(parent[-1].split())
+                self.assertTrue(cls & frames, f"{f.name}: camera <img> in {cls} has no 'Image unavailable' fallback")
+                self.assertTrue(cls & swept, f"{f.name}: camera <img> in {cls} isn't re-checked after load")
+            css = (STATIC / "road.css").read_text(encoding="utf-8")
+            self.assertIn(".rc-noimg::after", css)
+        self.assertGreaterEqual(found, 2)  # the thumbnails and the pass card
+
 
 del views  # imported for the patch targets' module load
