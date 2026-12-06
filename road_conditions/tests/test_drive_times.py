@@ -241,7 +241,8 @@ class RoundingTests(SimpleTestCase):
 # ── the estimate on hand-built states ──
 
 def _row(idx, state="open", lines=(), as_of=H.CAPTURED, **kw):
-    return dict({"idx": idx, "state": state, "lines": list(lines), "as_of": as_of}, **kw)
+    return dict({"idx": idx, "state": state, "lines": list(lines), "as_of": as_of,
+                 "closure_sources": {"events": True}, "closure_current": True}, **kw)
 
 
 def _line(ev, kind="caution", **kw):

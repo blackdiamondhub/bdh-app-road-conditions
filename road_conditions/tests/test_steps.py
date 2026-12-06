@@ -316,11 +316,15 @@ class BudgetPlanTests(_Steps):
         self.assertEqual(plan, [(self.t(0), False), (self.t(1), False), (self.t(2), True),
                                 (self.t(8), True), (self.t(9), True)])
 
-    def test_too_many_closure_times_hold_from_the_first_one_left_out(self):
+    def test_closure_times_over_the_limit_are_all_sent(self):
         times = [(self.t(i), True) for i in range(10)]
+        self.assertEqual(present.budget(times, 4), [(t, False) for t, _ in times])
+
+    def test_closure_times_over_the_limit_are_kept_and_others_held(self):
+        times = [(self.t(i), i < 6) for i in range(9)]
         plan = present.budget(times, 4)
-        self.assertEqual([t for t, _ in plan], [self.t(i) for i in range(4)])
-        self.assertEqual([h for _, h in plan], [False, False, False, True])
+        self.assertEqual([t for t, _ in plan], [self.t(i) for i in range(7)])
+        self.assertEqual([h for _, h in plan], [False] * 6 + [True])
 
 
 class BoundaryTests(_Steps):

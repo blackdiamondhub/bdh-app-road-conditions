@@ -142,10 +142,11 @@ class StepsInTheBrowserTests(BrowserBase):
     # ── the closure contract under expiry: safety at every step, parity where the page isn't held ──
 
     def run_frozen(self, data, meta):
-        """Open the page on ``data``, stop the hub answering, then walk every step (and a second
-        before each): the page is never less severe than the server and shows a number only when
-        the server shows that number; where the step budget didn't hold the page, it is the
-        server's render. Returns the browser banners seen, in order."""
+        """Open the page on ``data``, stop the hub answering, then walk every time the server's answer
+        can change (emitted as a step or not, and a second before each): a closure on the server is a
+        closure on the page and the other way round, and the page shows a number only when the
+        server shows that number; where the step budget didn't hold the page, it is the server's
+        render. Every closure time is a step. Returns the browser banners seen, in order."""
         from road_conditions import present
 
         d = self.driver
@@ -156,7 +157,9 @@ class StepsInTheBrowserTests(BrowserBase):
         store._match_cache.clear()
         with mock.patch("road_conditions.store.now_utc", return_value=NOW):
             st = store.trip_state(store.trips()[0], "fwd", NOW)
-        held = {int(t.timestamp() * 1000) for t, h in present.budget(store.change_times(st, NOW, kinds=True)) if h}
+        kinds = store.change_times(st, NOW, kinds=True)
+        ms = lambda t: int(t.timestamp() * 1000)  # noqa: E731
+        held = {ms(t) for t, h in present.budget(kinds) if h}
         cut = min(held) if held else None
         self.open_page()
         self.until(lambda drv: drv.execute_script("return !!window.rcMap"), "the map")
@@ -167,17 +170,22 @@ class StepsInTheBrowserTests(BrowserBase):
                          "window.rcPage.refresh();")
         ats = d.execute_script("return Array.prototype.map.call(document.querySelectorAll('#rc-body template.rc-step'),"
                                " function (t) { return +t.dataset.at; });")
-        self.assertLessEqual(len(ats), present.MAX_STEPS)
+        crit = {ms(t) for t, c in kinds if c}
+        self.assertLessEqual(crit, set(ats), "every closure time is a step")
+        self.assertLessEqual(len(ats), max(present.MAX_STEPS, len(crit) + 1))
+        every = set(ats) | {ms(t) for t, _ in kinds}
         seen = []
-        for at in sorted({a - 1000 for a in ats} | set(ats)):
-            if at <= int(NOW.timestamp() * 1000):
+        for at in sorted({a - 1000 for a in every} | every):
+            if at <= ms(NOW):
                 continue
             d.execute_script("window.rcExpire(arguments[0]);", at)
             got = d.execute_script(BROWSER_VIEW)
             want = self.server_at(datetime.fromtimestamp(at / 1000, timezone.utc))
             with self.subTest(at=at, got=got["banner"], want=want["banner"]):
-                if want["banner"][0] == "closed":
-                    self.assertEqual(got["banner"][0], "closed")
+                self.assertEqual(got["banner"][0] == "closed", want["banner"][0] == "closed",
+                                 "page and server agree on a closure")
+                for k, (cls, _) in got["rows"].items():
+                    self.assertEqual(cls == "closed", want["rows"].get(k, [None])[0] == "closed", k)
                 if (got["banner"][2] or "").startswith("About"):
                     self.assertEqual(got["banner"][2], want["banner"][2])
                 if cut is None or at < cut:
@@ -186,10 +194,8 @@ class StepsInTheBrowserTests(BrowserBase):
                     self.assertEqual(got["map"], want["map"])
                 else:
                     self.assertEqual(got["banner"][2], "No estimate", "held: no number")
-                    for k, (cls, _) in got["rows"].items():
-                        if want["rows"].get(k, [None])[0] == "closed":
-                            self.assertEqual(cls, "closed")
-            seen.append((at, got["banner"]))
+            if at in ats:
+                seen.append((at, got["banner"]))
         return seen, cut
 
     def test_a_closure_lost_to_staleness_stays_without_a_number_in_the_browser(self):
@@ -220,3 +226,22 @@ class StepsInTheBrowserTests(BrowserBase):
         ms = int(start.timestamp() * 1000)
         self.assertIn(ms, [at for at, _ in seen])
         self.assertEqual(dict(seen)[ms][::2], ["closed", "No estimate"])
+
+    def test_more_closure_changes_than_any_cap_all_reach_the_frozen_page(self):
+        # The reviewer's case, made denser: 40 short closures (80 starts and ends plus the feed
+        # lapse) where the old cap sent 64 and held the page Unknown past a known closure.
+        from road_conditions import present
+
+        data, meta, _ = V.build("open")
+        base = _event(V.build("closed")[0])
+        data["drivebc.events"]["records"] = [e for e in data["drivebc.events"]["records"] if e["id"] != CLOSURE]
+        for i in range(40):
+            ev = copy.deepcopy(base)
+            s = NOW + timedelta(seconds=2 + i * 6)
+            ev.update(id=f"drivebc:SHORT-{i}", intervals=[[s.isoformat(), (s + timedelta(seconds=3)).isoformat()]],
+                      alt_intervals=[])
+            data["drivebc.events"]["records"].append(ev)
+        seen, _ = self.run_frozen(data, meta)
+        closed = [at for at, b in seen if b[0] == "closed"]
+        self.assertEqual(len(closed), 40, "every closure reached the page")
+        self.assertGreater(len(seen), present.MAX_STEPS)

@@ -158,10 +158,11 @@ def for_trip(trip, route, sections, ev, now):
     if ev["state"] == "closed":
         out["why"] = WHY_CLOSED
         return out
-    # No number while any covered section's closure evidence isn't current (stale, down, or not
-    # read yet): a closure could be there unseen, and a closure lost only to staleness must not turn
-    # back into a drive time. Same function for the first render and every expiry step.
-    if any(r.get("stale") or r.get("down") or r["state"] == "checking" for r in ev["rows"]):
+    # No number while any section's closure evidence isn't current (state.CLOSURE_SOURCES: stale, down
+    # or not read yet): a closure could be there unseen, and a closure lost only to its evidence
+    # lapsing must not turn back into a drive time. One rule for every source; same function for the
+    # first render and every expiry step.
+    if any(not r["closure_current"] for r in ev["rows"]):
         out["why"] = WHY_CHECKING
         return out
 

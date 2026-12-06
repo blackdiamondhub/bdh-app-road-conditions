@@ -26,6 +26,16 @@ CHECKING_FOR = timedelta(seconds=60)
 # A source time this far ahead of the hub clock is accepted (clock skew); further is not fresh.
 FUTURE_SLACK = timedelta(minutes=5)
 
+# Every source that can say a section is closed, with how long its word lasts. One rule for all of
+# them: once a source's evidence lapses (stale, down or not read yet) the section is Unknown and the
+# trip has no drive time, until that source reports again. A new closure source is added here, and
+# the table test (tests/test_closure_sources.py) refuses to pass until it has a scenario for it.
+CLOSURE_SOURCES = {
+    "events": EVENTS_STALE,     # DriveBC/Open511 events, WSDOT highway alerts: the region's road reports
+    "wsdot_pass": PASS_STALE,   # a WSDOT mountain pass report (restrictions can say Closed)
+}
+CLOSURE_NOTE = "Checking for closures"
+
 WINTER_SURFACES = ("wet", "snow", "snowy", "slush", "slushy", "ice", "icy", "frost", "frosty")
 RANK = {"open": 0, "unknown": 1, "caution": 2, "closed": 3}
 LINE_RANK = {"closed": 3, "caution": 2, "info": 1}
@@ -130,15 +140,15 @@ def _section(sec, sections, m, feeds, direction, now, fmt, starting):
     row = {"idx": sec["idx"], "section": sec, "lines": [], "state": "open", "note": None, "as_of": None,
            "pass_state": None, "expires_at": None, "station_stale": None}
     if cfg is None:
-        row.update(state="nodata", note="No data for this section")
+        row.update(state="nodata", note="No data for this section", closure_sources={}, closure_current=True)
         return row
     ev_feed = feeds.get(cfg["events"]) or {}
     if cfg.get("needs_key") and not ev_feed.get("configured", True):
-        row.update(state="nodata", note=f"{cfg['provider']} not set up")
+        row.update(state="nodata", note=f"{cfg['provider']} not set up", closure_sources={}, closure_current=True)
         return row
     checked = ev_feed.get("checked_at")
     if checked is None and starting:
-        row.update(state="checking")
+        row.update(state="checking", closure_sources={"events": False}, closure_current=False)
         return row
     # Never read after the start-up minute: the provider covers this section but its road reports are down.
     # That is Unknown, not "No data": cameras, stations and the pass still show.
@@ -196,21 +206,32 @@ def _section(sec, sections, m, feeds, direction, now, fmt, starting):
     lines.sort(key=lambda ln: (ln["other"], -LINE_RANK[ln["kind"]],
                                ln["at"] if direction == "fwd" else -ln["at"]))
     row["lines"] = lines
+    # The one closure rule: every source that could close this section must be current, or the
+    # section is Unknown (a closure could be there unseen) and the trip has no drive time.
+    sources = {"events": not down and not stale}
+    if pass_state and pass_state["kind"] == "wsdot":
+        sources["wsdot_pass"] = bool(pass_state.get("live"))
+    row["closure_sources"] = sources
+    row["closure_current"] = all(sources.values())
     mine_kinds = {ln["kind"] for ln in lines if not ln["other"] and not ln.get("future") and not ln.get("stale")}
     if "closed" in mine_kinds:
         row["state"] = "closed"
-    elif "caution" in mine_kinds:
-        row["state"] = "caution"
     elif stale:
         row["state"] = "stale"
     elif down:
         row.update(state="unknown", note="Road reports unavailable")
+    elif not row["closure_current"]:
+        row.update(state="unknown", note=CLOSURE_NOTE)
+    elif "caution" in mine_kinds:
+        row["state"] = "caution"
     elif pass_state and not pass_state["fresh"]:
         row["state"] = "unknown"
     elif station_bad:
         row.update(state="unknown", note="Weather station not updating")
     row["stale"] = stale
-    if row["state"] in ("open", "caution", "closed"):
+    # A row that is Unknown for want of a closure source can still hold a current warning (a snowfall
+    # forecast) that sets the banner; that warning lapses too, so the row keeps its expiry.
+    if row["state"] in ("open", "caution", "closed") or mine_kinds & {"caution", "closed"}:
         row["expires_at"] = _earliest(*expires)
     return row
 
@@ -405,8 +426,8 @@ def change_times(sections, matched, feeds, borders, now, horizon=timedelta(hours
     nothing costs one re-evaluation. Both directions, every section.
 
     ``kinds``: ``[(time, closure)]`` instead, ``closure`` True for a time that can start or end a
-    closure verdict (a closure event's start or end, a road-report feed lapsing). The step budget
-    never drops those."""
+    closure verdict (a closure event's start or end, any :data:`CLOSURE_SOURCES` evidence lapsing or
+    arriving). The page always gets every one of those."""
     out, crit = set(), set()
 
     def add(t, closure=False):
@@ -435,7 +456,9 @@ def change_times(sections, matched, feeds, borders, now, horizon=timedelta(hours
                 add(parse_iso(s) if s else None, closed)
                 add(parse_iso(e) if e else None, closed)
         for rep in m.get("pass_reports") or []:
-            reading(rep.get("reported_at"), PASS_STALE)
+            # A WSDOT pass report is closure evidence (CLOSURE_SOURCES["wsdot_pass"]): its lapse and
+            # its arrival can start or end a closure verdict, so they are never budgeted away.
+            reading(rep.get("reported_at"), PASS_STALE, closure=True)
         for key in ("summit", "station"):
             if m.get(key):
                 reading(m[key].get("reported_at"), STATION_STALE)

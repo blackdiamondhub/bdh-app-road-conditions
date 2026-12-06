@@ -315,24 +315,24 @@ MAX_STEPS = 64
 
 
 def budget(times, limit=MAX_STEPS):
-    """Which change times the page gets, as ``[(time, held)]``, at most ``limit`` of them.
+    """Which change times the page gets, as ``[(time, held)]``.
 
-    ``times`` is ``[(time, closure)]`` (``state.change_times(kinds=True)``). Within budget: all of
-    them, none held. Over it: every closure time first (a closure start or end, a road-report feed
-    lapsing), then the earliest others; from the first time left out, every step is ``held``
-    (``store.state_at``: Unknown, no drive time, closures exact), so a skipped lapse can never leave
-    a verdict or a number on screen past its data."""
+    ``times`` is ``[(time, closure)]`` (``state.change_times(kinds=True)``). Every closure time (a
+    closure start or end, any closure source's evidence lapsing) is always sent, however many: they
+    are bounded by the events matched on the route within their freshness windows, and a closure the
+    page never learns of is the one thing it must not miss. ``limit`` caps only the other times:
+    they fill what room is left, earliest first, and from the first one left out every step is
+    ``held`` (``store.state_at``: Unknown, no drive time, closures exact), so a skipped lapse can
+    never leave a verdict or a number on screen past its data."""
     if len(times) <= limit:
         return [(t, False) for t, _ in times]
-    room = limit - 1                                  # one step for the hold itself
-    crit = [t for t, c in times if c]
-    keep = set(crit[:room])
-    for t, c in times:
-        if len(keep) >= room:
-            break
-        if not c:
-            keep.add(t)
-    cut = min(t for t, _ in times if t not in keep)
+    crit = {t for t, c in times if c}
+    room = max(limit - len(crit) - 1, 0)              # one step for the hold itself
+    others = [t for t, c in times if not c]
+    if len(others) <= room:                           # only closure times over the limit: send them all
+        return [(t, False) for t, _ in times]
+    keep = crit | set(others[:room])
+    cut = others[room]
     return [(t, t >= cut) for t in sorted(keep | {cut})]
 
 
