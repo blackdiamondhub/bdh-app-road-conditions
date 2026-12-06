@@ -55,6 +55,10 @@ def shots():
                 False, "expand"))
     out.append(("wall-day-live-camera", "sp", WALL, PAGE, {"variant": "live", "night": False}, False, False, "camera"))
     out.append(("phone-live-camera", "sp", PHONE, PAGE, {"variant": "live", "night": False}, False, False, "camera"))
+    # A camera whose still fails (the proxy answers 404): tile and viewer read "Image unavailable".
+    out.append(("wall-day-mi-noimg", "mi", WALL, PAGE, {"variant": "live", "night": False}, False, False, "noimg"))
+    out.append(("wall-day-mi-noimg-viewer", "mi", WALL, PAGE, {"variant": "live", "night": False}, False, False,
+                "noimg-viewer"))
     for hub in ("sp", "mi"):
         for size, tag in ((DESKS[1], "1440"), (PHONE, "phone")):
             out.append((f"settings-{tag}-{hub}", hub, size, SETTINGS, {"variant": "live"}, True, True, None))
@@ -106,10 +110,18 @@ async def signer(route):
     await route.continue_(headers=headers)
 
 
-async def open_page(browser, hub, size, path, admin):
+NOIMG = "wsdot:9592"
+
+
+async def no_image(route):
+    await route.fulfill(status=404, body="No image")
+
+
+async def open_page(browser, hub, size, path, admin, action=None):
     os.environ["RC_SHOOT_ADMIN"] = "1" if admin else "0"
     ctx = await browser.new_context(viewport={"width": size[0], "height": size[1]}, device_scale_factor=1)
     await ctx.route("**/*", signer)
+
     page = await ctx.new_page()
     errors = []
     page.on("pageerror", lambda x: errors.append(str(x)))
@@ -117,6 +129,16 @@ async def open_page(browser, hub, size, path, admin):
     page.on("dialog", lambda d: errors.append("native dialog: " + d.type))
     await page.goto(f"http://127.0.0.1:{PORTS[hub]}{path}")
     await page.wait_for_load_state("networkidle")
+    if action and action.startswith("noimg"):
+        # Fail the first visible camera (WSDOT 9592 when it is on the page): registered last, so it
+        # wins over the signer; the page then shows what a proxy 404 looks like.
+        global NOIMG
+        ids = await page.eval_on_selector_all(".rc-thumb[data-cam]:not(.rc-extra)", "els => els.map(e => e.dataset.cam)")
+        NOIMG = "wsdot:9592" if "wsdot:9592" in ids else ids[0]
+        await ctx.route(f"**/cam/{NOIMG}*", no_image)
+        await page.reload()
+        await page.wait_for_load_state("networkidle")
+        errors.clear()
     await page.wait_for_timeout(400)
     return ctx, page, errors
 
@@ -126,6 +148,9 @@ async def act(page, action):
         await page.click(".rc-seg .rc-what >> nth=2")
     elif action == "camera":
         await page.click(".rc-thumb[data-cam] >> nth=0")
+        await page.wait_for_timeout(1500)
+    elif action == "noimg-viewer":
+        await page.click(f'.rc-thumb[data-cam="{NOIMG}"]')
         await page.wait_for_timeout(1500)
     await page.wait_for_timeout(300)
 
@@ -141,7 +166,7 @@ async def run(out_dir, only):
             if only and name not in only:
                 continue
             write_control(hub, control)
-            ctx, page, errors = await open_page(browser, hub, size, path, admin)
+            ctx, page, errors = await open_page(browser, hub, size, path, admin, action)
             if action:
                 await act(page, action)
             problems = await page.evaluate(CHECK)
