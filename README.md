@@ -88,6 +88,8 @@ screenshots of the real app in the SDK runtime, live or on a fixture state.
 - Supercharger sites from [supercharge.info](https://supercharge.info/).
 - Place search by [Photon](https://photon.komoot.io/) and routes by [OSRM](https://project-osrm.org/),
   using data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors (ODbL).
+- Section boundary names from the bundled [GeoNames](https://www.geonames.org/) `cities1000` extract
+  (BC, WA, ID, OR), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 Not affiliated with any of these agencies or with Tesla. Always check official sources before you
 travel.

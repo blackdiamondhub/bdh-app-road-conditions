@@ -148,12 +148,15 @@ def _region_breaks(line):
 def build_sections(route, origin_name, dest_name, crossing=None, namer=None):
     """Auto-generated sections for an admin-made trip. ``crossing`` is a crossings.json entry or None.
 
-    ``namer(lat, lon)`` returns a place name for a cut point (Photon reverse
-    lookup in the app, a stub in tests) or None; without one, cuts are named
-    after the road joined or the distance.
+    ``namer(lat, lon)`` returns a place name for a cut point or None; it
+    defaults to the bundled GeoNames gazetteer (:func:`towns.name_at`), so every
+    interior boundary is a town ("Cle Elum") or "near <town>", never a road
+    number or a kilometre marker. Crossings and the BC/WA line keep their names.
 
     Raises ValueError("crossing") if the crossing isn't within 500 m of the route.
     """
+    if namer is None:
+        from .towns import name_at as namer
     line = line_of(route)
     spans = road_spans(route, line)
     runs = _road_runs(spans)
@@ -171,16 +174,17 @@ def build_sections(route, origin_name, dest_name, crossing=None, namer=None):
     points = sorted(cuts)
     pieces = [[a, b, cuts[a], cuts[b]] for a, b in zip(points, points[1:]) if b - a > 1]
     pieces = _merge_short(pieces, line)
-    pieces = _split_long(pieces)
-    if namer:
-        names = {}
-        for p in pieces:
-            for c, idx in ((p[0], 2), (p[1], 3)):
-                if 0 < c < line.length and not str(p[idx]).endswith(" crossing"):
-                    if c not in names:
-                        names[c] = namer(*line.point_at(c))
-                    if names[c]:
-                        p[idx] = names[c]
+    pieces = _split_long(pieces, line)
+    keep = {"BC/WA border", "End of coverage"}
+    names = {}
+    for p in pieces:
+        for c, idx in ((p[0], 2), (p[1], 3)):
+            if 0 < c < line.length and not str(p[idx]).endswith(" crossing") and p[idx] not in keep:
+                if c not in names:
+                    names[c] = namer(*line.point_at(c))
+                if names[c]:
+                    p[idx] = names[c]
+    pieces = _merge_same_names(pieces, line)
     return [_section(i, p, spans, line) for i, p in enumerate(pieces)]
 
 
@@ -196,14 +200,41 @@ def _merge_short(pieces, line):
     return out
 
 
-def _split_long(pieces):
+def _split_long(pieces, line=None):
+    """Split pieces over MAX_SECTION evenly; each interior cut slides up to a fifth
+    of a step to the point on the route closest to a town, so it gets a real name."""
+    from .towns import nearest
+
     out = []
     for a, b, fa, tb in pieces:
         n = max(1, math.ceil((b - a) / MAX_SECTION))
         step = (b - a) / n
+        cuts = [a]
+        for k in range(1, n):
+            c = a + k * step
+            if line is not None:
+                window = step / 5
+                cands = [c + d * 1000 for d in range(-int(window // 1000), int(window // 1000) + 1)]
+                c = min(cands, key=lambda x: (round(nearest(*line.point_at(x))[1] / 1000), abs(x - (a + k * step))))
+            cuts.append(c)
+        cuts.append(b)
         for k in range(n):
-            s, e = a + k * step, a + (k + 1) * step
+            s, e = cuts[k], cuts[k + 1]
             out.append([s, e, fa if k == 0 else f"km {round(s / 1000)}", tb if k == n - 1 else f"km {round(e / 1000)}"])
+    return out
+
+
+def _merge_same_names(pieces, line):
+    """A piece that starts and ends at the same town says nothing: fold it into a neighbour."""
+    out = []
+    for p in pieces:
+        if p[2] == p[3] and out and region_at(*line.point_at(p[0])) == region_at(*line.point_at(out[-1][0])):
+            out[-1][1], out[-1][3] = p[1], p[3]
+            continue
+        if out and out[-1][2] == out[-1][3] and region_at(*line.point_at(p[0])) == region_at(*line.point_at(out[-1][0])):
+            p = [out[-1][0], p[1], out[-1][2], p[3]]
+            out.pop()
+        out.append(list(p))
     return out
 
 

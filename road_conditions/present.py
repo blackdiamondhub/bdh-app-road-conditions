@@ -241,6 +241,8 @@ def footer(trip, fmt, now):
     if trip.crossing:
         parts.append("Border waits: CBP, CBSA")
     parts.append("Superchargers: supercharge.info")
+    if getattr(trip, "route_source", "bundled") != "bundled":
+        parts.append("Routes: OSRM, © OpenStreetMap contributors · Place names: GeoNames (CC BY 4.0)")
     return {"sources": " · ".join(parts), "zone": fmt.zone_note(now)}
 
 

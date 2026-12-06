@@ -1,4 +1,5 @@
 """Sections and feed matching on the real Sun Peaks–Sumas seed and the Mercer Island–Pullman route."""
+import re
 import unittest
 
 from road_conditions import geo, match, segments
@@ -123,3 +124,46 @@ class DirectionTests(unittest.TestCase):
         route = segments.route_from_osrm(H.load("osrm_pullman.json"))
         with self.assertRaises(ValueError):
             segments.build_sections(route, "A", "B", crossing={"lat": 49.00225, "lon": -122.2651})
+
+
+class SectionNamingTests(unittest.TestCase):
+    """Boundaries are towns or "near <town>", never a kilometre marker or a road number (UX 1)."""
+
+    BAD = re.compile(r"(?i)^(km|mi|mp|milepost)\s?\d|^(hwy|highway|sr|us|i|route|interstate)[- ]?\d+[a-z]?\b|^\d")
+
+    def _check(self, secs):
+        roads = {s["label"].lower() for s in secs}
+        for s in secs:
+            for end in (s["from"], s["to"]):
+                with self.subTest(end=end):
+                    self.assertFalse(self.BAD.search(end), end)
+                    self.assertNotIn(end.lower(), roads)
+            self.assertNotEqual(s["from"], s["to"])
+
+    def test_pullman(self):
+        _, secs, _ = H.pullman()
+        self._check(secs)
+        names = [secs[0]["from"]] + [s["to"] for s in secs]
+        self.assertEqual(names[0], "Mercer Island")
+        self.assertIn("Cle Elum", names)
+        self.assertIn("Colfax", names)
+        self.assertEqual(names[-1], "Pullman")
+
+    def test_seeded_sumas(self):
+        _, secs, _ = H.sumas()
+        self._check(secs)
+
+    def test_sumas_route_rebuilt_from_scratch(self):
+        seed = segments.seed()
+        secs = segments.build_sections(seed["route"], "Sun Peaks", "the US border")
+        self._check(secs)
+
+    def test_far_from_town_says_near(self):
+        from road_conditions import towns
+        self.assertEqual(towns.name_at(47.1954, -120.9393), "Cle Elum")
+        far = towns.name_at(48.6, -121.0)      # North Cascades, ~59 km from Darrington
+        self.assertTrue(far.startswith("near "), far)
+
+    def test_checker_catches_bad_names(self):
+        for bad in ("km 105", "Hwy 97C", "SR 26", "I-90", "mp 82"):
+            self.assertTrue(self.BAD.search(bad), bad)
