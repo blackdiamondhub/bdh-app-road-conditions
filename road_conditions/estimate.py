@@ -250,24 +250,28 @@ def headline(est):
     return f"About {T.duration(est['minutes'])}" if est["ok"] else "No estimate"
 
 
-def spoken(est, origin, dest):
-    """One sentence for Juniper, saying what is and isn't included."""
+SPOKEN_CLOSED = "There's no drive time until it reopens."
+SPOKEN_PART = {"border": "{d} at the border", "delay": "{d} of posted delays"}
+
+
+def spoken(est, border_said=False):
+    """The estimate as the last sentence of ``trip_summary`` (UX order: closures, cautions, pass,
+    border, estimate), saying what is and isn't included. ``est`` is ``live(...)`` output.
+    "" when the trip isn't timed: no sentence at all then. Whether reports are updating is said by
+    the opener, so it isn't repeated here; ``border_said``: a sentence before this one already says
+    the wait isn't known."""
     if not est["ok"]:
-        if est["why"] == WHY_CLOSED:
-            return "There's no drive-time estimate while the route is closed."
-        return "There's no drive-time estimate for this trip yet."
-    s = f"Driving from {origin} to {dest} takes about {T.duration_spoken(est['minutes'])}"
+        return SPOKEN_CLOSED if est["why"] == WHY_CLOSED else ""
+    s = f"About {T.duration_spoken(est['minutes'])} of driving"
     extra = [p for p in est["parts"] if p["kind"] != "drive"]
     if extra:
-        s += ", including " + " and ".join(f"{T.duration_spoken(p['min'])} of {p['label']}" for p in extra)
-    s += ", on typical traffic."
-    left = [n for n in est["notes"] if n in (NOTE_BORDER, NOTE_DELAYS)]
-    if NOTE_BORDER in left and NOTE_DELAYS in left:
-        s += " That doesn't include the border wait or possible delays."
-    elif NOTE_BORDER in left:
-        s += " That doesn't include the border wait, which isn't known right now."
-    elif NOTE_DELAYS in left:
-        s += " Delays are possible and aren't included."
-    if NOTE_STALE in est["notes"]:
-        s += " Road reports aren't updating."
-    return s
+        s = f"About {T.duration_spoken(est['minutes'])}, including " + " and ".join(
+            SPOKEN_PART[p["kind"]].format(d=T.duration_spoken(p["min"])) for p in extra)
+    border, delays = NOTE_BORDER in est["notes"], NOTE_DELAYS in est["notes"]
+    if border and delays:
+        s += ", not counting the border wait or possible delays"
+    elif border:
+        s += ", not counting the border wait" + ("" if border_said else ", which isn't known right now")
+    elif delays:
+        s += ", plus possible delays that aren't timed"
+    return s + "."

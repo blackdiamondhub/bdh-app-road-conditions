@@ -1,14 +1,15 @@
 """The spoken trip summary (UX voice rules).
 
-At most three sentences and about 35 words, in the order: closures in your
+At most three sentences and about 40 words, in the order: closures in your
 direction, then the pass, then at most one other caution, then the border
-wait. Temperatures in words, 12-hour times without a zone, place names
+wait, then the drive-time estimate. Temperatures in words, 12-hour times without a zone, place names
 only (no exits or km markers), and never agency free text.
 """
 from __future__ import annotations
 
 from datetime import timedelta
 
+from . import estimate as E
 from . import text as T
 from .providers.base import parse_iso
 
@@ -125,13 +126,43 @@ def _caution_phrase(rows, direction, skip_ids):
     return f"{cause} on {where} between {a} and {b}"
 
 
+MAX_WORDS = 40
+
+
+def _estimate(st, now, border_said):
+    """(sentence, minutes|None, includes the border wait) for the estimate as of ``now`` (lapsed waits
+    and delays dropped)."""
+    if not st.get("estimate") or st["state"] == "checking":
+        return "", None, False
+    est = E.live(st["estimate"], now)
+    if not est["ok"]:
+        return E.spoken(est), None, False
+    return E.spoken(est, border_said), est["minutes"], any(p["kind"] == "border" for p in est["parts"])
+
+
+def _fit(out, keep, last):
+    """At most three sentences and MAX_WORDS words: drop from the middle first, then the estimate's
+    "no drive time" line (the closure already says it), never the opener."""
+    out = [s for s in out if s]
+    while len(out) > 3 or (len(" ".join(out).split()) > MAX_WORDS and len(out) > 1):
+        drop = next((i for i in range(len(out) - 1, 0, -1) if out[i] not in keep), None)
+        if drop is None:
+            drop = next((i for i in range(len(out) - 1, 0, -1) if out[i] == last), len(out) - 1)
+        out.pop(drop)
+    return " ".join(out)
+
+
 def spoken(trip, st, fmt, now):
-    """The answer for ``trip_summary``: {"say", "state"}."""
+    """The answer for ``trip_summary``: {"say", "state", "estimate_min"}."""
     st = dict(st, _now=now)
     direction = st["direction"]
     dest = trip["dest"] if direction == "fwd" else trip["origin"]
     rows = st["rows"]
     border = _border_sentence(st.get("border"), fmt, now)
+    est_s, est_min, est_border = _estimate(st, now, border_said=bool(border))
+    if est_border and border and ", updated at " not in border:
+        border = None   # "…, including ten minutes at the border" says it; the pass keeps its place.
+        # An older report keeps its own sentence: when it was updated matters more than the pass.
 
     if st["state"] in ("unknown", "checking"):
         if st["state"] == "checking":
@@ -140,7 +171,8 @@ def spoken(trip, st, fmt, now):
             first = f"I don't have road reports for the way to {dest}."
         else:
             first = f"Road reports for the way to {dest} aren't updating, so I can't say if it's clear."
-        return {"say": " ".join(s for s in (first, border) if s), "state": st["state"]}
+        return {"say": _fit([first, border, est_s], {first, border, est_s}, est_s), "state": st["state"],
+                "estimate_min": est_min}
 
     sentences, used = [], set()
     gap_s = None
@@ -199,10 +231,7 @@ def spoken(trip, st, fmt, now):
         if border:
             out.append(border)
 
-    out = [s for s in out if s]
-    # Keep the opener, the "isn't reporting" note and the border; drop from the middle for three sentences.
-    keep = {out[0], border, gap_s}
-    while len(out) > 3:
-        drop = next((i for i in range(len(out) - 1, 0, -1) if out[i] not in keep), len(out) - 2)
-        out.pop(drop)
-    return {"say": " ".join(out), "state": st["state"]}
+    out = [s for s in out if s] + ([est_s] if est_s else [])
+    # Keep the opener, the "isn't reporting" note, the border and the estimate; drop from the middle.
+    keep = {out[0], border, gap_s, est_s}
+    return {"say": _fit(out, keep, est_s), "state": st["state"], "estimate_min": est_min}

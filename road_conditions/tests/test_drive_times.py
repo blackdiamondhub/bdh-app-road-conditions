@@ -381,11 +381,14 @@ class EstimateTests(SimpleTestCase):
 
     def test_spoken(self):
         e = self.est(self.ev(border={"waits": [_wait(None, fresh=False)]}))
-        s = E.spoken(e, "Sun Peaks", "the US border")
-        self.assertIn("about three hours and thirty minutes", s)
-        self.assertIn("doesn't include the border wait", s)
+        s = E.spoken(e)
+        self.assertEqual(s, "About three hours and thirty minutes of driving, not counting the border wait, "
+                            "which isn't known right now.")
         closed = self.est(self.ev(state="closed"))
-        self.assertIn("no drive-time estimate while the route is closed", E.spoken(closed, "a", "b"))
+        self.assertEqual(E.spoken(closed), E.SPOKEN_CLOSED)
+        untimed = self.est(self.ev(), route={k: v for k, v in self.route.items() if k != "durations"})
+        self.assertFalse(untimed["ok"])
+        self.assertEqual(E.spoken(untimed), "")
 
 
 # ── the one-try backfill ──

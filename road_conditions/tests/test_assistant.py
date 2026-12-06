@@ -7,7 +7,7 @@ from unittest import mock
 from bdh_sdk.tools import ToolError, ToolResult
 from django.test import TestCase
 
-from road_conditions import assistant, store
+from road_conditions import assistant, store, text
 from road_conditions.models import Trip
 
 from .helpers import CAPTURED
@@ -75,6 +75,9 @@ class ToolTests(TestCase):
         self.assertEqual(res.show, f"/?trip={t.pk}&dir=rev&view=compact")
         self.assertIsInstance(res.answer["say"], str)
         self.assertTrue(res.answer["say"])
+        # The seeded trip is timed, so the answer carries the estimate the page shows.
+        self.assertIsInstance(res.answer["estimate_min"], int)
+        self.assertIn(text.duration_spoken(res.answer["estimate_min"]), res.answer["say"])
 
     def test_waits_for_a_fresh_read_when_old(self, _loc):
         with mock.patch("road_conditions.worker.wait_for", return_value=True) as wait:
