@@ -48,6 +48,8 @@
     var img = viewer.querySelector('.rc-vw-img');
     img.src = c.dataset.src;
     img.alt = c.dataset.name + ' camera';
+    img.classList.toggle('rc-wsdot', c.dataset.provider === 'WSDOT');
+    img.parentNode.classList.remove('rc-noimg');
     viewer.querySelectorAll('[data-step]').forEach(function (b) {
       var n = b.dataset.step === '-1' ? prev : next;
       b.hidden = !n;
