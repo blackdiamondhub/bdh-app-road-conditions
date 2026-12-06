@@ -177,6 +177,8 @@ async def run(out_dir, only):
                 await page.set_viewport_size({"width": size[0], "height": max(size[1], tall)})
                 await page.wait_for_timeout(300)
             await page.screenshot(path=str(out_dir / f"{name}.png"))
+            if action and action.startswith("noimg"):   # the 404 is the point of these shots
+                errors = [e for e in errors if "404" not in e]
             problems += [f"error {e}" for e in errors]
             report["shots"][name] = problems
             bad += bool(problems)
