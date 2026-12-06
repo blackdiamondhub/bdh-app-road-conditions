@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bdh-app-road-conditions"
+version = "0.1.0b1"
+description = "BlackDiamondHub app: road conditions, cameras, passes, Superchargers and border waits for admin-managed trips"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "MIT"}
+dependencies = [
+    "bdh-sdk>=0.60,<1",
+    "requests>=2.31",
+    # Streams the 6.7 MB supercharge.info list instead of loading it (memory_mb=96).
+    "ijson>=3.2",
+]
+
+[project.urls]
+Source = "https://github.com/blackdiamondhub/bdh-app-road-conditions"
+
+[project.entry-points."blackdiamondhub.plugins"]
+road_conditions = "road_conditions.plugin:spec"
+
+[tool.setuptools.packages.find]
+include = ["road_conditions", "road_conditions.*"]
+
+[tool.setuptools.package-data]
+road_conditions = [
+    "templates/**/*",
+    "static/**/*",
+    "migrations/*.py",
+    "data/*",
+    "tests/fixtures/*",
+]

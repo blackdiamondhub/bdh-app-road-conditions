@@ -1,0 +1,218 @@
+[
+ {
+  "id": "drivebc:s0000853",
+  "kind": "hef",
+  "lat": 49.9,
+  "lon": -120.14,
+  "name": "Okanagan Connector - Merritt to Kelowna",
+  "pass_name": "Okanagan Connector"
+ },
+ {
+  "id": "drivebc:s0000868",
+  "kind": "hef",
+  "lat": 48.56,
+  "lon": -123.57,
+  "name": "Malahat Highway - Goldstream to Mill Bay",
+  "pass_name": "Malahat Highway"
+ },
+ {
+  "id": "drivebc:s0000867",
+  "kind": "hef",
+  "lat": 52.85,
+  "lon": -118.58,
+  "name": "Yellowhead Highway - Tête Jaune Cache to the Alberta Border",
+  "pass_name": "Yellowhead Highway"
+ },
+ {
+  "id": "drivebc:s0000849",
+  "kind": "hef",
+  "lat": 49.06,
+  "lon": -120.75,
+  "name": "Highway 3 - Hope to Princeton via Allison Pass",
+  "pass_name": "Highway 3"
+ },
+ {
+  "id": "drivebc:s0000847",
+  "kind": "hef",
+  "lat": 50.46,
+  "lon": -120.59,
+  "name": "Coquihalla Highway - Merritt to Kamloops",
+  "pass_name": "Coquihalla Highway"
+ },
+ {
+  "id": "drivebc:s0000856",
+  "kind": "hef",
+  "lat": 51.15,
+  "lon": -117.84,
+  "name": "Trans-Canada Highway - Eagle Pass to Rogers Pass",
+  "pass_name": "Trans-Canada Highway"
+ },
+ {
+  "id": "drivebc:s0000851",
+  "kind": "hef",
+  "lat": 51.33,
+  "lon": -121.39,
+  "name": "Highway 97 - Clinton to 100 Mile House via Begbie Summit",
+  "pass_name": "Highway 97"
+ },
+ {
+  "id": "drivebc:s0000854",
+  "kind": "hef",
+  "lat": 49.96,
+  "lon": -123.15,
+  "name": "Sea to Sky - Squamish to Whistler",
+  "pass_name": "Sea to Sky"
+ },
+ {
+  "id": "drivebc:s0000846",
+  "kind": "hef",
+  "lat": 49.63,
+  "lon": -121.02,
+  "name": "Coquihalla Highway - Hope to Merritt",
+  "pass_name": "Coquihalla Highway"
+ },
+ {
+  "id": "drivebc:s0000852",
+  "kind": "hef",
+  "lat": 55.51,
+  "lon": -122.55,
+  "name": "Highway 97 - Pine Pass",
+  "pass_name": "Highway 97"
+ },
+ {
+  "id": "drivebc:s0000850",
+  "kind": "hef",
+  "lat": 49.19,
+  "lon": -117.43,
+  "name": "Highway 3 - Paulson Summit to Kootenay Pass",
+  "pass_name": "Highway 3"
+ },
+ {
+  "id": "wsdot:pass:1",
+  "kind": "wsdot",
+  "lat": 47.335298205,
+  "lon": -120.581068216,
+  "name": "Blewett Pass US 97",
+  "pass_name": "Blewett Pass"
+ },
+ {
+  "id": "wsdot:pass:2",
+  "kind": "wsdot",
+  "lat": 46.865575,
+  "lon": -121.53611,
+  "name": "Cayuse Pass SR 123",
+  "pass_name": "Cayuse Pass"
+ },
+ {
+  "id": "wsdot:pass:3",
+  "kind": "wsdot",
+  "lat": 46.8717,
+  "lon": -121.515483,
+  "name": "Chinook Pass SR 410",
+  "pass_name": "Chinook Pass"
+ },
+ {
+  "id": "wsdot:pass:5",
+  "kind": "wsdot",
+  "lat": 47.073008417,
+  "lon": -121.577912874,
+  "name": "Crystal to Greenwater SR 410",
+  "pass_name": "Crystal to Greenwater"
+ },
+ {
+  "id": "wsdot:pass:15",
+  "kind": "wsdot",
+  "lat": 48.281757946,
+  "lon": -119.143406439,
+  "name": "Disautel Pass SR 155",
+  "pass_name": "Disautel Pass"
+ },
+ {
+  "id": "wsdot:pass:14",
+  "kind": "wsdot",
+  "lat": 48.387763059,
+  "lon": -119.889745723,
+  "name": "Loup Loup Pass SR 20",
+  "pass_name": "Loup Loup Pass"
+ },
+ {
+  "id": "wsdot:pass:13",
+  "kind": "wsdot",
+  "lat": 46.881665326,
+  "lon": -120.424877484,
+  "name": "Manastash Ridge I-82",
+  "pass_name": "Manastash Ridge"
+ },
+ {
+  "id": "wsdot:pass:6",
+  "kind": "wsdot",
+  "lat": 48.864609918,
+  "lon": -121.668538475,
+  "name": "Mt. Baker Hwy SR 542",
+  "pass_name": "Mt. Baker Hwy"
+ },
+ {
+  "id": "wsdot:pass:7",
+  "kind": "wsdot",
+  "lat": 48.503490448,
+  "lon": -120.711911906,
+  "name": "North Cascade Hwy SR 20",
+  "pass_name": "North Cascade Hwy"
+ },
+ {
+  "id": "wsdot:pass:8",
+  "kind": "wsdot",
+  "lat": 45.984722,
+  "lon": -120.653611,
+  "name": "Satus Pass US 97",
+  "pass_name": "Satus Pass"
+ },
+ {
+  "id": "wsdot:pass:9",
+  "kind": "wsdot",
+  "lat": 48.606667,
+  "lon": -118.48,
+  "name": "Sherman Pass SR 20",
+  "pass_name": "Sherman Pass"
+ },
+ {
+  "id": "wsdot:pass:11",
+  "kind": "wsdot",
+  "lat": 47.41,
+  "lon": -121.405833,
+  "name": "Snoqualmie Pass I-90",
+  "pass_name": "Snoqualmie Pass"
+ },
+ {
+  "id": "wsdot:pass:10",
+  "kind": "wsdot",
+  "lat": 47.745,
+  "lon": -121.093333,
+  "name": "Stevens Pass US 2",
+  "pass_name": "Stevens Pass"
+ },
+ {
+  "id": "wsdot:pass:17",
+  "kind": "wsdot",
+  "lat": 47.465743292,
+  "lon": -121.926995269,
+  "name": "Tiger Mountain SR18",
+  "pass_name": "Tiger Mountain SR18"
+ },
+ {
+  "id": "wsdot:pass:16",
+  "kind": "wsdot",
+  "lat": 48.726184869,
+  "lon": -118.959520117,
+  "name": "Wauconda Pass SR 20",
+  "pass_name": "Wauconda Pass"
+ },
+ {
+  "id": "wsdot:pass:12",
+  "kind": "wsdot",
+  "lat": 46.638333,
+  "lon": -121.39,
+  "name": "White Pass  US 12",
+  "pass_name": "White Pass"
+ }
+]

@@ -1,0 +1,130 @@
+{% extends 'hub_settings/_layout.html' %}
+{% load static %}
+{% block title %}Road Conditions · Settings{% endblock %}
+{% block extra_head %}{{ block.super }}<link rel="stylesheet" href="{% static 'road_conditions/settings.css' %}">{% endblock %}
+
+{% block section %}
+<div class="rcs" id="rcs"
+     data-search="{% url 'road_conditions_search' %}" data-preview="{% url 'road_conditions_preview' %}"
+     data-save="{% url 'road_conditions_save' %}" data-delete="{% url 'road_conditions_delete' %}"
+     data-wsdot="{% url 'road_conditions_wsdot' %}" data-home="{% url 'road_conditions_settings' %}">
+{% csrf_token %}
+<div class="hst-head">
+    <img class="rcs-ico" src="{% static 'road_conditions/hub/icon.svg' %}" alt="">
+    <div>
+        <h2>Road Conditions</h2>
+        <p>Trips on the Road Conditions page. Guests pick a trip and a direction; only admins add or change trips.</p>
+    </div>
+    {% if can_add and editing != "new" %}
+    <div class="act"><a class="hst-btn rcs-btn" href="?trip=new">+ Add trip</a></div>
+    {% endif %}
+</div>
+
+<div class="hst-note rcs-msg" id="rcs-msg" role="status" hidden></div>
+
+<section class="hst-card">
+    <h3>Trips</h3>
+    {% for t in trips %}
+    <a class="hst-row hst-link rcs-trip{% if t.sel %} sel{% endif %}" href="?trip={{ t.id }}"{% if t.sel %} aria-current="page"{% endif %}>
+        <span class="rcs-tico">{% include "road_conditions/_icon.html" with name="road" %}</span>
+        <span class="lbl">
+            <b><span class="rcs-name">{{ t.name }}</span>{% if t.shown_first %}<span class="rcs-pill">Shown first</span>{% endif %}{% if t.no_data %}<span class="rcs-pill warn">No road data</span>{% endif %}</b>
+            <small>{{ t.line }}</small>
+            {% if t.no_data %}<small class="amb">Washington sections show “No data for this section” until a WSDOT access code is added below.</small>{% endif %}
+        </span>
+        <span class="go" aria-hidden="true">›</span>
+    </a>
+    {% empty %}
+    <div class="hst-row"><span class="lbl"><small>No trips yet. Add one to show it on the Road Conditions page.</small></span></div>
+    {% endfor %}
+    {% if editing == "new" %}
+    <div class="hst-row rcs-trip sel"><span class="rcs-tico">{% include "road_conditions/_icon.html" with name="road" %}</span>
+        <span class="lbl"><b>New trip</b><small>Not saved yet</small></span></div>
+    {% endif %}
+</section>
+
+{% if editing %}
+{% if trip_json %}{{ trip_json|json_script:"rcs-trip-data" }}{% endif %}
+<form class="hst-card rcs-form" id="rcs-form" autocomplete="off" novalidate>
+    <h3>{% if editing == "new" %}New trip{% else %}Edit trip{% endif %}</h3>
+    <div class="hst-row">
+        <label class="lbl" for="rcs-name"><b>Name</b><small>Shown on the trip picker.</small></label>
+        <span class="ctl"><input class="hst-in rcs-in" id="rcs-name" name="name" maxlength="{{ name_max }}" value="{{ trip.name|default:'' }}" required></span>
+    </div>
+    <div class="hst-row rcs-place" data-end="origin">
+        <label class="lbl" for="rcs-origin"><b>From</b><small class="rcs-detail{% if trip %} okc{% endif %}" id="rcs-origin-detail">{% if trip %}{{ trip.origin_label }}{% else %}Pick a place from the list.{% endif %}</small></label>
+        <span class="ctl rcs-combo">
+            <input class="hst-in rcs-in" id="rcs-origin" type="text" role="combobox" aria-autocomplete="list"
+                   aria-expanded="false" aria-controls="rcs-origin-list" value="{{ trip.origin_label|default:'' }}" placeholder="Town or place">
+            <span class="rcs-sugg" id="rcs-origin-list" role="listbox" aria-label="Places" hidden></span>
+        </span>
+    </div>
+    <div class="hst-row rcs-place" data-end="dest">
+        <label class="lbl" for="rcs-dest"><b>To</b><small class="rcs-detail{% if trip %} okc{% endif %}" id="rcs-dest-detail">{% if trip %}{{ trip.dest_label }}{% else %}Pick a place from the list.{% endif %}</small></label>
+        <span class="ctl rcs-combo">
+            <input class="hst-in rcs-in" id="rcs-dest" type="text" role="combobox" aria-autocomplete="list"
+                   aria-expanded="false" aria-controls="rcs-dest-list" value="{{ trip.dest_label|default:'' }}" placeholder="Town or place">
+            <span class="rcs-sugg" id="rcs-dest-list" role="listbox" aria-label="Places" hidden></span>
+        </span>
+    </div>
+    <div class="hst-row">
+        <label class="lbl" for="rcs-crossing"><b>Border crossing</b><small>The trip has to start or end at the crossing; the page shows its wait. Only crossings with published waits are listed.</small></label>
+        <span class="ctl"><select class="hst-in rcs-in" id="rcs-crossing" name="crossing">
+            <option value="">None</option>
+            {% for c in crossings %}<option value="{{ c.id }}"{% if trip.crossing == c.id %} selected{% endif %}>{{ c.name }}</option>{% endfor %}
+        </select></span>
+    </div>
+    <div class="hst-row rcs-tog-row">
+        <label class="lbl" for="rcs-first"><b>Show this trip first</b><small>Guests see this trip when they open the page. The direction still follows the end nearer this hub.</small></label>
+        <span class="ctl"><span class="hst-tog"><input type="checkbox" id="rcs-first" name="shown_first"{% if trip.shown_first or editing == "new" and not trips %} checked{% endif %}><span></span></span></span>
+    </div>
+    <div class="hst-row">
+        <span class="lbl"><b>Route</b><small id="rcs-route-sum" aria-live="polite">{% if preview %}{{ preview.summary }}{% else %}Found when you pick both places. Sections, cameras and passes come from the route.{% endif %}</small></span>
+    </div>
+    <div class="rcs-secs" id="rcs-secs">
+        {% for s in preview.sections %}
+        <div class="rcs-sec"><span class="rd">{{ s.road }}</span><span class="wh">{{ s.what }}</span><span class="km">{{ s.dist }}</span><span class="pv{% if s.no_data %} no{% endif %}">{{ s.provider }}</span></div>
+        {% endfor %}
+    </div>
+    <div class="rcs-note amb" id="rcs-note"{% if not preview.note %} hidden{% endif %}>{{ preview.note|default:'' }}</div>
+    <div class="rcs-foot">
+        <button class="hst-btn rcs-btn" type="submit" id="rcs-save" disabled>{% if editing == "new" %}Add trip{% else %}Save{% endif %}</button>
+        <a class="hst-btn ghost rcs-btn" href="{% url 'road_conditions_settings' %}">Cancel</a>
+    </div>
+    {% if trip %}
+    <div class="rcs-rm">
+        <p>Removes the trip from the page and from Juniper. Other trips stay.</p>
+        <button type="button" class="bdh-hold rcs-hold" id="rcs-remove" data-bdh-hold data-hold-variant="compact"
+                data-hold-tone="danger" data-hold-pending="Removing"{% if only_one %} disabled{% endif %}>
+            <span class="lbl">{% if only_one %}The only trip can't be removed{% else %}Remove {{ trip.name }}{% endif %}</span>
+        </button>
+    </div>
+    {% endif %}
+</form>
+{% endif %}
+
+<section class="hst-card" id="rcs-sources">
+    <h3>Data sources</h3>
+    {% for s in sources %}
+    <div class="hst-row rcs-src" data-src="{{ s.key }}">
+        <span class="lbl"><b>{{ s.title }}</b><small>{{ s.about }}</small><small class="rcs-status {{ s.cls }}" id="rcs-status-{{ s.key }}">{{ s.status }}</small></span>
+        {% if s.key == "wsdot" %}
+        <span class="ctl rcs-code">
+            {% if have_code %}
+            <span class="rcs-saved" id="rcs-code-saved"><input class="hst-in rcs-in rcs-mask" value="Saved" readonly aria-label="WSDOT access code: saved" tabindex="-1">
+                <button class="hst-btn ghost rcs-btn" type="button" id="rcs-code-replace">Replace</button></span>
+            {% endif %}
+            <form class="rcs-code-form" id="rcs-code-form"{% if have_code %} hidden{% endif %}>
+                <input class="hst-in rcs-in" id="rcs-code" type="password" autocomplete="off" spellcheck="false"
+                       placeholder="Access code" aria-label="WSDOT access code" maxlength="100">
+                <button class="hst-btn rcs-btn" type="submit" id="rcs-code-save" disabled>Save code</button>
+            </form>
+        </span>
+        {% endif %}
+    </div>
+    {% endfor %}
+</section>
+<p class="rcs-credit">Place search by Photon, routes by OSRM. They see only what you type and the trip's end points. Routes © OpenStreetMap contributors (ODbL).</p>
+</div>
+<script src="{% static 'road_conditions/settings.js' %}"></script>
+{% endblock %}

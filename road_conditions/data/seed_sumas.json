@@ -1,0 +1,333 @@
+{
+ "name": "Sun Peaks ↔ Sumas border",
+ "origin": {
+  "name": "Sun Peaks",
+  "lat": 50.88369,
+  "lon": -119.88599
+ },
+ "dest": {
+  "name": "Sumas border",
+  "lat": 49.002,
+  "lon": -122.2649
+ },
+ "crossing": "sumas",
+ "route": {
+  "polyline": "afquHlfvzU?@Lv@^dCXdCvAzJDpA@RCbAGpG?nCDv@NrAx@jGj@|ETn@fBrFJZ~@`DdB~JbBzI~@dDjD|IfAbFRr@`@vAr@vAf@bAzC`F`BlFh@~CR|Al@pF^jDRjBN`BL~@BnBGdBWdCo@zEUnB?`AFt@N|@`@hA|B|Dd@dBP~@p@nDfA|Ej@bDVlDT~BJ~@D^ZfBNz@VhAjE`S^zBn@~BxCzFjDvLfAhFX`Ez@bDf@`B`AxF|AtLv@tErBpElC~IpBrLhAnKCjCSxF@jFIvFEbEQlC_CpL_BbCyC~GuDvDcAxAgHrKwGrJiDvDiGrJKVq@vAMZKdAFdAh@dA`Al@xA@hDw@hCOrR_CdACjB@z@@`A`@fBfAn@ZfAB~GcC`AyAn@{Cb@cBd@q@t@MbDl@d@DlAUv@_Al@eAfAa@|@N|AbBd@lAXnBPrEPhFDfADfDTlBZhADLFPv@nA`@^l@h@zChB`CbB|Ar@`C`@pEa@pDa@`CUxANxAn@nAjA~@jArChI`DnIJTnDdHbEpFpHzHjCjCvCxDhBrEv@rDp@tCxBdLlAlFx@nDtA`GrH|V~BhIv@zCd@vCPpFWvGYbCy@lCs@nC_C`G{@fDU~AKx@ElDHfCHbER`IHvOJtQFbO@nNJhFAbMHbMVjJhAbInBpG|DvMtCjJX~@`A`Db@vAnBnG`EzMjAvBf@l@|Az@pG`B|@p@r@z@~@dBb@tA`@~BLvBGdKGzAY|B_@lBCP_@vAg@lAILOXe@v@wDfEWXcAlByBdGgJtWkBbFUl@[z@iBbFs@zA_AnAeAz@gGxCyAtAs@jAi@pAUdAK`@U|BMdCy@xXMfBYfCABg@lCu@lCKVgA|CWt@wAbE}@lDUjBE|A?JGdNw@dWMzAStACHgCpKUrAO~@Y~Ba@fG]hC{@dFsGtYKb@c@vCIbBAlB?HFnBVnCd@rCVzAF\\DTb@nCZxBH|A@rAEnBWtDs@|Ge@xB}@zC_@lAg@vB_CxNm@tCUx@cBtGSt@WfAUv@If@W|A[rCOtBoApPMjBg@~FKpB?hBJdDTtGPrEHnC?B@rBGvCg@rGc@nB{@fCsArCgG`KMX_@v@iCxF_BpDgG|Nu@hCk@zCQ`Ao@tEObBC\\ErA@\\F`CpD|VHtAFbA@xBMzBWvBa@rBo@nBmAxCUn@aB~DGRMZo@nBSn@qEdQeBxGu@pEUrBMjC?^?`BNvC`@bFFbC?@EnBO~ASbAg@lAu@nAABcA`Ao@p@o@hAg@tAWnAOlBGfCBrD?HFlD@J`@dG`BxPlAjMBRpAdLPlBPvBNvD@fCIpCM~Bu@rF]jCe@nDQtD@vBFpCArBI`BARW|AyBjJQt@?B{@vHY`BI`@]zAm@zAaA`BuAxAe@h@o@fAc@jAuAhFM^GPUr@g@`Ao@jAU\\qAxAiGdE}@nAg@jAGPe@tBE^SlBGjDF~Fd@zd@TvIL`ET~El@tIfEx_@@RPvB?|BKbAIp@_@|Aq@xAgGtGyD`EqA~Bs@lCSrBA~BPpC^tBtAjDjEtIt@fBp@tBdAjEd@pC|@tH\\xBf@|B~@jCp@nCdBhJfA~Cv@zAbDhFlEdG`AhBp@pBb@~BdArFz@lDz@`CnAlDfErIp@hBb@fB\\|B`DfZN`EQpH[bDkDvSUnAOz@s@_@[O_Bg@aAAg@JULIHIL@VBPP`@j@rAl@fBb@zANp@XvAVnBXzAz@lETdA\\pAf@~Aj@zAr@xAl@bA`@l@b@n@r@t@dA|@jAx@`Bt@dAVhARt@JrALjLRjVPxCBrBGnBSfB_@|Bm@~@YbHoC|@[^OnF_ADA|@Kz@IdDObDBxCTvAThAPtCv@`DnA~E`CzBbBfEfEfBvBjCtDtCtExC|E~AfCb@r@fOtUlAnBrAhCxAbDbGzNv@lBnApBlAxArB|AfBr@hCd@dNrA~Df@tCXlBN|@HtSrBpAVfA^zAr@|AdA|@z@nAxAzRlZx@xAl@nAbA`CrDjKfDnJHVpAvDdBvE|@lBvAnCdA|AnDxDvC~BzBvAfDfBlBr@`Fj@dEXtBTnARdAVxAj@fB|@|@d@x@b@\\RpIfExXdO~OtIfBdAh@\\vBvAxDrCrG`FvCrB|BnAjDzAxMrExGvB~BbAjEvBvFrCzMjHlLpGdR~J`Bv@`DdArB^h@JbDPlm@fDjFXj@BrFZpLn@\\FhBT~Bp@hDxAfBlA~AlAlIpG|BbBt@h@pBhAVJjCdAjCd@fCRhERvBJ|\\zAF?vTbArENhQr@rCHbCG|Da@~Bg@zFcBrMaEdA]jGeBt@Wr@UfIoCrDkAfFaB~C_A~EsAnDkAdA[vDmAvE{ApC}@xFeBxDmApA_@XKdA[xDmArJ}C~CkAvGoBh\\gKrCy@`AWt@Yf@OrAe@pC_Ax@[n@YbAg@lAo@|@q@t@m@~AsAr@u@n@w@hAcBV_@NWb@u@dAuBz@mBz@uBfDiJrF{NfFiNfEsM~Qcm@h@{Ah@yAn@}AdBaDx@iAz@_ApAmA|@s@j@_@h@UBALIPGl@Ub@Qh@Mn@Ml@It@I|@EhA?dAF|@JdARvAd@lAh@tHjE~A|@lH`Ej@\\t@b@d@V@@tC|At@`@h@ZtCxAtAr@bAl@`Ar@v@n@t@t@t@bAx@tAb@z@`AfCnBvFpBdH`AlDf@vAbAvBz@xAd@v@j@t@rAdBrCjDx@jA|@tAt@rAr@zAr@fBl@dBh@fBh@jBd@lBb@pBb@xB\\tBZtBTtBVbCNfBNtBJtBFrBFhCBvCBbU?BB`P?f@@`C?vB@fC?~BA~BA|BAjCEnCMdIIdFO|He@pYE|CAtA?tA@jB@|AHhDLrCHbChAnWLvAJjAPjA^dBX`AZbA|@nCr@jC|CfJj@rAf@dAl@bAl@|@r@x@p@p@`At@dAh@bDxAnB|@bAh@x@l@t@z@p@|@b@v@b@z@h@tB|@xGvBvSn@bFp@dFt@xFRtBLvAFdA@d@Br@@x@@x@AdAAjAE~@GtAEh@I`AMhASpAEZKj@S|@Ib@[hA_A~CUt@]dAwA|ESl@[hAI`@_@bBQ`A[fBQlAa@bDWdC]tCg@vD_@jBc@dBy@|B{@fBiAfBiBvBmApAaCnCw@`Aq@jAe@~@_@~@m@dBs@bDk@pCk@rDk@`Es@|EkChRiBbMiClQoIlf@uBxMyAzKkA|OWbH?lHTl]T`L?`D@pDEpE_@pPMzEaBpq@[lLAlEARHnFNpFNbDXxC\\rD^pCXvBZ~BbAvEt@rCnThn@ba@vfAl@~Ax@xBhKxX|F`KxG|GvI~E|HxAnH`@~Tq@bSaCpRwEnNcFxLaHdIiG~FoGvHaLDKv@kA`E{EpHgHtHmE`DyArFyA~Co@xFUdIL~Fl@rkArSxo@bLnI`@nGm@zEqAdFiCvFuE|`AigAdDoCbEsBrQ_HrDyBvDaDbGkJt@aBlJwSpDoFtCsCdFaDlGkB~QgDdKoBfGo@jEC`Hb@rE~@lBp@~DvAjGxDxTtQbZnVfKtLhHjNpQvh@pHpTdF|KpCzEtFrH~DbE|FnEzGrDrRbGtJzCfz@rWbYzIfMlGfn@vd@x^~XxE`G|EjJdEjNxCxQ~Jrq@lC`_@~C`g@xF`}@jG`bAhCba@x@rL\\`Dr@lEbAjEvCpJ`C|Ed[vg@rF`JhHnLve@bw@nNjUhKrOfI|HrIjF|JbD|JtAtl@JdI`@nEt@dAXv@Td@Nr@Vn@Vr@^v@^lAn@tE|C|FfF`FtFxZtd@pNpPp`@jb@hNdOhRnQ|UtNtMzGtR`GfLhBbSnB|oCvItSp@t[dAfF\\`DRv_@nGlSvCzGXrJS`kAuElMv@r]jI|PnEvI|BhG`B|I~BdOvDp\\nIlq@`QjHjBfEdAhGxAjJ~BxX~GxFrA`MrDbGz@rFIhFcAzFoCpRwOxImE`J}C`GcAfGq@hSsAvXsB`RsAbTuBzAIdCQ~@KnAQn@St@SvAe@n@[rAs@d@]r@g@~BaB`@e@z@_A`D_D|E{F~ByCrHmGzCyAlDu@TGjBQ`CUzB@zFt@xDvAxEvChNxMbC~@z@b@r@VbAb@~@VtAPtARbG\\xFgAtBg@jDy@rCo@rAQtAUbCUhAMrAKlCIxBIdD?n@?xBJ|BJdAF`BPjBTpBZzM~BzIp@hIOt@GtAIbD]pAUbASzHgBvD{@nAY|@Mj@Gt@In@Ah@Cv@?z@Bz@@`AJtALrAVz@P|@X~Aj@v@\\t@b@lAr@lAz@`BlA~@|@`A~@x@dAn@x@|@tAx@tAjAzBl@nA`A|Bj@fBh@`B~HtUv@zBx@jB~AhDvBjDlA`BdBtBfAhAv@l@f@f@d@^v@h@hCzArB|@jA`@rBh@xA\\jARfAJdBHrHXvBPxBTzB\\vB`@lBf@~A`@tAd@xBv@bBv@rAp@fB`AvBtA|BbBdCvBzBhBrCtCpCrCrB`CtEtF~HfKjGpJlM`WxEbLhC`JbCpKfCjSd@bEXzA\\dBb@vBrCpIv@~Av@~AVb@jApBpB~BxBvB~BfBfC~@tCx@dMtAtDb@zGvBfJlG~EpFnBjDnCnGpApDrHfXdCvElGdIvDpChXtRlC|BpBlCtCjHjFrRdB|E`ChEtCtChNnGxBnAbBrBhC`FbD~FpDjGdEhEbEdCfGjCtFpClLfJtOpLrDfCfJrH`LbJdFtFzHfLpN~WlMvVfH|MjBvDrC~D~DxEpDlCjDdBhGvBxHnBbF|BbBdA|@x@`@`@d@f@j@x@b@h@d@r@Zd@n@hAz@|Ar@hB`@lAbB|FvGxUpEnOzE~Or@pBl@vA\\z@Vf@Vh@^l@Zh@d@p@T^b@j@`@f@d@d@TVd@d@h@b@h@`@n@d@`@Vr@`@l@Zv@^j@Rl@Nv@Jh@JhARn@D~@Bh@Bp@Az@El@Ex@KlASxA_@n@Sx@Yr@]xA{@|AgAnAcApJcI~CgCvPkNhEqDnU{RbBoApA{@nAm@jB{@p@S`AYj@O`AOf@Iv@Iv@En@ElAClJKlYPtHK|CBhA?bAHhBVhDx@zCx@bAf@pAv@z@n@fCrBvAvAxAxArAjBfA~A~@~Az@dBt@`BnDbKzF|PzCdJ~G|ShCvI`BdFnAdGpKle@xFbWlFjV`CzHjCfH|BlEfC`EvDrFxGtGvF|DlEvBrElB~G|AvK`CbNbDlFzAzElB~JjFlHlE`FxD|DlDjEjE`EzE`E|EhD~EbBpCrDnFlBxCvA|AbBxAjBpAhCt@lCHzBHfGR`CTpBr@nBhA~BtC~BrDzFjKz@`BhArBpA|BtExFnD`EbGtG~AdBpA`AjAp@r@XhAZ|@Nx@LbDVhEPpCXxDVjHj@~BRlF\\hCR~ANlBR~@Pv@\\|A~@pA~@jAhAl@x@|@~At@zAb@dA^lAZnAn@dDTpBPbCHjB@pCIvDgCbw@WpIKnDA|BAdCDjC?RF~BFvA@PPlCPlBLlALhAnBjN^nCh@`EXzCLhBPxCJrDZnOHbCJxAJvAF`AR`BXtB`@fCd@xBVz@`FnPZnAZpA\\fB\\lBrAvIZzAVpAVfA\\dAVr@Xp@^x@p@tAj@v@\\`@`@f@`@b@^^f@^^Vj@Xl@X|EhBvFzAjEzC`C|CxPp[lJxOnFhHbL~OjOnRvKtOlGlItE|D`ClA~DbAbKhCvDhBfCpB|B|BfC`DtBjD~DxIhE|KhAxCtAtClBjC~ChD`FnDpGlEzJvGjC|BpBjB`CjDxDxFdFtHvDlElCdCtBtAlAl@zBx@bBj@xCn@jC\\dFRpFSbEy@bCs@xCqAvJsGzOoLbPmLvHqF|E{BlHuChHmB|Bc@fEq@dEa@jFSnHEtKn@xCTpNpBvK~BnGzAdKdCrGxArDhAdDvAzEhCpB|@bMnFzAb@`BVnDN`B@zK_@|LCbEW~AS`B_@`CeAtCkBjBmB~AuBbAqB~EuLzAcDnAsBfAsAhB{AbAo@bAa@nAYhAOnBAlBRnC^tFz@jDn@zCZfD?pEOhEa@pFg@|AOzGk@bGc@vFa@~BQjDStBY|AWdBe@lDkAbJaEbJkEvAk@pA_@xBa@~AK|B@xCZbBXp@Px@XbAj@lAt@~ApAvAtA|@nAj@p@bCpE`EdJf@hAvBzExAjDtCxGrB|ElBlEjBvDlAbCt@nAbBjChBfC`ApApAtAzAlA|BjBdB`AhAf@|Al@rBt@~C|@jMrDvDhAfEfA`Ch@dB\\rAF~A@vBQzA_@tAa@rBm@|NgF`GoBnBq@xBi@v@K|@KjBKhBFdBJ~AX~A^`Bj@zAv@tBfAzAhAxAvAxAdBnAfBxAvBbAhBt@zAlLdWzA~Cz@hBv@vAdAfBjA|AdAlAbAfApAfA~BvA`ChA~DtBvHnDlHxDjFlC~BbAtAj@|Ad@~A\\`BHvA@rB@zDE~ACfA@hCFbBTjBp@dBfAdBzAtA~A~H`K|@z@p@p@xAhA|A|@fBl@pAVvBPpLXhDVlBZ|AZ~Ad@dB|@~AdA|AjAhMdJrWvSdSfOnCvBfLpJfBfBvAtARTrAtA~ClDfDfEzBbDtB`DrBjDlBfDnB~DlBtDhBdEf@hAxAtD|BlGvBvFtApDfArC|@nBnAvBdAfBrAjBvAbBnAlAzAtAbBhAzA`AhBv@zAj@jBl@lCn@xCd@xCf@vDz@lBr@zAn@xAz@~A~AzAzAfSj[d]bi@hDvFjKrStBxDjA`BvA`BlArA~ArAtA`AfBbArAt@bBj@nBh@lHxAjBf@jBl@hBfAv@l@dAx@vBrBtGxGbMpMtI|IjFnFlAhAp@z@hAlBfA~BtGvQlA|BhArBpAhBfA|AvAxAvCdCh@ZzAz@`Bz@~Aj@`Bb@bBZfBTtBNpWrA|ZnAfGIfBAnBA~CAvJOn^MfIBfB?rBPpBN~AT~B`@jI~@pBNpBHfFL|Q\\nB@nBElBMjBSrBe@bBa@lD_AfGuAdBKlBLjBf@fBt@~A|@`BrApDtDvAbB|ArA~AnAdBhAfBp@hB`@lBBhBClBYhBk@zAu@lB}@fMqHdPkI`Bw@fB}@lBi@hBg@bDe@vAOtBS~ADvB^~Al@`B|@fHzEzAl@rBl@bBJfDDfXJnBHdKBl@@jBBdBJpBP~B\\rFt@tNtBdGn@pBJzDL~B?tBO`C[tKgAjQyAtOcBlBQvAUlBUfB[tBa@hAc@fBw@~AkA`Aq@hAaAn@m@hDkDpD_EjAmANOrB_CfEcEvBsBj@i@tB_B`BgAt@a@z@g@bCkAJGnAa@dBa@bB]`Ba@hBc@`HcBxCm@`QoDtHqAfBShBC~AHtAJxBl@pAj@|A|@fAr@jSjRdMpLnBrBnAfBfAdB`AnBrApCzArDjBnE~LtZ~@fCt@`C\\lA\\pAdDjNxEdVpEpU~@fEdAzE`B`FrCjIfFxMnDdItB`E|BxDnC~DfDhEhE|EpJ~KlYr\\vClDtBpChCbEfBbDhArCxA|DrPjh@pClH|A|CpBzDdBlCjAjBrBdDhBrCzBzDtAhDtB`GfCjIxDzLbBxEp@`B|AlD`AhBh@dArErIpFhKfAzB|@dB`A~BrAtDj@nBd@dBj@fCnAbHRvBZnCTzCTpDDvCF|CDzDGvCE|BO`DYdEq@vGk@rDo@fDADqAdGuBdJeApEaAdEo@|Ci@jCKx@QnAO~AQ~AQbCIrCGbE?pCB|ABdBBvBB~BF~CHjEFhG@rFBdD?|AAtA@tDKtFS|D]fHe@pEa@rDm@rDe@tCy@xDu@dD}@~Cu@zB}@vCcA|CkAjDo@dCm@zCUpBS`CMjC?vCVrG\\`E|@jId@tEXjE\\rENxDRdFR|IFnBJ~CJxCJxCTpCXdEfAzPl@rIv@zDVlAz@xCn@lBfAzBbAjBp@dAn@lAfBfBjCxA~Bv@bBZpCVbIdAhB\\vAb@`Bl@|A~@zAfAtAdArCxCzBbDvBtClDdF~DnFlE`G`ErFbEzF~CdEpBlCvC~DfAfBzBzDHJrCbEnCbDpC|C~CtCxAdAvAr@xAd@~AZvAP~BN~GClMn@r@B~B\\fCz@jB`ArA`AbB|ArFdGnAhAlAz@~BfAz@VdErA|An@|@^hCzA|FbFv@l@zCxB|B`A~@XxC|@fCz@pBfA~A~@bBbA`B`Ar@`@~BbAhCn@~Ex@~D|@pAd@tChApHtCzAb@dBb@dBf@bD|@|Bt@jDzAh@XbB`A`BhAvAdAdB|AtEtEzA|Ah@h@`BdBfCvBvCrBnCzAdDdB~IlEjBx@dBp@`Bd@nBd@xCf@jEd@fGj@nH|@dCh@fBj@|Ad@H@dBf@`Bd@dB\\lBXlBFjBAzAK~@Mn@K`Bc@fBw@r@]f@W~AaAzHgHxBeBjCmArBq@hBk@lBu@~Aq@zAaAtHkFvJ_HrBgAtAc@tB]v@BtDNfB^bD~@tKbDnH|BnErAdBx@zA|@lBvArLvLzAfBhAfB`AtBx@~APZz@zBr@bClAjFt@rGh@bJ?vB?|CKlDUpEmApMc@tFk@~Ge@rFUxEIrEEvEDbFNdGZzFRpCh@bFz@fGn@pEd@lEPzC@tBCxCUtHM`DIbD?tCNxCVbC\\vBb@hCb@`BhAlCzAnCvAbBdPlQnBxAtAl@vBl@vBXpCD`DLdDPpARbA^jAf@vA`A|FlEzBzAnBrAfBdAfBt@lAd@n@Pn@HbAHxALnIn@`BHbCRrFd@hAHxGf@xIf@nCLfCP|@AjA?d@AhAAlAEjBCfBIhEM`BEtAAtBBvAL`@Dz@L|AXxA`@rAl@rAf@fB`A|CfBr\\dSvA|@dAt@fAz@dAz@vAtA`BpBlAtA~@lAzAzBV^n@|@bA`B~@xAjApBx@`Bv@fB~@jBhB`EbCfFXl@jAjClB~DjB|DvCzG~EfKlEvIx@lBDH~FlN`@zAl@lB\\zAd@tB`@bCb@dD`@xDbBdRl@fGp@xHTnCVdDNbDDdCEpFCjJ@tCJlDPlDb@dDn@fEj@pCZnAl@lBVt@fAdCz@hB^p@r@vAdDpFlD~GhAdB`AjAhAr@xAx@lBj@tAJhAH`GPvAPdA\\|@h@hAh@pAlAfCfCnA~@fAh@pA^dAVxAJ~CBlKX|ALnBd@z@ZzAv@`Ap@zApAlBfB|ArAvBbBbFtE|ArApB|AfBfAxAz@fBn@zB^tBJdCL~HRzIPrAFpA@~AEdBElAEnCUfBWtAY|@ObCu@lCo@pHgBvBm@x@Q^Ih@Kr@Gj@C`@@rBJvBVrBf@vBz@pA|@fCdB|HpFzCrBdAj@dBx@nBh@~BDbBMrAOfCc@xGeArDe@xBQdCBhABx@@`B?|BAtE?hDCjD@`G@xC?zABhAFv@N|Aj@dAp@|@z@`BlBt@|At@zB\\~AFTLl@VvAVjBDfBE|DMxQEdFA|C?~AArISnTEtEEhGFbEXlGl@tEbD~Qh@jDTxBJrDGfFQpBYpBa@|AqAfD}BlG{@jDq@xFOpFDpEd@`Fj@hDp@~DfBhMb@`CTbARz@Vt@Tt@d@fAh@z@|@jAbAhAr@t@v@h@|@h@~@f@r@T~@Tx@D|@Dv@?x@I~Bg@`A]`Am@t@i@f@a@d@a@j@q@d@u@Xe@d@iAh@sA|B{GtB_HpA_EpAyDl@oAb@_AlAgBtBcBrBcAxAYZE\\AVCTAVAv@CT?TAR?T@H?J@RBNBNDRDVHTJ`@RPJNJTNTNPPRPRRRVRTRVPVPXj@bA`@z@`@hA^~@V~@XhAVzAHl@Fp@Db@Db@Dr@Bt@@`@@d@?fA?d@@d@CjB?hAAz@At@Av@Cr@ChACv@Ct@Cv@Ct@Et@Er@Cl@Ef@Ez@Gx@IvAKtA]dEGz@IdAKvAEl@El@IbBU|DMvBS`DU`Ds@`Gm@rFa@xCg@xC}EnTq@zC}@lE_@jBWfBS|BMdCEjCU~TO`JIjBKdCOdBaBpO_BdLw@~EMl@g@`CY|@k@|Ak@~AkD~Iw@|B{@lCi@|Bc@xBG\\}@hFo@|DYlBeAvGw@fFq@bEMv@O|@SvBEr@G~@EzAErA?dA?z@@lBTfER|Cf@nGdAfJPjC`@hMDvBMbDYzCq@lEiD~Pq@fDk@zCUlB[jCMlBKbBElAGlCAhE?hD@hEB|FDdDBr@Bp@Dp@Dl@Bj@Dd@Fz@Fx@Hv@Ft@D^D^Ff@BZDZJr@Jl@Jl@Z~AH`@H`@J^H^J^J`@J\\J\\Z|@\\fAN`@Tn@Th@HRHTLXLXNZXl@z@bBt@pAp@hAhItLpCnElBhDz@hB`@bAj@xARl@VdAVvAN|@N|@JdAJvAJfCJfChBft@RbH\\nJNnGFlFDvE@dJFbDH~IRh\\N|WtHdkA~Fj~@VhETzDR|DL`EA`CItBc@~EgAdFiB|EsI~SqAtFw@bGEfFNbEjDfw@Zl`@{@l\\CtF^jIxC~]bAdZv@jXh@fHhAnHnDzNvPld@bApCjAfD~DbLp@nBdEzIvDxFh@v@hMvRhHxKhLxPn]tg@bClDpXx`@b_@bj@|\\xd@`D`Evy@niAz@hApM~PtDvDtInGfGpE|JhHtAhAtAvAnGpIt@`Az@hApPxTrGfJnG`JtA`Dl@xAl@lBFRr@fCp@|CvAhI|@hEhAnDfBjDlBfCnL|LdCjC|@hA|AlBpBnDbBnDrAdEjA`EnCxMrBtIfArD|BpEpDrDtCrAlA^tAVfCRn@?b@@rA?hF?xEp@dC|@`ErCbFpCxE|@fP\\zCJbDv@lCpApBtAdJtIlDhDpCvA`Cz@`C^jIKjHDvIj@~BCpAKpDy@zBOvBA~BLpB`@dC|@xDtBvEnDnOtLlDbC|C|@bBLtDa@~NuF|DuApDi@fFa@jBOfWqBdEG|AZnCfAfAt@~DxD~DbDxBn@xCt@`AHlGd@xCj@hTrKlVpLx@f@tK`GlExB~BhAdBz@zDnBtHfE|GfFjIdIvB~DjAjEd@fCh@rEj@fFlA`KdC~JjEpK`HzJhQvQ`ExE`BdCtArDtJr_@bCbJpBhFvTzc@hDrG`EbJpN`\\hBtDnDvFlOdSzFrIlFfJxG`O~DhKhUvr@rJn\\|J`\\fTfr@vChG|CjEnHzHpB`DlAnDrDhPvB|FfCbEfOtQhClEzTdf@rOl[xApEl@jEZnFI~D[fEe@xDo@jFShEAlEJfEXnEh@dDp@zCxAlE`HjPnEbLjCdHfB~GjAnF|@vGh@lGTrEPhHKfbAg@jbFm@dvF?jC?|W@hBHtERhDVtCjBjM~[btBrApIrAjItA`Jx@jFdGn_@~CjSzE|YvCrQRxARzANjALxAJrANdCDn@DbADdAB~A@tA@tB?~@?`BGnMMzS]df@_AplBAx@EjKSb^Wpc@I~d@LjDVdDXxC\\bC^vB~BvLj@nC\\`C\\pCVhCvTjhDnCh`@pGly@v@dH`@lCh@`C`@xA^dAl@`BfAvBVb@h@|@pPvVfA~AtYzb@hAbB`AbBpAhCrAhDpAlDf@bBdAbEhJra@tC`M~AnGd@~Aj@xA~AxCb@l@b@t@h@j@lAjA`Av@nBzA`WbQbD~Bxj@f`@bDzBpXzRhPbMhVvP~S|NjBtArCpBjGpEzCzC~CbErCvFn@rAvjB~nDnFfKhDtGjIzOfWpf@pClFvF|KdArBhB~DtBlFxC`JdKlZd@tAbRfi@fz@taCtNna@nYty@~BjH~ApFpAvEz@|Dr@bEh@lDh@vDXjC\\lDXzCV|C`@lEZ`FXdFRbFT~J?\\FdED|D?p\\CzM@hMJtFFlFFvF?vF@zH@zDMlEArCM`AUpAUdAg@xAYr@Yj@iCnFKZMd@Gb@Ef@?t@D~@@DLxBH`A@J@LDh@LEfBo@XILEbCs@`AY|@]bAYhBe@DANCRCnCe@nBUn@UL?~AGrCAp@?t@AdB@fBAb@?V?\\?D?fCAbD?~@AZ?`CAn@AB?N?Z?D?Z?vC?~D?bB?~GArDAjD?j@A`B?~@A^?^?^@f@?lB?bEAhC?TAdD?rB?zI?B?vH?dBAfF?dDCNAvAC\\?`@A^AP?D?h@A`@?vAAzAAT@f@R^`@Vf@Zd@FDn@VH@JBJ@J?TCLAtBSFADABCDADGBGBE@GJs@?CBADEHCH?TAX?H?@?H?N?@?B@@?DBFDFB?[@WJK?e@?MG?GCC?OBKBOCM@I@",
+  "distance": 343973,
+  "steps": [
+   {
+    "start": 0.0,
+    "length": 299.9,
+    "ref": "",
+    "name": "Creekside Way"
+   },
+   {
+    "start": 299.9,
+    "length": 9006,
+    "ref": "",
+    "name": "Sun Peaks Road"
+   },
+   {
+    "start": 9305.9,
+    "length": 22756.5,
+    "ref": "",
+    "name": "Heffley-Louis Creek Road"
+   },
+   {
+    "start": 32062.4,
+    "length": 1293.8,
+    "ref": "",
+    "name": "Tod Mountain Road"
+   },
+   {
+    "start": 33356.2,
+    "length": 189.2,
+    "ref": "",
+    "name": "Old Highway 5"
+   },
+   {
+    "start": 33545.4,
+    "length": 247.3,
+    "ref": "",
+    "name": ""
+   },
+   {
+    "start": 33792.7,
+    "length": 17040.7,
+    "ref": "YH 5",
+    "name": "Yellowhead Highway"
+   },
+   {
+    "start": 50833.4,
+    "length": 6060,
+    "ref": "YH 5",
+    "name": "Highway 5"
+   },
+   {
+    "start": 56893.4,
+    "length": 986.1,
+    "ref": "YH 5",
+    "name": "Yellowhead Highway"
+   },
+   {
+    "start": 57879.5,
+    "length": 11065.6,
+    "ref": "TCH 1; BC 5; BC 97",
+    "name": "Trans-Canada Highway"
+   },
+   {
+    "start": 68945.1,
+    "length": 186688.5,
+    "ref": "BC 5",
+    "name": "Coquihalla Highway"
+   },
+   {
+    "start": 255633.6,
+    "length": 5959.2,
+    "ref": "CN 3",
+    "name": "Crowsnest Highway"
+   },
+   {
+    "start": 261592.8,
+    "length": 77900.9,
+    "ref": "TCH 1",
+    "name": "Trans-Canada Highway"
+   },
+   {
+    "start": 339493.7,
+    "length": 601.1,
+    "ref": "",
+    "name": ""
+   },
+   {
+    "start": 340094.8,
+    "length": 1530.4,
+    "ref": "BC 11",
+    "name": "Sumas Way"
+   },
+   {
+    "start": 341625.2,
+    "length": 1978.8,
+    "ref": "BC 11",
+    "name": "Sumas Way"
+   },
+   {
+    "start": 343604.0,
+    "length": 273.2,
+    "ref": "",
+    "name": "NEXUS ONLY"
+   },
+   {
+    "start": 343877.2,
+    "length": 19.4,
+    "ref": "",
+    "name": ""
+   },
+   {
+    "start": 343896.6,
+    "length": 7.8,
+    "ref": "",
+    "name": ""
+   },
+   {
+    "start": 343904.4,
+    "length": 19,
+    "ref": "",
+    "name": ""
+   },
+   {
+    "start": 343923.4,
+    "length": 4.2,
+    "ref": "SR 9",
+    "name": "Cherry Street"
+   },
+   {
+    "start": 343927.6,
+    "length": 22.6,
+    "ref": "",
+    "name": ""
+   },
+   {
+    "start": 343950.2,
+    "length": 22.6,
+    "ref": "",
+    "name": ""
+   }
+  ]
+ },
+ "sections": [
+  {
+   "idx": 0,
+   "start": 0.0,
+   "end": 33741.5,
+   "label": "Sun Peaks Rd",
+   "where": "Sun Peaks Rd",
+   "road": null,
+   "from": "Sun Peaks",
+   "to": "Heffley Creek",
+   "region": "BC",
+   "spans": [
+    [
+     0.0,
+     299.4,
+     []
+    ],
+    [
+     299.4,
+     9291.8,
+     []
+    ],
+    [
+     9291.8,
+     32013.8,
+     []
+    ],
+    [
+     32013.8,
+     33741.5,
+     []
+    ]
+   ],
+   "pass": null
+  },
+  {
+   "idx": 1,
+   "start": 33741.5,
+   "end": 68840.7,
+   "label": "Hwy 5",
+   "where": "Hwy 5",
+   "road": "5",
+   "from": "Heffley Creek",
+   "to": "Kamloops",
+   "region": "BC",
+   "spans": [
+    [
+     33741.5,
+     57791.8,
+     [
+      "5"
+     ]
+    ],
+    [
+     57791.8,
+     68840.7,
+     [
+      "1",
+      "5",
+      "97"
+     ]
+    ]
+   ],
+   "pass": null
+  },
+  {
+   "idx": 2,
+   "start": 68840.7,
+   "end": 142379.7,
+   "label": "Hwy 5 Coquihalla",
+   "where": "the Coquihalla",
+   "road": "5",
+   "from": "Kamloops",
+   "to": "Merritt",
+   "region": "BC",
+   "spans": [
+    [
+     68840.7,
+     142379.7,
+     [
+      "5"
+     ]
+    ]
+   ],
+   "pass": null,
+   "forecast_only": {
+    "hef": [
+     "drivebc:s0000847"
+    ]
+   }
+  },
+  {
+   "idx": 3,
+   "start": 142379.7,
+   "end": 255246.4,
+   "label": "Hwy 5 Coquihalla",
+   "where": "the Coquihalla",
+   "road": "5",
+   "from": "Merritt",
+   "to": "Hope",
+   "region": "BC",
+   "spans": [
+    [
+     142379.7,
+     255246.4,
+     [
+      "5"
+     ]
+    ]
+   ],
+   "pass": {
+    "name": "Coquihalla Summit",
+    "hef": [
+     "drivebc:s0000846"
+    ],
+    "wsdot": [],
+    "lat": 49.63,
+    "lon": -121.02
+   }
+  },
+  {
+   "idx": 4,
+   "start": 255246.4,
+   "end": 339579.7,
+   "label": "Hwy 1",
+   "where": "Hwy 1",
+   "road": "3",
+   "from": "Hope",
+   "to": "Abbotsford",
+   "region": "BC",
+   "spans": [
+    [
+     255246.4,
+     261196.6,
+     [
+      "3"
+     ]
+    ],
+    [
+     261196.6,
+     338979.5,
+     [
+      "1"
+     ]
+    ],
+    [
+     338979.5,
+     339579.7,
+     []
+    ]
+   ],
+   "pass": null
+  },
+  {
+   "idx": 5,
+   "start": 339579.7,
+   "end": 343452.0,
+   "label": "Hwy 11",
+   "where": "Hwy 11",
+   "road": "11",
+   "from": "Abbotsford",
+   "to": "Sumas border",
+   "region": "BC",
+   "spans": [
+    [
+     339579.7,
+     343452.0,
+     [
+      "11"
+     ]
+    ]
+   ],
+   "pass": null
+  }
+ ]
+}

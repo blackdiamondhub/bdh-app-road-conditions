@@ -1,0 +1,38 @@
+[
+  {
+    "id": "sumas",
+    "name": "Sumas / Abbotsford-Huntingdon",
+    "short": "Sumas",
+    "lat": 49.00225,
+    "lon": -122.26510,
+    "cbp_port": "300901",
+    "cbsa_office": "Abbotsford-Huntingdon"
+  },
+  {
+    "id": "lynden",
+    "name": "Lynden / Aldergrove",
+    "short": "Lynden",
+    "lat": 49.00232,
+    "lon": -122.48521,
+    "cbp_port": "302301",
+    "cbsa_office": "Aldergrove"
+  },
+  {
+    "id": "pacific_highway",
+    "name": "Blaine Pacific Highway / Surrey",
+    "short": "Pacific Highway",
+    "lat": 49.00399,
+    "lon": -122.73490,
+    "cbp_port": "300401",
+    "cbsa_office": "Pacific Highway"
+  },
+  {
+    "id": "peace_arch",
+    "name": "Blaine Peace Arch / Douglas",
+    "short": "Peace Arch",
+    "lat": 49.00206,
+    "lon": -122.75724,
+    "cbp_port": "300402",
+    "cbsa_office": "Douglas"
+  }
+]

@@ -1,0 +1,98 @@
+{
+ "cbp_bwtnew.json": {
+  "url": "https://bwt.cbp.gov/api/bwtnew",
+  "captured_at": "2026-12-05T20:37:03Z",
+  "sha256": "5f5c2833ceea9f71cd86564e257cd290299c9845d52b3e0a98a205e0af00c0d2",
+  "bytes": 134100
+ },
+ "cbsa_bwt.csv": {
+  "url": "https://www.cbsa-asfc.gc.ca/bwt-taf/bwt-eng.csv",
+  "captured_at": "2026-12-05T20:37:04Z",
+  "sha256": "57d2975aea553c9b0751f21c681380dbeb5c5006904ce4e0533fbed3de193a22",
+  "bytes": 3397
+ },
+ "drivebc_weather_current.json": {
+  "url": "https://www.drivebc.ca/api/weather/current/?format=json",
+  "captured_at": "2026-12-05T20:37:04Z",
+  "sha256": "114eb3da09e821b4d58e45586561213da08c499d6b4f9c36d4b43c059646819d",
+  "bytes": 150695
+ },
+ "drivebc_weather_hef.json": {
+  "url": "https://www.drivebc.ca/api/weather/hef/?format=json",
+  "captured_at": "2026-12-05T20:37:05Z",
+  "sha256": "68f28271d8590706db8f66d6788404ab179ec5412ad19390cae70abf76b4726e",
+  "bytes": 7660
+ },
+ "drivebc_webcams.json": {
+  "url": "https://www.drivebc.ca/api/webcams/",
+  "captured_at": "2026-12-05T20:37:04Z",
+  "sha256": "a5a610bdd4a12ef03bb0ed00a27d7d67c55ce2170c390e292fa8914ec768160b",
+  "bytes": 1247127
+ },
+ "open511_events.json": {
+  "url": "https://api.open511.gov.bc.ca/events?format=json&status=ACTIVE&limit=500&offset=0",
+  "captured_at": "2026-12-05T20:37:05Z",
+  "sha256": "885828cd34aa80f525d861727b10e67f0be7fe6a0969bb386cb89fc0002db7af",
+  "bytes": 1217314
+ },
+ "osrm_pullman.json": {
+  "url": "https://router.project-osrm.org/route/v1/driving/... (Mercer Island -> Pullman, overview=full, steps=true)",
+  "captured_at": "2026-12-05T20:38:40Z",
+  "sha256": "ac5cf0a471fe8fcb0fab9c4109f7d2b762156b71aa4188ae2a9633093bbc98ca",
+  "bytes": 78953
+ },
+ "osrm_sumas_via11.json": {
+  "url": "https://router.project-osrm.org/route/v1/driving/... (Sun Peaks -> Abbotsford via Hwy 11 -> Sumas crossing, overview=full, steps=true)",
+  "captured_at": "2026-12-05T20:55:11Z",
+  "sha256": "608cbc24f99fd8b44870ddbb4083e619c5600b3567e77d01677cdd119af5e48a",
+  "bytes": 66199
+ },
+ "photon.json": {
+  "url": "https://photon.komoot.io/api/?q=Pullman&limit=5",
+  "captured_at": "2026-12-05T20:38:41Z",
+  "sha256": "437d0b8ca805f68a4b80116168f4103db682afa34f1b6b38660b8c27deb6c5c3",
+  "bytes": 1313
+ },
+ "supercharge_allSites.json": {
+  "url": "https://supercharge.info/service/supercharge/allSites",
+  "captured_at": "2026-12-05T20:37:07Z",
+  "sha256": "e7b35cde7a53a67d1dda6895243c134253cf736c949af7163b9b401b75bc9d00",
+  "bytes": 6708651
+ },
+ "wsdot_alerts.json": {
+  "url": "https://wsdot.wa.gov/Traffic/api/HighwayAlerts/HighwayAlertsREST.svc/GetAlertsAsJson?AccessCode=REDACTED",
+  "captured_at": "2026-12-05T20:38:13Z",
+  "sha256": "750810fa21aac8de7f323d7282f99923935419c90d7f77246d553df8a9be1586",
+  "bytes": 84787
+ },
+ "wsdot_cameras.json": {
+  "url": "https://wsdot.wa.gov/Traffic/api/HighwayCameras/HighwayCamerasREST.svc/GetCamerasAsJson?AccessCode=REDACTED",
+  "captured_at": "2026-12-05T20:38:13Z",
+  "sha256": "3e4a512dca7f40eadb4315b549c5cf4b4ff82ff1b4e97389bae4da947ef36c6c",
+  "bytes": 750127
+ },
+ "wsdot_passes.json": {
+  "url": "https://wsdot.wa.gov/Traffic/api/MountainPassConditions/MountainPassConditionsREST.svc/GetMountainPassConditionsAsJson?AccessCode=REDACTED",
+  "captured_at": "2026-12-05T20:38:13Z",
+  "sha256": "9282feab77e648fc61bd7ab7cf04d0c8ccb4521e3c30aeb6d70a5d4450996cac",
+  "bytes": 8614
+ },
+ "wsdot_stations.json": {
+  "url": "https://wsdot.wa.gov/Traffic/api/WeatherStations/WeatherStationsREST.svc/GetCurrentStationsAsJson?AccessCode=REDACTED",
+  "captured_at": "2026-12-05T20:38:12Z",
+  "sha256": "40decb1909dc9fa7aaa43c3699fccf7f9208377643f5890ff99aca72ca8a18f3",
+  "bytes": 17184
+ },
+ "wsdot_weather.json": {
+  "url": "https://wsdot.wa.gov/Traffic/api/WeatherInformation/WeatherInformationREST.svc/GetCurrentWeatherInformationAsJson?AccessCode=REDACTED",
+  "captured_at": "2026-12-05T20:38:12Z",
+  "sha256": "a859762a3760e6845c187b6d617f0c8050c55143d88d99948d175cb2aee6149c",
+  "bytes": 44609
+ },
+ "wsdot_badcode.txt": {
+  "url": "https://wsdot.wa.gov/Traffic/api/MountainPassConditions/MountainPassConditionsREST.svc/GetMountainPassConditionsAsJson?AccessCode=not-a-real-code",
+  "captured_at": "2026-12-05T20:38:14Z",
+  "sha256": "7c41b898c5da0cfa4aa049b65ef50248bce9a72d24bef4c723786431921b75aa",
+  "bytes": 11
+ }
+}
