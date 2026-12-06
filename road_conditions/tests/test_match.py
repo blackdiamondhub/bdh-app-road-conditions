@@ -155,6 +155,19 @@ class SectionNamingTests(unittest.TestCase):
         far = towns.name_at(48.6, -121.0)      # North Cascades, ~59 km from Darrington
         self.assertTrue(far.startswith("near "), far)
 
+    def test_hand_picked_places_name_boundaries(self):
+        # Small places drivers use (UX, #3) aren't in cities1000; towns_extra.tsv adds them.
+        from road_conditions import towns
+        for name, lat, lon in (("Vantage", 46.948, -119.988), ("George", 47.079, -119.855),
+                               ("Snoqualmie Pass", 47.424, -121.413), ("Coquihalla Summit", 49.598, -121.091),
+                               ("Ritzville", 47.127, -118.380)):
+            with self.subTest(name):
+                self.assertEqual(towns.name_at(lat, lon), name)
+        extra = [line.split("\t")[0] for line in towns.EXTRA.read_text(encoding="utf-8").splitlines()
+                 if line.strip() and not line.startswith("#")]
+        base = {t[0] for t in towns.towns()[:-len(extra)]}
+        self.assertFalse(set(extra) & base, "a hand-picked place duplicates a GeoNames one")
+
     def test_checker_catches_bad_names(self):
         for bad in ("km 105", "Hwy 97C", "SR 26", "I-90", "mp 82"):
             self.assertTrue(self.BAD.search(bad), bad)

@@ -216,6 +216,10 @@ def _ms(dt):
     return int(dt.timestamp() * 1000) if dt else ""
 
 
+# The one label for the banner time, fresh or stale (UX: never "Checked" / "Last checked").
+AS_OF = "As of"
+
+
 def banner(st, fmt, trip, needs_setup, now=None):
     cls = BANNER_CLASS.get(st["state"], "unknown")
     as_of = st.get("as_of")
@@ -224,7 +228,7 @@ def banner(st, fmt, trip, needs_setup, now=None):
     return {"cls": cls, "word": st["word"], "reason": st["reason"],
             # The banner time is when we last checked the road reports (not a source "as of" time).
             "as_of": fmt.time(as_of) if as_of and cls != "checking" else "",
-            "as_of_word": "Last checked" if stale else "Checked",
+            "as_of_word": AS_OF,
             "zone": fmt.zone_short(now),
             "admin": (f"An admin can add a {needs_setup[0]} access code in Settings → Road Conditions."
                       if needs_setup and st["word"] == "No road data" else ""),

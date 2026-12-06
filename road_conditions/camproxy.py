@@ -69,12 +69,17 @@ class ProxyRefused(ConnectionError):
 
 def check_url(url):
     """``(host, path)`` for an allowed HTTPS URL, else :class:`Rejected`."""
-    parts = urlsplit(url or "")
+    try:
+        # urlsplit raises on a bad IPv6 literal, .port on a non-numeric or out-of-range port.
+        parts = urlsplit(url or "")
+        port = parts.port
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        raise Rejected("bad url") from None
     if parts.scheme != "https":
         raise Rejected("not https")
-    if parts.username or parts.password or parts.port not in (None, 443):
+    if parts.username or parts.password or port not in (None, 443):
         raise Rejected("bad authority")
-    host = (parts.hostname or "").lower()
     if host not in ALLOWED_HOSTS:
         raise Rejected("host not allowed")
     if "accesscode" in url.lower():

@@ -17,6 +17,9 @@ body.rc-page.theme-night {
 html:has(body.rc-page.theme-night) { background: #07080c; }
 body.rc-page .content-wrapper { padding: 0; }
 .rc svg { display: block; }
+/* Our own copy of Bootstrap's rule, so the h1 and labels stay hidden if the CDN stylesheet fails to load. */
+.visually-hidden { position: absolute !important; width: 1px !important; height: 1px !important; padding: 0 !important; margin: -1px !important;
+  overflow: hidden !important; clip: rect(0, 0, 0, 0) !important; white-space: nowrap !important; border: 0 !important; }
 .rc, .rc-viewer { -webkit-tap-highlight-color: transparent; }
 .rc button, .rc-viewer button { font-family: inherit; }
 
@@ -96,8 +99,10 @@ body.rc-page .content-wrapper { padding: 0; }
 .rc-thumb { position: relative; flex: 0 0 150px; height: 88px; border-radius: 10px; overflow: hidden; background: #0a0f18; border: 0; padding: 0; cursor: pointer; }
 .rc-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .rc-thumb.rc-extra { display: none; }
-.rc-thumb .rc-n { position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 6px 4px; font-size: 14px; color: #fff; text-align: left;
-  background: linear-gradient(transparent, rgba(0,0,0,.8)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Camera names wrap to two lines, then ellipsis (long wall names were cut to one line). */
+.rc-thumb .rc-n { position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 6px 4px; font-size: 14px; line-height: 1.2; color: #fff; text-align: left;
+  background: linear-gradient(transparent, rgba(0,0,0,.8)); overflow: hidden; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 .rc-cam-stale { position: absolute; top: 4px; left: 4px; display: flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 8px;
   background: rgba(11,18,32,.88); font-size: 13px; color: #fff; }
 .rc-cam-stale svg { width: 14px; height: 14px; }

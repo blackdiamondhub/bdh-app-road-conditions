@@ -51,7 +51,7 @@
 <template id="rc-x-banner"><section class="rc-banner unknown" aria-live="polite" data-rc-state="unknown" data-rc-expired="1">
   <div class="rc-ic">{% include "road_conditions/_icon.html" with name="clock" %}</div>
   <div><div class="rc-w">Not updating</div><div class="rc-r">{{ banner.expired_reason }}</div></div>
-  <div class="rc-asof">{% if banner.as_of %}Last checked <b>{{ banner.as_of }} <span class="rc-zone">· {{ banner.zone }}</span></b>{% endif %}</div>
+  <div class="rc-asof">{% if banner.as_of %}{{ banner.as_of_word }} <b>{{ banner.as_of }} <span class="rc-zone">· {{ banner.zone }}</span></b>{% endif %}</div>
 </section></template>
 <template id="rc-x-chip"><span class="rc-chip unknown">{% include "road_conditions/_icon.html" with name="clock" %}Stale</span></template>
 {% if border %}<template id="rc-x-wait"><div class="rc-wait stale" data-rc-expired="1"><div class="rc-v">{% include "road_conditions/_icon.html" with name="clock" %}Not updating</div></div></template>

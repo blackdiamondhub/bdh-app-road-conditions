@@ -255,6 +255,32 @@ class PresentTests(_Base):
         self.assertIn("CBP, CBSA", f)
         self.assertNotIn("supercharge", f.lower())
 
+    def test_one_as_of_label(self):
+        # The banner time reads "As of" fresh, stale and in the client-side "Not updating" template (UX, #3).
+        for variant in ("open", "stale_border", "unknown"):
+            with self.subTest(variant):
+                html = self.get("/", variant)
+                self.assertNotRegex(html, r"(?i)last checked|>\s*checked\b")
+                for m in re.findall(r'<div class="rc-asof">(.*?)<b>', html, re.S):
+                    self.assertEqual(m.strip(), "As of")
+
+
+class ResponseKindTests(_Base):
+    """The app never streams: under ASGI a sync streaming body logs a warning and ties up a thread."""
+
+    def test_page_body_and_camera_are_plain_responses(self):
+        from django.http import HttpResponse
+        with _load("open"):
+            cam = next(c for r in present.page(store.trips()[0], store.trips(), "fwd", H.CAPTURED)["rows"] for c in r["cams"])
+            responses = [self.client.get("/"), self.client.get("/body/")]
+        with _load("open"), mock.patch("road_conditions.camproxy.image", return_value=(b"\xff\xd8jpeg", "image/jpeg", None)):
+            responses.append(self.client.get("/cam/" + cam["id"]))
+        for resp in responses:
+            with self.subTest(resp.request["PATH_INFO"]):
+                self.assertEqual(resp.status_code, 200)
+                self.assertFalse(resp.streaming)
+                self.assertIsInstance(resp, HttpResponse)
+
 
 class StaticRuleTests(TestCase):
     def files(self):
@@ -279,6 +305,18 @@ class StaticRuleTests(TestCase):
         self.assertRegex(css, r"\.rc-vw-nav \.rc-b \{[^}]*width: 72px; height: 72px")
         self.assertRegex(css, r"\.rc-vw-pnav button \{[^}]*min-height: 56px")
         self.assertRegex(css, r"\.rc-seg-ctl a \{[^}]*min-height: 48px")
+
+    def test_camera_names_wrap_to_two_lines(self):
+        css = (STATIC / "road.css").read_text(encoding="utf-8")
+        rule = re.search(r"\.rc-thumb \.rc-n \{([^}]*)\}", css).group(1)
+        self.assertIn("-webkit-line-clamp: 2", rule)
+        self.assertNotIn("nowrap", rule)
+
+    def test_visually_hidden_does_not_need_the_cdn(self):
+        css = (STATIC / "road.css").read_text(encoding="utf-8")
+        rule = re.search(r"(?m)^\.visually-hidden \{([^}]*)\}", css).group(1)
+        for decl in ("position: absolute", "width: 1px", "height: 1px", "clip: rect(0, 0, 0, 0)", "overflow: hidden"):
+            self.assertIn(decl, rule)
 
     def test_every_camera_image_has_the_unavailable_fallback(self):
         # Each <img> showing a proxied camera (src from /cam/) must sit in a frame road.js marks

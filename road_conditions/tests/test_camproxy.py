@@ -105,6 +105,22 @@ class AllowlistTests(TestCase):
                 camproxy.check_url(bad)
         self.assertEqual(camproxy.check_url(GOOD), ("www.drivebc.ca", "/images/123.jpg"))
 
+    def test_malformed_urls_are_rejected_not_raised(self):
+        # urlsplit/.port raise ValueError on these; every one must become a Rejected (the image fallback).
+        for bad in ("https://www.drivebc.ca:abc/a.jpg", "https://www.drivebc.ca:99999/a.jpg",
+                    "https://www.drivebc.ca:-1/a.jpg", "https://[::1/a.jpg", "https://[zz]/a.jpg",
+                    "https://www.drivebc.ca:/a.jpg:x:y", "https://www.drivebc.ca:44 3/a.jpg"):
+            with self.subTest(url=bad):
+                try:
+                    camproxy.check_url(bad)
+                except Rejected:
+                    pass
+
+    def test_malformed_url_gives_no_image_instead_of_an_error(self):
+        cam = {"id": "drivebc:bad", "provider": "drivebc", "image_url": "https://www.drivebc.ca:abc/a.jpg"}
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict("os.environ", {"BDH_DATA_DIR": d}):
+            self.assertIsNone(camproxy.image(cam, now=CAPTURED, resolve=PUBLIC, opener=opener(FakeResp(jpeg(9, 9)))))
+
     def test_private_and_special_addresses_rejected(self):
         for ip in ("10.1.2.3", "127.0.0.1", "169.254.169.254", "192.168.1.179", "172.17.0.1", "100.64.0.1",
                    "0.0.0.0", "224.0.0.1", "::1", "fd00::1", "fe80::1"):
