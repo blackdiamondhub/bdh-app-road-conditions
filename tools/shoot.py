@@ -59,6 +59,20 @@ def shots():
     out.append(("wall-day-mi-noimg", "mi", WALL, PAGE, {"variant": "live", "night": False}, False, False, "noimg"))
     out.append(("wall-day-mi-noimg-viewer", "mi", WALL, PAGE, {"variant": "live", "night": False}, False, False,
                 "noimg-viewer"))
+    # The route map: a selected section, the camera preview (a bottom sheet on a phone), a group
+    # card, the unavailable picture, and night mode.
+    for size, tag in ((WALL, "wall"), *(((w, h), f"desk{w}") for w, h in DESKS), (PHONE, "phone")):
+        for action in ("map-select", "map-preview", "map-cluster"):
+            out.append((f"{tag}-{action}", "sp", size, PAGE, {"variant": "live", "night": False}, False, False, action))
+    for size, tag in ((WALL, "wall"), (PHONE, "phone")):
+        out.append((f"{tag}-night-map-preview", "sp", size, PAGE, {"variant": "live", "night": True}, False, False,
+                    "map-preview"))
+        out.append((f"{tag}-map-preview-noimg", "sp", size, PAGE, {"variant": "live", "night": False}, False, False,
+                    "map-preview-noimg"))
+    out.append(("wall-map-closed-select", "sp", WALL, PAGE, {"variant": "closed", "night": False}, False, False,
+                "map-select"))
+    out.append(("wall-mi-map-select", "mi", WALL, PAGE, {"variant": "live", "night": False}, False, False,
+                "map-select"))
     for hub in ("sp", "mi"):
         for size, tag in ((DESKS[1], "1440"), (PHONE, "phone")):
             out.append((f"settings-{tag}-{hub}", hub, size, SETTINGS, {"variant": "live"}, True, True, None))
@@ -152,7 +166,48 @@ async def act(page, action):
     elif action == "noimg-viewer":
         await page.click(f'.rc-thumb[data-cam="{NOIMG}"]')
         await page.wait_for_timeout(1500)
+    elif action.startswith("map-"):
+        await map_action(page, action)
     await page.wait_for_timeout(300)
+
+
+ROW_WITH_CAMS = """n => { const r = [...document.querySelectorAll('.rc-seg[data-rc-row]')]
+  .filter(r => r.querySelectorAll('.rc-thumb[data-cam]').length >= n);
+  return r.length ? r[Math.floor(r.length / 2)].dataset.rcRow : null; }"""
+MARKER = """many => { const m = document.getElementById('rc-map').getBoundingClientRect();
+  const v = [...document.querySelectorAll('.rc-camw')].filter(e => e.style.visibility !== 'hidden'
+    && (!many || e.querySelector('.rc-cnt'))).filter(e => { const r = e.getBoundingClientRect();
+    return r.top > m.top + 60 && r.bottom < m.bottom - 20 && r.left > m.left + 20 && r.right < m.right - 20; });
+  if (!v.length) return false; v[0].setAttribute('data-shoot', '1'); return true; }"""
+
+
+async def map_action(page, action):
+    await page.wait_for_function("!!(window.rcMap && document.querySelector('#rc-map .rc-hit'))")
+    row = await page.evaluate(ROW_WITH_CAMS, 3 if action == "map-cluster" else 2)
+    if action == "map-preview-noimg":
+        await page.context.route("**/cam/**", no_image)
+    await page.click(f'.rc-seg[data-rc-row="{row}"] .rc-what')
+    await page.evaluate("document.getElementById('rc-mapc').scrollIntoView({block: 'start'})")
+    await page.wait_for_timeout(700)
+    if action in ("map-select",):
+        return
+    many = action == "map-cluster"
+    found = False
+    for z in ((11, 10, 9, 8, 7) if many else (13, 14, 15)):
+        if not many:   # one camera on its own, in the middle
+            await page.evaluate("""([r, z]) => { const s = JSON.parse(document.getElementById('rc-state').textContent)
+                .secs.filter(x => String(x.row) === String(r))[0];
+                window.rcMap.map.setView(s.cams[0].at, z, {animate: false}); }""", [row, z])
+        else:
+            await page.evaluate("z => window.rcMap.map.setZoom(z, {animate: false})", z)
+        await page.wait_for_timeout(500)
+        if await page.evaluate(MARKER, many):
+            found = True
+            break
+    if not found:
+        raise RuntimeError(f"{action}: no camera marker on the map")
+    await page.click("[data-shoot='1']")
+    await page.wait_for_timeout(1800)   # the card, its picture and the fade
 
 
 async def run(out_dir, only):
@@ -177,7 +232,7 @@ async def run(out_dir, only):
                 await page.set_viewport_size({"width": size[0], "height": max(size[1], tall)})
                 await page.wait_for_timeout(300)
             await page.screenshot(path=str(out_dir / f"{name}.png"))
-            if action and action.startswith("noimg"):   # the 404 is the point of these shots
+            if action and "noimg" in action:   # the 404 is the point of these shots
                 errors = [e for e in errors if "404" not in e]
             problems += [f"error {e}" for e in errors]
             report["shots"][name] = problems
