@@ -127,7 +127,7 @@ class StateRuleTests(unittest.TestCase):
     def test_future_event_is_info_only(self):
         data, meta, _ = V.build("open")
         ev = next(e for e in data["drivebc.events"]["records"] if e["id"] == "drivebc:RIDE-109453")
-        ev.update(closed=True, intervals=[[(NOW + timedelta(hours=5)).isoformat(), None]])
+        ev.update(closed=True, intervals=[[(NOW + timedelta(hours=5)).isoformat(), None]], alt_intervals=[])
         st = run(H.sumas, data, meta)
         self.assertEqual(st["state"], "open")
         future = [ln for r in st["rows"] for ln in r["lines"] if ln.get("future")]

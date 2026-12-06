@@ -29,6 +29,48 @@ class Open511Tests(unittest.TestCase):
         ev = self.events["drivebc:RIDE-109100"]
         self.assertEqual(ev["intervals"][0][0], "2026-11-27T14:00:00+00:00")
         self.assertIs(drivebc.NAIVE_INTERVAL_ZONE, timezone.utc)
+        # The Open511-contract reading (America/Vancouver) is kept alongside.
+        self.assertEqual(ev["alt_intervals"][0][0], "2026-11-27T21:00:00+00:00")
+
+    def _ev(self, *intervals, tz=None):
+        raw = dict(self.body["events"][0], id="drivebc.ca/T-1",
+                   schedule={"intervals": list(intervals)})
+        if tz:
+            raw["timezone"] = tz
+        return drivebc.open511_event(raw, NOW)
+
+    def test_naive_interval_is_active_under_either_reading(self):
+        # 08:00–12:00 naive: UTC reading 08:00–12:00Z, BC reading (UTC-7) 15:00–19:00Z.
+        ev = self._ev("2026-12-06T08:00/2026-12-06T12:00")
+        at = lambda h, m=0: datetime(2026, 12, 6, h, m, tzinfo=timezone.utc)  # noqa: E731
+        self.assertFalse(drivebc.is_active(ev, at(7, 59)))
+        self.assertTrue(drivebc.is_active(ev, at(8)))         # start is inclusive (earliest reading)
+        self.assertTrue(drivebc.is_active(ev, at(13)))        # between readings: still active (fail safe)
+        self.assertTrue(drivebc.is_active(ev, at(18, 59)))
+        self.assertFalse(drivebc.is_active(ev, at(19)))       # end is exclusive (latest reading)
+        self.assertEqual(drivebc.starts_later(ev, at(7)), at(8))
+        self.assertIsNone(drivebc.starts_later(ev, at(13)))
+
+    def test_offset_intervals_have_one_reading_and_exact_boundaries(self):
+        ev = self._ev("2026-12-06T08:00:00-07:00/2026-12-06T12:00:00-07:00")
+        self.assertEqual(ev["alt_intervals"], [])
+        start, end = datetime(2026, 12, 6, 15, tzinfo=timezone.utc), datetime(2026, 12, 6, 19, tzinfo=timezone.utc)
+        self.assertTrue(drivebc.is_active(ev, start))
+        self.assertFalse(drivebc.is_active(ev, end))
+        self.assertTrue(drivebc.is_active(ev, end - timedelta(seconds=1)))
+
+    def test_bc_permanent_utc7_across_the_2026_change(self):
+        # Before and after 1 Nov 2026 the BC reading is UTC-7 (no fall-back to PST).
+        for day in ("2026-10-31", "2026-11-02", "2027-03-15", "2027-07-01"):
+            ev = self._ev(f"{day}T10:00/{day}T11:00")
+            self.assertEqual(ev["alt_intervals"][0][0], f"{day}T17:00:00+00:00", day)
+
+    def test_unreadable_schedule_fails_safe(self):
+        for ev in (self._ev("2026-13-40T99:00/"), self._ev("nonsense"),
+                   self._ev("2026-12-06T08:00/2026-12-06T12:00", tz="Mars/Olympus")):
+            self.assertTrue(ev["interval_error"])
+            self.assertTrue(drivebc.is_active(ev, NOW))
+            self.assertIsNone(drivebc.starts_later(ev, NOW))
 
     def test_future_event_starts_later(self):
         # Hwy 11 construction in Abbotsford starts Monday 7 December, 7:00 AM.
@@ -279,10 +321,26 @@ class BorderTests(unittest.TestCase):
         self.assertEqual(t, datetime(2026, 12, 5, 20, 0, tzinfo=timezone.utc))
         t = border.cbp_time("12/5/2026", "At Midnight PST", NOW)
         self.assertEqual(t, datetime(2026, 12, 5, 8, 0, tzinfo=timezone.utc))
-        # Late in the evening the report date can trail: a time 15+ min ahead rolls back one day.
-        t = border.cbp_time("12/5/2026", "At 11:00 pm PST", NOW)
-        self.assertEqual(t, datetime(2026, 12, 5, 7, 0, tzinfo=timezone.utc))
         self.assertIsNone(border.cbp_time("12/5/2026", "garbage", NOW))
+
+    def test_cbp_future_time_is_unknown_never_another_day(self):
+        # The port's date is used exactly; a time ahead of now is unreadable, not "yesterday".
+        self.assertIsNone(border.cbp_time("12/5/2026", "At 11:00 pm PST", NOW))
+        self.assertIsNone(border.cbp_time("12/6/2026", "At 8:00 am PST", NOW))
+        self.assertEqual(border.cbp_time("12/4/2026", "At 11:00 pm PST", NOW),
+                         datetime(2026, 12, 5, 7, 0, tzinfo=timezone.utc))
+        # Within the 15-minute clock slack it's accepted as written.
+        self.assertEqual(border.cbp_time("12/5/2026", "At 12:50 pm PST", NOW),
+                         datetime(2026, 12, 5, 20, 50, tzinfo=timezone.utc))
+
+    def test_cbp_wait_with_a_future_time_shows_no_number(self):
+        body = H.load("cbp_bwtnew.json")
+        port = next(p for p in body if p.get("port_name") == "Sumas")
+        port["passenger_vehicle_lanes"]["standard_lanes"].update(
+            update_time="At 11:00 pm PST", delay_minutes="5", operational_status="delay")
+        port["date"] = "12/5/2026"
+        rec = next(r for r in border.parse_cbp(body, NOW)["records"] if r["crossing"] == "sumas")
+        self.assertIsNone(rec["reported_at"])
 
     def test_cbsa(self):
         recs = {r["crossing"]: r for r in border.parse_cbsa(H.text("cbsa_bwt.csv"), NOW)["records"]}

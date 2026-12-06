@@ -28,8 +28,10 @@ MAX_PAGES = 8
 FUTURE_SKIP = timedelta(days=7)
 # DriveBC's Open511 intervals carry no offset. The Open511 spec says they're in the
 # jurisdiction's zone, but every DriveBC event's "Starting 8:00 AM PCT on ..." prose
-# matches the interval read as UTC (2026-11-30T15:00 ↔ 8:00 AM UTC-7), so they are UTC.
-# tests/test_providers.py pins this against the captured feed.
+# matches the interval read as UTC (2026-11-30T15:00 ↔ 8:00 AM UTC-7). This is a
+# DriveBC-specific exception to the Open511 contract, so both readings are kept
+# (``alt_intervals``) and the event is active under either; see is_active().
+# tests/test_providers.py pins the UTC reading against the captured feed.
 NAIVE_INTERVAL_ZONE = timezone.utc
 BC_ZONE = "America/Vancouver"
 
@@ -191,13 +193,21 @@ def open511_event(raw, now):
         elif lane_state not in _LANE_STATES:
             state_missing = True
     direction = directions.pop() if len(directions) == 1 else "B"
-    zone = NAIVE_INTERVAL_ZONE
+    zone, zone_error = NAIVE_INTERVAL_ZONE, False
     if raw.get("timezone"):
         try:
             zone = ZoneInfo(raw["timezone"])
-        except Exception:  # noqa: BLE001 - unknown zone: keep UTC, flag the interval
-            pass
+        except Exception:  # noqa: BLE001 - unknown zone: the schedule can't be read; fail safe (active)
+            zone_error = True
     intervals, interval_error = parse_intervals(schedule.get("intervals"), zone)
+    # The DriveBC exception: offsetless times read as UTC match the prose, but the
+    # Open511 contract says the jurisdiction's zone. Keep both readings; the event is
+    # active if either reading says so, and "starts later" only if both do.
+    alt = []
+    if not raw.get("timezone"):
+        alt, alt_error = parse_intervals(schedule.get("intervals"), ZoneInfo(BC_ZONE))
+        interval_error = interval_error or alt_error
+    interval_error = interval_error or zone_error
     desc = str(raw.get("description") or "")
     subtypes = [s for s in (raw.get("event_subtypes") or []) if isinstance(s, str)]
     return {
@@ -213,6 +223,7 @@ def open511_event(raw, now):
         "direction": direction,
         "geom": geom,
         "intervals": intervals,
+        "alt_intervals": alt if alt != intervals else [],
         "interval_error": interval_error,
         "updated": iso(parse_iso(raw.get("updated"))),
         "cause": cause_label(raw.get("event_type"), subtypes, desc),
@@ -277,23 +288,43 @@ def _interval_time(text, zone):
     return dt if dt.tzinfo else dt.replace(tzinfo=zone)
 
 
-def is_active(event, now):
-    """Whether any interval holds ``now`` (no intervals or a bad one: active)."""
-    if event.get("interval_error") or not event.get("intervals"):
-        return True
-    for start, end in event["intervals"]:
+def _holds(intervals, now):
+    for start, end in intervals:
         s = parse_iso(start) if start else None
         e = parse_iso(end) if end else None
+        if (start and s is None) or (end and e is None):
+            return True  # unreadable stored time: fail safe
         if (s is None or s <= now) and (e is None or now < e):
             return True
     return False
 
 
+def is_active(event, now):
+    """Whether ``now`` falls in any interval under any reading (start inclusive,
+    end exclusive). For DriveBC's offsetless times the window runs from the
+    earliest reading's start to the latest reading's end, so no gap between the
+    two readings counts as inactive. No intervals or an unreadable one: active."""
+    if event.get("interval_error") or not event.get("intervals"):
+        return True
+    alt = event.get("alt_intervals") or []
+    spans = list(event["intervals"]) + list(alt)
+    for (s1, e1), (s2, e2) in zip(event["intervals"], alt):
+        spans.append([min(s1, s2, key=_t) if s1 and s2 else None,
+                      max(e1, e2, key=_t) if e1 and e2 else None])
+    return _holds(spans, now)
+
+
+def _t(value):
+    return parse_iso(value) or datetime.min.replace(tzinfo=timezone.utc)
+
+
 def starts_later(event, now):
-    """The next start time if the event hasn't started yet (None otherwise)."""
-    starts = [parse_iso(s) for s, _ in event.get("intervals") or [] if s]
+    """The earliest possible start if the event hasn't started under any reading (None otherwise)."""
+    if is_active(event, now):
+        return None
+    starts = [parse_iso(s) for s, _ in (event.get("intervals") or []) + (event.get("alt_intervals") or []) if s]
     future = [s for s in starts if s and s > now]
-    return min(future) if future and not is_active(event, now) else None
+    return min(future) if future else None
 
 
 # Fixed allowlist of cause phrases. Anything else becomes a generic label.

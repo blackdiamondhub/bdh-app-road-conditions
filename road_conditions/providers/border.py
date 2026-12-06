@@ -43,11 +43,11 @@ _CBP_TIME = re.compile(r"^At\s+(?:(noon|midnight)|(\d{1,2}):(\d{2})\s*([ap]m))\s
 
 
 def cbp_time(date_text, update_text, now):
-    """``"12/5/2026"`` + ``"At 8:00 am PST"`` → aware UTC datetime, or None.
+    """``"12/5/2026"`` (the port's own date) + ``"At 8:00 am PST"`` → aware UTC datetime, or None.
 
-    A time more than 15 min ahead of ``now`` is read as the previous day when
-    that puts it within the last 24 h (the feed's date rolls over at
-    midnight before the officers' last update does); otherwise None.
+    The date is used exactly as the port gives it. A result more than 15 min
+    ahead of ``now`` is unreadable (None: no current wait), never moved to
+    another day, so a bad date can't pass as a recent report.
     """
     m = _CBP_TIME.match((update_text or "").strip())
     if not m:
@@ -69,8 +69,7 @@ def cbp_time(date_text, update_text, now):
     except ValueError:
         return None
     if dt - now > timedelta(minutes=15):
-        earlier = dt - timedelta(days=1)
-        return earlier if timedelta(0) <= now - earlier <= timedelta(hours=24) else None
+        return None
     return dt
 
 
