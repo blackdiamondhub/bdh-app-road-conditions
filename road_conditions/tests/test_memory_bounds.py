@@ -92,6 +92,7 @@ class FeedParseGateTests(SimpleTestCase):
                 mock.patch.object(worker.store, "save_snapshot", stores.wrap(real_save, 0.01, gate_held)), \
                 mock.patch.object(worker.store, "corridor", return_value=(1, None)), \
                 mock.patch.object(worker.store, "wsdot_code", return_value="x"), \
+                mock.patch.object(worker.store, "last_read", return_value=None), \
                 mock.patch.object(worker, "ProviderCheck"):
             results = {}
             ts = [threading.Thread(target=lambda k=k: results.__setitem__(k, worker.run_feed(k, http))) for k in FEEDS]
@@ -115,6 +116,7 @@ class FeedParseGateTests(SimpleTestCase):
         pc.objects.get_or_create.return_value = (mock.Mock(failures=0), True)
         with mock.patch.object(worker.store, "corridor", return_value=(1, None)), \
                 mock.patch.object(worker.store, "wsdot_code", return_value="x"), \
+                mock.patch.object(worker.store, "last_read", return_value=None), \
                 mock.patch.object(worker, "ProviderCheck", pc), \
                 mock.patch.object(base, "parse_json", side_effect=ValueError("boom")):
             self.assertFalse(worker.run_feed("border.cbp", http))

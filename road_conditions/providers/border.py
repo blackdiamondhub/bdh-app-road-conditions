@@ -34,20 +34,27 @@ def _zone(abbr):
 
 # ── CBP ──
 
-@feed("border.cbp", "cbp", "CBP border waits", interval_s=300, stale_s=None, corridor=False)
+@feed("border.cbp", "cbp", "CBP border waits", interval_s=300, stale_s=None, corridor=False, keeps_previous=True)
 def fetch_cbp(ctx):
-    return parse_cbp(ctx.http.json("border.cbp", CBP_URL), ctx.now)
+    return parse_cbp(ctx.http.json("border.cbp", CBP_URL), ctx.now, ctx.previous)
+
+
+# Officers sometimes enter the next hourly slot rather than the current one ("At 2:00 am PST" was
+# posted at Sumas by 00:08 PST on 12-07; at 01:14 PST five of the 36 ports that showed a time were
+# 45 min to 1 h 50 min ahead of their own clock). Such a time says nothing about when the wait was
+# entered, only that it was entered before we read it; times this far ahead are taken as that.
+CBP_EARLY = timedelta(hours=3)
 
 
 _CBP_TIME = re.compile(r"^At\s+(?:(noon|midnight)|(\d{1,2}):(\d{2})\s*([ap]m))\s+([A-Z]{3})$", re.I)
 
 
-def cbp_time(date_text, update_text, now):
+def cbp_time(date_text, update_text, now, ahead=timedelta(minutes=15)):
     """``"12/5/2026"`` (the port's own date) + ``"At 8:00 am PST"`` → aware UTC datetime, or None.
 
-    The date is used exactly as the port gives it. A result more than 15 min
-    ahead of ``now`` is unreadable (None: no current wait), never moved to
-    another day, so a bad date can't pass as a recent report.
+    The date is used exactly as the port gives it. A result more than ``ahead``
+    past ``now`` is unreadable (None), never moved to another day, so a bad
+    date can't pass as a recent report.
     """
     m = _CBP_TIME.match((update_text or "").strip())
     if not m:
@@ -68,15 +75,41 @@ def cbp_time(date_text, update_text, now):
         dt = datetime(year, month, day, hour, minute, tzinfo=zone).astimezone(timezone.utc)
     except ValueError:
         return None
-    if dt - now > timedelta(minutes=15):
+    if dt - now > ahead:
         return None
     return dt
 
 
-def parse_cbp(body, now):
+def cbp_reported_at(date_text, update_text, now, before):
+    """When a CBP wait was entered, as far as we can tell, or None.
+
+    ``before`` is the same port's record in the last stored read and ``previous_at`` that read's time
+    (``(record_or_None, previous_at_or_None)``). The stated time is used when it isn't ahead of us. A
+    wait whose text hasn't changed since the last read keeps the earlier answer, so neither a slot
+    entered early nor a date that rolls over at midnight under an old entry makes it look newer. A
+    new entry stated ahead of us was entered after the last read: it's as old as that read. With no
+    earlier read we can't tell (None: no current wait).
+    """
+    record, previous_at = before
+    stated = cbp_time(date_text, update_text, now, ahead=CBP_EARLY)
+    if stated is None:
+        return None
+    on_time = stated - now <= timedelta(minutes=15)
+    if record and record.get("update_text") == update_text:
+        if record.get("reported_at"):
+            return min(datetime.fromisoformat(record["reported_at"]), stated)
+        return stated if on_time else None    # already there, and already unknown, at the last read
+    return stated if on_time else previous_at
+
+
+def parse_cbp(body, now, previous=None):
     if not isinstance(body, list):
         raise ProviderError("border.cbp", "not a list")
     wanted = {c["cbp_port"]: c["id"] for c in crossings() if c.get("cbp_port")}
+    previous_at, earlier = None, {}
+    if previous:
+        previous_at = previous[0]
+        earlier = {r.get("id"): r for r in (previous[1] or {}).get("records") or [] if isinstance(r, dict)}
     out = []
     for p in body:
         if not isinstance(p, dict) or p.get("port_number") not in wanted:
@@ -89,14 +122,20 @@ def parse_cbp(body, now):
         minutes = int(delay) if delay.isdigit() and status.lower() in ("no delay", "delay") else None
         if str(p.get("port_status") or "").lower() == "closed":
             status, minutes = "Port closed", None
+        rid = f"cbp:{wanted[p['port_number']]}"
+        text = str(lanes.get("update_time") or "").strip()
+        reported = None
+        if minutes is not None:
+            reported = cbp_reported_at(p.get("date"), text, now, (earlier.get(rid), previous_at))
         out.append({
-            "id": f"cbp:{wanted[p['port_number']]}",
+            "id": rid,
             "crossing": wanted[p["port_number"]],
             "into": "US",
             "minutes": minutes,
             "status": status,
             "lanes_open": int(lanes["lanes_open"]) if str(lanes.get("lanes_open") or "").isdigit() else None,
-            "reported_at": iso(cbp_time(p.get("date"), lanes.get("update_time"), now)) if minutes is not None else None,
+            "update_text": text,
+            "reported_at": iso(reported),
         })
     return {"records": out}
 

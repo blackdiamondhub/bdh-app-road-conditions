@@ -243,7 +243,9 @@ def _read_and_store(key, http, now):
         if not code:
             return False
         secrets[f.needs_key] = code
-    ctx = FetchContext(bbox=bbox if f.corridor else None, secrets=secrets, http=http, now=started)
+    previous = store.last_read(key) if f.keeps_previous else None
+    ctx = FetchContext(bbox=bbox if f.corridor else None, secrets=secrets, http=http, now=started,
+                       previous=previous)
     try:
         data = f.fetch(ctx)
     except ProviderError as exc:

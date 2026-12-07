@@ -336,6 +336,12 @@ def _snapshot(key):
         return full[0], full[1], data
 
 
+def last_read(key):
+    """``(checked_at, data)`` of the last stored read of ``key``, or None."""
+    snap = _snapshot(key)
+    return (snap[0], snap[2]) if snap else None
+
+
 _load_guard = threading.Lock()
 _load_locks: dict = {}
 

@@ -341,6 +341,55 @@ class BorderTests(unittest.TestCase):
         rec = next(r for r in border.parse_cbp(body, NOW)["records"] if r["crossing"] == "sumas")
         self.assertIsNone(rec["reported_at"])
 
+    # A real early slot: Sumas, 12-07. The 00:03:53 PST read had no time; by 00:08:54 the port said
+    # "At 2:00 am PST", and still did at 01:14 (fixture cbp_sumas_early_slot.json, read then).
+    SUMAS_0003 = datetime(2026, 12, 7, 8, 3, 53, tzinfo=timezone.utc)
+    SUMAS_0008 = datetime(2026, 12, 7, 8, 8, 54, tzinfo=timezone.utc)
+    SUMAS_0114 = datetime(2026, 12, 7, 9, 14, tzinfo=timezone.utc)
+
+    def _sumas(self, body, now, previous):
+        return next(r for r in border.parse_cbp(body, now, previous)["records"] if r["crossing"] == "sumas")
+
+    def test_cbp_early_slot_is_as_old_as_the_read_before_it_appeared(self):
+        from road_conditions import state
+        body = H.load("cbp_sumas_early_slot.json")
+        blank = {"records": [{"id": "cbp:sumas", "update_text": "", "reported_at": None}]}
+        first = self._sumas(body, self.SUMAS_0008, (self.SUMAS_0003, blank))
+        self.assertEqual(first["update_text"], "At 2:00 am PST")
+        self.assertEqual(first["reported_at"], self.SUMAS_0003.isoformat())
+        # Later reads keep that answer, so the wait is current at 01:14 and ages from 00:03:53 ...
+        later = self._sumas(body, self.SUMAS_0114, (self.SUMAS_0008, {"records": [first]}))
+        self.assertEqual(later["reported_at"], self.SUMAS_0003.isoformat())
+        self.assertLess(self.SUMAS_0114 - self.SUMAS_0003, state.CBP_STALE)
+        # ... never from the stated 2:00 am, even once that time has passed.
+        after = self._sumas(body, self.SUMAS_0003 + state.CBP_STALE, (self.SUMAS_0114, {"records": [later]}))
+        self.assertEqual(after["reported_at"], self.SUMAS_0003.isoformat())
+
+    def test_cbp_early_slot_on_the_first_read_is_unknown(self):
+        self.assertIsNone(self._sumas(H.load("cbp_sumas_early_slot.json"), self.SUMAS_0114, None)["reported_at"])
+
+    def test_cbp_early_slot_already_unknown_stays_unknown(self):
+        body = H.load("cbp_sumas_early_slot.json")
+        unknown = {"records": [{"id": "cbp:sumas", "update_text": "At 2:00 am PST", "reported_at": None}]}
+        self.assertIsNone(self._sumas(body, self.SUMAS_0114, (self.SUMAS_0008, unknown))["reported_at"])
+
+    def test_cbp_unchanged_entry_never_gets_newer_when_the_date_rolls_over(self):
+        # "At 9:00 pm PST" entered 12-06 stays put past midnight; the port's date moves to 12-07.
+        body = H.load("cbp_sumas_early_slot.json")
+        body[0]["passenger_vehicle_lanes"]["standard_lanes"]["update_time"] = "At 9:00 pm PST"
+        nine = datetime(2026, 12, 7, 5, 0, tzinfo=timezone.utc)
+        prev = {"records": [{"id": "cbp:sumas", "update_text": "At 9:00 pm PST", "reported_at": nine.isoformat()}]}
+        rec = self._sumas(body, self.SUMAS_0003, (self.SUMAS_0003 - timedelta(minutes=5), prev))
+        self.assertIn(rec["reported_at"], (None, nine.isoformat()))
+        rec = self._sumas(body, self.SUMAS_0003, (self.SUMAS_0003 - timedelta(minutes=5), None))
+        self.assertIsNone(rec["reported_at"])
+
+    def test_cbp_time_far_ahead_is_unreadable(self):
+        body = H.load("cbp_sumas_early_slot.json")
+        body[0]["passenger_vehicle_lanes"]["standard_lanes"]["update_time"] = "At 5:00 am PST"
+        prev = (self.SUMAS_0008, {"records": []})
+        self.assertIsNone(self._sumas(body, self.SUMAS_0114 - timedelta(minutes=10), prev)["reported_at"])
+
     def test_cbsa(self):
         recs = {r["crossing"]: r for r in border.parse_cbsa(H.text("cbsa_bwt.csv"), NOW)["records"]}
         sumas = recs["sumas"]
