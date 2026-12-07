@@ -56,6 +56,19 @@ def applies(direction, bearing):
     return "both"
 
 
+def certain_way(direction, bearing):
+    """``fwd``/``rev`` when a compass letter maps onto the route with certainty, else None.
+
+    For evidence that a road is passable (see ``state.covers``): no letter, no bearing, or a
+    bearing within the ambiguous band around perpendicular is not certain, where :func:`applies`
+    would say "both" for a closure.
+    """
+    if direction not in ("N", "S", "E", "W") or bearing is None:
+        return None
+    way = applies(direction, bearing)
+    return way if way in ("fwd", "rev") else None
+
+
 def place_event(ev, line, sections):
     """``(c0, c1)`` chainage range of an event on the route, or None if it isn't on it."""
     geom = ev.get("geom")

@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 from . import text as T
-from .match import applies
+from .match import applies, certain_way
 from .providers import REGIONS
 from .providers.base import parse_iso
 from .providers.drivebc import is_active, starts_later
@@ -39,7 +39,21 @@ DIRECTIONS = ("fwd", "rev")
 
 
 def covers(*ways):
-    """The travel directions that evidence for ``ways`` ("fwd", "rev", "both") speaks for."""
+    """The travel directions that evidence a road is passable speaks for: the one asymmetric rule.
+
+    When a direction is uncertain, *closure* evidence applies to both directions and *reopening*
+    evidence applies to neither. Evidence may restore a drive time only for a direction it covers
+    explicitly and unambiguously:
+
+    - ``"fwd"`` / ``"rev"``: a direction the report names *and* we map onto the route with
+      certainty (``match.certain_way``);
+    - ``"both"``: only where the source genuinely means every direction (a whole-feed events read
+      with the closure gone), never as a stand-in for an unsure bearing match;
+    - ``None`` (no direction on a directional report, no bearing, a bearing near perpendicular):
+      covers nothing.
+
+    The closing side of the rule lives with each closure (``match.applies``: unsure → both).
+    """
     out = set()
     for w in ways:
         out |= set(DIRECTIONS) if w == "both" else {w} & set(DIRECTIONS)
@@ -90,7 +104,7 @@ def pass_report_live(rep, now):
     return bool(rep) and fresh(rep.get("reported_at"), now, PASS_STALE)
 
 
-def pass_report_ok(rep, now, mine=lambda r: True):
+def pass_report_ok(rep, now, mine):
     """A WSDOT pass report may say Open: fresh, with a road condition *and* a restriction status
     that covers my direction (``mine(restriction)``).
 
@@ -267,22 +281,34 @@ def _pass(sec, p, m, direction, now, fmt, lines):
         rep = reports[0] if reports else None
         out.update(kind="wsdot", reading=rep)
 
+        bearing = m.get("pass_bearing")
+
+        def letter_of(r):
+            return ((r.get("direction") or "").strip()[:1]).upper()
+
         def way_of(r):
-            letter = ((r.get("direction") or "")[:1]).upper()
-            return applies(letter, m.get("pass_bearing", 90.0)) if letter and letter in "NSEW" else "both"
+            # Closing side: a restriction applies to me unless it surely names the other direction.
+            letter = letter_of(r)
+            return applies(letter, bearing) if letter in ("N", "S", "E", "W") and bearing is not None else "both"
 
         def is_mine(r):
             return way_of(r) in ("both", direction)
 
+        def sure_mine(r):
+            # Reopening side: only a line that certainly names my direction (see ``covers``).
+            return certain_way(letter_of(r), bearing) == direction
+
         if rep:
             out["reported_at"] = rep["reported_at"]
             out["live"] = pass_report_live(rep, now)
-            out["fresh"] = pass_report_ok(rep, now, is_mine)
+            out["fresh"] = pass_report_ok(rep, now, sure_mine)
             if out["live"]:
-                # What the report says something about: each restriction line for its direction
-                # (one with no direction for both). A time-fresh report that is silent on my
-                # direction is no evidence that my direction reopened.
-                out["covers"] = sorted(covers(*(way_of(r) for r in rep.get("restrictions") or []
+                # What the report says something about, under the one asymmetric rule (``covers``):
+                # a line counts for a direction only when it certainly names that direction. A
+                # time-fresh report silent on, or unsure about, my direction is no evidence that
+                # my direction reopened.
+                out["covers"] = sorted(covers(*(certain_way(letter_of(r), bearing)
+                                                for r in rep.get("restrictions") or []
                                                 if (r.get("text") or "").strip())))
         if rep and out.get("live"):
             # Closures and warnings count whenever the report is current, even if the

@@ -4,8 +4,11 @@ The class of bug: a closure that disappears only because the evidence for it lap
 into a drive time, through some source or some direction the rule forgot (a WSDOT pass report did:
 first on any later timestamp, then on a fresh report that spoke only of the other direction).
 
-The rule: evidence that a section is (still) passable counts only for the direction(s) it covers;
-a report with no direction covers both. Every closure feed is a row in one table, and a source
+The rule (``state.covers``), asymmetric: when a direction is uncertain, closure evidence applies to
+both directions and reopening evidence to neither. Evidence restores a drive time only for a
+direction it covers explicitly and unambiguously; "no direction" counts as every direction only
+where the source genuinely means that (a whole-feed events read with the closure gone), never when
+our bearing match is unsure. Every closure feed is a row in one table, and a source
 added to ``CLOSURE_SOURCES`` without a row fails ``test_every_closure_source_is_in_the_table``.
 
 For each row, with only that row's evidence lapsing (everything else current):
@@ -15,7 +18,10 @@ For each row, with only that row's evidence lapsing (everything else current):
 - the direction-mismatch row: a report covering only the other direction leaves mine without a
   drive time while the other direction counts it; a source whose reports carry no direction (a
   whole-feed read) lapses and reopens both directions together;
-- an applicable reopening (my direction, or no direction) brings the drive time back.
+- an applicable reopening (my direction, certainly matched; or a whole-feed read) brings the drive
+  time back;
+- the certainty table (source × evidence direction × bearing: matched, opposite, ambiguous,
+  unknown): the drive time comes back only when the evidence certainly covers my direction.
 
 Also here: more closure changes than any step cap all reach the page, checked at every time the
 server's answer can change, emitted as a step or not.
@@ -64,7 +70,7 @@ def _drivebc_events(test):
     _event(data).update(intervals=[[(NOW - timedelta(hours=1)).isoformat(), None]], alt_intervals=[])
     return {"source": "events", "data": data, "meta": meta, "trip": store.trips()[0], "say": "to the border",
             "url": "/?dir=fwd", "lapse": state.lapse(meta["drivebc.events"]["checked_at"], state.EVENTS_STALE),
-            "unrelated": "drivebc.stations", "refresh": _undirected_feed("drivebc.events", CLOSURE)}
+            "unrelated": "drivebc.stations", "refresh": _undirected_feed("drivebc.events", CLOSURE), "whole_feed": True}
 
 
 WSDOT_CLOSURE = {
@@ -89,7 +95,7 @@ def _wsdot_alerts(test):
     return {"source": "events", "data": data, "meta": meta, "trip": trip, "say": "to Pullman",
             "url": f"/?trip={trip.pk}&dir=fwd", "lapse": state.lapse(meta["wsdot.alerts"]["checked_at"],
                                                                      state.EVENTS_STALE),
-            "unrelated": "wsdot.weather", "refresh": _undirected_feed("wsdot.alerts", "wsdot:990001")}
+            "unrelated": "wsdot.weather", "refresh": _undirected_feed("wsdot.alerts", "wsdot:990001"), "whole_feed": True}
 
 
 def _pass_refresh(data, meta, t, scope):
@@ -113,7 +119,7 @@ def _wsdot_pass(test):
                              {"direction": "Westbound", "text": NO_RESTRICTIONS, "level": "none"}])
     return {"source": "wsdot_pass", "data": data, "meta": meta, "trip": trip, "say": "to Pullman",
             "url": f"/?trip={trip.pk}&dir=fwd", "lapse": state.lapse(at, state.PASS_STALE),
-            "unrelated": "wsdot.weather", "refresh": _pass_refresh}
+            "unrelated": "wsdot.weather", "refresh": _pass_refresh, "whole_feed": False}
 
 
 # feed → (closure source, scenario)
@@ -220,11 +226,67 @@ class ClosureSourceTableTests(_Steps):
                     _, data, meta = self._updated(sc, t, scope="none")
                     self._a_time(self._st(sc, at, "rev", data, meta), "a read with no direction covers rev")
 
-                # an applicable reopening: my direction, or no direction
+                # an applicable reopening: my direction (certainly matched), or a whole-feed read.
+                # A directional report's line with no direction is unsure: it reopens nothing.
                 for scope in ("mine", "none"):
                     ok, data, meta = self._updated(sc, t, scope=scope)
-                    if ok:
-                        self._a_time(self._st(sc, at, "fwd", data, meta), f"reopened ({scope})")
+                    if not ok:
+                        continue
+                    st = self._st(sc, at, "fwd", data, meta)
+                    if scope == "mine" or sc["whole_feed"]:
+                        self._a_time(st, f"reopened ({scope})")
+                    else:
+                        self._no_time(st, "a line with no direction is no reopening")
+
+    # Bearing certainty for the Pullman trip's Snoqualmie section, travelling fwd (eastbound):
+    # the route's bearing there, as the matcher would report it.
+    BEARINGS = {"matched": 90.0, "opposite": 270.0, "ambiguous": 0.0, "unknown": None}
+    EVIDENCE = {"mine": "E", "other": "W", "none": ""}
+
+    def _with_bearing(self, bearing):
+        real = store.matched
+
+        def matched(trip, data, meta):
+            hit = copy.deepcopy(real(trip, data, meta))
+            for m in hit["sections"].values():
+                if "pass_bearing" in m:
+                    m["pass_bearing"] = bearing
+            return hit
+        return mock.patch.object(store, "matched", matched)
+
+    def test_the_drive_time_comes_back_only_when_the_evidence_certainly_covers_me(self):
+        """source × evidence direction × bearing certainty. A whole-feed read is the one source that
+        genuinely means every direction; everything else needs a certain match onto fwd."""
+        for feed, (source, build) in SCENARIOS.items():
+            sc = build(self)
+            t = sc["lapse"] + timedelta(seconds=30)
+            at = t + timedelta(seconds=1)
+            for scope, letter in self.EVIDENCE.items():
+                for certainty, bearing in self.BEARINGS.items():
+                    with self.subTest(feed=feed, evidence=scope, bearing=certainty):
+                        ok, data, meta = self._updated(sc, t, scope=scope)
+                        if not ok:
+                            continue        # a whole-feed source has no directional reports
+                        with self._with_bearing(bearing):
+                            st = self._st(sc, at, "fwd", data, meta)
+                        if sc["whole_feed"]:
+                            # The whole-feed read is certain for both directions whatever the bearing...
+                            self.assertTrue(all(r["closure_sources"].get(source, True) for r in st["rows"]))
+                            # ...but the Pullman trip's pass report shares the section, and its lines
+                            # count only under a certain bearing: no drive time otherwise.
+                            certain = sc["trip"].pk == store.trips()[0].pk or certainty in ("matched", "opposite")
+                        else:
+                            from road_conditions.match import certain_way
+                            certain = certain_way(letter, bearing) == "fwd"
+                            # The table only passes if the uncertain cells really are uncertain.
+                            self.assertEqual(certain, (scope, certainty) in {("mine", "matched"),
+                                                                             ("other", "opposite")})
+                        if certain:
+                            self._a_time(st, "certain evidence for my direction")
+                        else:
+                            self._no_time(st, "uncertain or other-direction evidence restored nothing")
+                            self.assertFalse(any(r["state"] == "open" for r in st["rows"]
+                                                 if r["closure_sources"].get(source) is False))
 
     def test_the_frozen_page_never_shows_a_number_after_a_closure_source_lapses(self):
         for feed, (source, build) in SCENARIOS.items():
