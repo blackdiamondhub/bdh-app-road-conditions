@@ -325,26 +325,55 @@ class LayoutTests(BrowserBase):
         self.until(lambda drv: not self.layout()["ovf"], "the room to go")
 
     def test_strip_shows_four_cameras_then_more(self):
+        # Wall: up to 4 pictures then "+N". Phone (<=600 px): no sideways scroll; 1-3 cameras all show,
+        # 4+ show 2 pictures and "+N" as three equal cells.
         pullman = self.add_pullman()
         d = self.driver
-        for width, height in ((1920, 1080), (390, 844)):
+        strip = (
+            "var r = document.querySelector(arguments[0]), all = r.querySelectorAll('.rc-thumb[data-cam]'), s = r.querySelector('.rc-thumbs');"
+            "var vis = function (t) { return getComputedStyle(t).display !== 'none'; };"
+            "var shown = Array.prototype.filter.call(all, vis);"
+            "var more = Array.prototype.filter.call(r.querySelectorAll('.rc-thumbs-more'), vis);"
+            "var cells = shown.concat(more).map(function (t) { return Math.round(t.getBoundingClientRect().width); });"
+            "return {all: all.length, shown: shown.length, more: more.map(function (m) { return m.textContent.trim(); }), cells: cells,"
+            "        scroll: s.scrollWidth - s.clientWidth, right: Math.max.apply(null, shown.concat(more).map(function (t) { return t.getBoundingClientRect().right; })),"
+            "        box: s.getBoundingClientRect().right,"
+            "        pos: getComputedStyle(r.querySelector('.rc-thumb > img')).objectPosition,"
+            "        eager: Array.prototype.every.call(r.querySelectorAll('.rc-thumb > img'), function (i) { return i.loading === 'eager'; })};")
+        for width, height, cap in ((1920, 1080, 4), (390, 844, 2)):
             d.set_window_size(width, height)
             self.open_page(f"?trip={pullman}")
             row = d.execute_script(
                 "return Array.prototype.filter.call(document.querySelectorAll('.rc-seg[data-rc-row]'), function (r) {"
                 "  return r.querySelectorAll('.rc-thumb[data-cam]').length > 4; })[0].dataset.rcRow;")
             self.css(f'.rc-seg[data-rc-row="{row}"] .rc-what').click()
-            got = d.execute_script(
-                "var r = document.querySelector('.rc-seg.rc-sel'), all = r.querySelectorAll('.rc-thumb[data-cam]');"
-                "var shown = Array.prototype.filter.call(all, function (t) { return getComputedStyle(t).display !== 'none'; });"
-                "var more = Array.prototype.filter.call(r.querySelectorAll('.rc-thumbs-more'), function (t) { return getComputedStyle(t).display !== 'none'; });"
-                "return {all: all.length, shown: shown.length, more: more.map(function (m) { return m.textContent.trim(); }),"
-                "        eager: Array.prototype.every.call(r.querySelectorAll('.rc-thumb > img'), function (i) { return i.loading === 'eager'; })};")
-            self.assertLessEqual(got["shown"], 4, (width, got))
+            got = d.execute_script(strip, ".rc-seg.rc-sel")
+            self.assertEqual(got["shown"], cap, (width, got))
             self.assertEqual(len(got["more"]), 1, (width, got))
-            self.assertTrue(got["more"][0].startswith(f"+{got['all'] - got['shown']}"), (width, got))
+            self.assertTrue(got["more"][0].startswith(f"+{got['all'] - cap}"), (width, got))
+            self.assertLessEqual(got["scroll"], 0, (width, got))
+            self.assertLessEqual(got["right"], got["box"] + 0.5, (width, got))
+            # The agency caption band at the top is cropped off cleanly.
+            self.assertEqual(got["pos"], "50% 65%", (width, got))
             # The open row's pictures load now, not on a sideways scroll that may never come.
             self.assertTrue(got["eager"], (width, got))
+            if width == 390:
+                d.execute_script("document.querySelector('.rc-seg.rc-sel .rc-thumbs').scrollIntoView({block: 'center'});")
+                self.shot("strip-phone-more")
+                self.assertLessEqual(max(got["cells"]) - min(got["cells"]), 1, ("three equal cells", got))
+                # A section with 1-3 cameras shows them all, with no "+N".
+                few = d.execute_script(
+                    "return Array.prototype.filter.call(document.querySelectorAll('.rc-seg[data-rc-row]'), function (r) {"
+                    "  var n = r.querySelectorAll('.rc-thumb[data-cam]').length; return n >= 1 && n <= 3; }).map(function (r) { return r.dataset.rcRow; });")
+                self.assertTrue(few, "a section with 1-3 cameras on the Pullman trip")
+                self.css(f'.rc-seg[data-rc-row="{few[0]}"] .rc-what').click()
+                got = d.execute_script(strip, ".rc-seg.rc-sel")
+                self.assertEqual((got["shown"], got["more"]), (got["all"], []), got)
+                self.assertLessEqual(got["scroll"], 0, got)
+        # The full-screen viewer shows the whole picture, caption included.
+        self.css(".rc-seg.rc-sel .rc-thumb[data-cam]").click()
+        self.until(lambda drv: self.css("#rc-viewer").is_displayed(), "the viewer")
+        self.assertEqual(d.execute_script("return getComputedStyle(document.querySelector('.rc-vw-img')).objectFit;"), "contain")
 
     def test_agency_details_are_closed_by_default(self):
         self.use("closed")
