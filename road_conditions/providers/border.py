@@ -80,26 +80,28 @@ def cbp_time(date_text, update_text, now, ahead=timedelta(minutes=15)):
     return dt
 
 
-def cbp_reported_at(date_text, update_text, now, before):
-    """When a CBP wait was entered, as far as we can tell, or None.
+def cbp_anchor(date_text, update_text, now, record, previous_at):
+    """When a CBP entry was made, as far as we can tell: ``(text, anchor)``; anchor None is unknown.
 
-    ``before`` is the same port's record in the last stored read and ``previous_at`` that read's time
-    (``(record_or_None, previous_at_or_None)``). The stated time is used when it isn't ahead of us. A
-    wait whose text hasn't changed since the last read keeps the earlier answer, so neither a slot
-    entered early nor a date that rolls over at midnight under an old entry makes it look newer. A
-    new entry stated ahead of us was entered after the last read: it's as old as that read. With no
-    earlier read we can't tell (None: no current wait).
+    The answer is fixed when the entry's text first appears and kept, unchanged, on every later poll
+    until the text changes, whether or not that poll has a usable wait. A poll with no entry text
+    keeps the last entry's answer too. So reaching a stated time, a midnight date roll, an app start
+    mid-slot or one incomplete poll never makes an entry look newer.
+
+    ``record`` is the same port's record in the last stored read, taken at ``previous_at``. A new
+    entry gets its stated time when that isn't ahead of us. One stated up to ``CBP_EARLY`` ahead was
+    entered after the last read, so it is as old as that read; with no earlier read, unknown.
     """
-    record, previous_at = before
+    if record and record.get("anchored") and (not update_text or record.get("update_text") == update_text):
+        return record.get("update_text"), record.get("anchor")
+    if not update_text:
+        return "", None
     stated = cbp_time(date_text, update_text, now, ahead=CBP_EARLY)
     if stated is None:
-        return None
-    on_time = stated - now <= timedelta(minutes=15)
-    if record and record.get("update_text") == update_text:
-        if record.get("reported_at"):
-            return min(datetime.fromisoformat(record["reported_at"]), stated)
-        return stated if on_time else None    # already there, and already unknown, at the last read
-    return stated if on_time else previous_at
+        return update_text, None
+    if stated - now <= timedelta(minutes=15):
+        return update_text, iso(stated)
+    return update_text, iso(previous_at)
 
 
 def parse_cbp(body, now, previous=None):
@@ -124,9 +126,7 @@ def parse_cbp(body, now, previous=None):
             status, minutes = "Port closed", None
         rid = f"cbp:{wanted[p['port_number']]}"
         text = str(lanes.get("update_time") or "").strip()
-        reported = None
-        if minutes is not None:
-            reported = cbp_reported_at(p.get("date"), text, now, (earlier.get(rid), previous_at))
+        text, anchor = cbp_anchor(p.get("date"), text, now, earlier.get(rid), previous_at)
         out.append({
             "id": rid,
             "crossing": wanted[p["port_number"]],
@@ -135,7 +135,9 @@ def parse_cbp(body, now, previous=None):
             "status": status,
             "lanes_open": int(lanes["lanes_open"]) if str(lanes.get("lanes_open") or "").isdigit() else None,
             "update_text": text,
-            "reported_at": iso(reported),
+            "anchored": True,
+            "anchor": anchor,
+            "reported_at": anchor if minutes is not None else None,
         })
     return {"records": out}
 

@@ -343,52 +343,82 @@ class BorderTests(unittest.TestCase):
 
     # A real early slot: Sumas, 12-07. The 00:03:53 PST read had no time; by 00:08:54 the port said
     # "At 2:00 am PST", and still did at 01:14 (fixture cbp_sumas_early_slot.json, read then).
-    SUMAS_0003 = datetime(2026, 12, 7, 8, 3, 53, tzinfo=timezone.utc)
-    SUMAS_0008 = datetime(2026, 12, 7, 8, 8, 54, tzinfo=timezone.utc)
-    SUMAS_0114 = datetime(2026, 12, 7, 9, 14, tzinfo=timezone.utc)
+    def _at(self, h, m, s=0):
+        return datetime(2026, 12, 7, 8, 0, tzinfo=timezone.utc) + timedelta(hours=h, minutes=m, seconds=s)
 
-    def _sumas(self, body, now, previous):
-        return next(r for r in border.parse_cbp(body, now, previous)["records"] if r["crossing"] == "sumas")
+    def _replay(self, polls, previous=None):
+        """Feed ``(time, text, wait)`` polls of the real Sumas record through the parser, each with
+        the read before it, and return ``(time, record, current)`` for each poll. ``wait`` None is a
+        poll with no usable wait ("Update Pending")."""
+        from road_conditions import state
+        out = []
+        for t, text, wait in polls:
+            body = H.load("cbp_sumas_early_slot.json")
+            body[0]["passenger_vehicle_lanes"]["standard_lanes"].update(
+                update_time=text, delay_minutes="" if wait is None else str(wait),
+                operational_status="Update Pending" if wait is None else "no delay")
+            data = border.parse_cbp(body, t, previous)
+            rec = next(r for r in data["records"] if r["crossing"] == "sumas")
+            current = state.current(rec["reported_at"], "border.cbp", {"border.cbp": {"checked_at": t}}, t)
+            out.append((t, rec, current))
+            previous = (t, data)
+        return out
+
+    def test_cbp_real_sample_parses_as_an_early_slot(self):
+        body = H.load("cbp_sumas_early_slot.json")
+        self.assertEqual(body[0]["passenger_vehicle_lanes"]["standard_lanes"]["update_time"], "At 2:00 am PST")
+        rec = border.parse_cbp(body, self._at(1, 14), None)["records"][0]
+        self.assertEqual(rec["update_text"], "At 2:00 am PST")
+        self.assertIsNone(rec["reported_at"])          # first read ever, stated ahead: unknown
 
     def test_cbp_early_slot_is_as_old_as_the_read_before_it_appeared(self):
         from road_conditions import state
-        body = H.load("cbp_sumas_early_slot.json")
-        blank = {"records": [{"id": "cbp:sumas", "update_text": "", "reported_at": None}]}
-        first = self._sumas(body, self.SUMAS_0008, (self.SUMAS_0003, blank))
-        self.assertEqual(first["update_text"], "At 2:00 am PST")
-        self.assertEqual(first["reported_at"], self.SUMAS_0003.isoformat())
-        # Later reads keep that answer, so the wait is current at 01:14 and ages from 00:03:53 ...
-        later = self._sumas(body, self.SUMAS_0114, (self.SUMAS_0008, {"records": [first]}))
-        self.assertEqual(later["reported_at"], self.SUMAS_0003.isoformat())
-        self.assertLess(self.SUMAS_0114 - self.SUMAS_0003, state.CBP_STALE)
-        # ... never from the stated 2:00 am, even once that time has passed.
-        after = self._sumas(body, self.SUMAS_0003 + state.CBP_STALE, (self.SUMAS_0114, {"records": [later]}))
-        self.assertEqual(after["reported_at"], self.SUMAS_0003.isoformat())
+        slot = "At 2:00 am PST"
+        polls = self._replay([(self._at(0, 3, 53), "", None), (self._at(0, 8, 54), slot, 0),
+                              (self._at(1, 14), slot, 0), (self._at(2, 5), slot, 0),
+                              (self._at(0, 3, 53) + state.CBP_STALE + timedelta(minutes=1), slot, 0)])
+        anchor = self._at(0, 3, 53).isoformat()
+        self.assertEqual([r["reported_at"] for _, r, _ in polls[1:]], [anchor] * 4)
+        self.assertEqual([c for _, _, c in polls[1:]], [True, True, True, False])
 
-    def test_cbp_early_slot_on_the_first_read_is_unknown(self):
-        self.assertIsNone(self._sumas(H.load("cbp_sumas_early_slot.json"), self.SUMAS_0114, None)["reported_at"])
+    def test_cbp_first_read_mid_slot_stays_unknown_after_the_stated_time(self):
+        # The app starts at 00:08 with the slot already up: unknown, and still unknown at 02:05.
+        slot = "At 2:00 am PST"
+        polls = self._replay([(self._at(0, 8, 54), slot, 0), (self._at(1, 14), slot, 0), (self._at(2, 5), slot, 0)])
+        self.assertEqual([r["reported_at"] for _, r, _ in polls], [None, None, None])
+        self.assertEqual([c for _, _, c in polls], [False, False, False])
 
-    def test_cbp_early_slot_already_unknown_stays_unknown(self):
-        body = H.load("cbp_sumas_early_slot.json")
-        unknown = {"records": [{"id": "cbp:sumas", "update_text": "At 2:00 am PST", "reported_at": None}]}
-        self.assertIsNone(self._sumas(body, self.SUMAS_0114, (self.SUMAS_0008, unknown))["reported_at"])
+    def test_cbp_poll_without_a_usable_wait_keeps_the_entry_age(self):
+        slot = "At 2:00 am PST"
+        for gap_text in (slot, ""):            # the gap poll keeps the slot's text, or loses it
+            with self.subTest(gap_text=gap_text):
+                polls = self._replay([(self._at(0, 3, 53), "", None), (self._at(0, 8, 54), slot, 0),
+                                      (self._at(1, 0), gap_text, None), (self._at(2, 5), slot, 0),
+                                      (self._at(3, 15), slot, 0)])
+                self.assertIsNone(polls[2][1]["reported_at"])
+                self.assertEqual(polls[3][1]["reported_at"], self._at(0, 3, 53).isoformat())
+                self.assertTrue(polls[3][2])
+                # 03:15 is past the 00:03:53 entry's limit: never re-read as a fresh 02:00 entry.
+                self.assertEqual(polls[4][1]["reported_at"], self._at(0, 3, 53).isoformat())
+                self.assertFalse(polls[4][2])
 
     def test_cbp_unchanged_entry_never_gets_newer_when_the_date_rolls_over(self):
-        # "At 9:00 pm PST" entered 12-06 stays put past midnight; the port's date moves to 12-07.
-        body = H.load("cbp_sumas_early_slot.json")
-        body[0]["passenger_vehicle_lanes"]["standard_lanes"]["update_time"] = "At 9:00 pm PST"
+        # "At 9:00 pm PST" entered on 12-06 stays up past midnight; the port's date moves to 12-07.
         nine = datetime(2026, 12, 7, 5, 0, tzinfo=timezone.utc)
-        prev = {"records": [{"id": "cbp:sumas", "update_text": "At 9:00 pm PST", "reported_at": nine.isoformat()}]}
-        rec = self._sumas(body, self.SUMAS_0003, (self.SUMAS_0003 - timedelta(minutes=5), prev))
-        self.assertIn(rec["reported_at"], (None, nine.isoformat()))
-        rec = self._sumas(body, self.SUMAS_0003, (self.SUMAS_0003 - timedelta(minutes=5), None))
-        self.assertIsNone(rec["reported_at"])
+        prev = (self._at(0, -5), {"records": [{"id": "cbp:sumas", "update_text": "At 9:00 pm PST",
+                                               "anchored": True, "anchor": nine.isoformat()}]})
+        polls = self._replay([(self._at(0, 3), "At 9:00 pm PST", 0)], previous=prev)
+        self.assertEqual(polls[0][1]["reported_at"], nine.isoformat())
+        self.assertFalse(polls[0][2])
+
+    def test_cbp_new_entry_on_time_uses_its_stated_time(self):
+        polls = self._replay([(self._at(0, 3, 53), "", None), (self._at(1, 10), "At 1:00 am PST", 5)])
+        self.assertEqual(polls[1][1]["reported_at"], self._at(1, 0).isoformat())
+        self.assertTrue(polls[1][2])
 
     def test_cbp_time_far_ahead_is_unreadable(self):
-        body = H.load("cbp_sumas_early_slot.json")
-        body[0]["passenger_vehicle_lanes"]["standard_lanes"]["update_time"] = "At 5:00 am PST"
-        prev = (self.SUMAS_0008, {"records": []})
-        self.assertIsNone(self._sumas(body, self.SUMAS_0114 - timedelta(minutes=10), prev)["reported_at"])
+        polls = self._replay([(self._at(0, 3, 53), "", None), (self._at(1, 4), "At 5:00 am PST", 0)])
+        self.assertIsNone(polls[1][1]["reported_at"])
 
     def test_cbsa(self):
         recs = {r["crossing"]: r for r in border.parse_cbsa(H.text("cbsa_bwt.csv"), NOW)["records"]}
