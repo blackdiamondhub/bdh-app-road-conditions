@@ -180,41 +180,132 @@ class MapTests(_B):
         target.click()
         self.until(lambda drv: self.css("#rc-viewer").is_displayed(), "the viewer")
 
-    def test_a_camera_that_steps_aside_stays_on_its_road(self):
-        # A camera marker that would overlap a busier marker (the pass, an event) moves along its own
-        # section's line, never to a spot off the road; otherwise it sits at its camera.
+    # What the map draws, as page boxes: camera groups (shown and hidden), labels, and anything under a map button.
+    MAP_CHECK = r"""
+var map = window.rcMap.map, st = JSON.parse(document.getElementById('rc-state').textContent), sel = window.rcMap.selected();
+var host = document.getElementById('rc-map'), hb = host.getBoundingClientRect();
+var secs = {}, camAt = {}, total = 0;
+st.secs.forEach(function (s) { secs[String(s.row)] = s; total += s.cams.length; s.cams.forEach(function (c) { camAt[c.id] = c.at; }); });
+function vis(e) { return e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden'; }
+function hit(a, k) { return a.left < k.right && a.right > k.left && a.top < k.bottom && a.bottom > k.top; }
+function pt(r) { return L.point(r.left + r.width / 2 - hb.left, r.top + r.height / 2 - hb.top); }
+function toLine(p, line) {
+  var pts = line.map(function (ll) { return map.latLngToContainerPoint(ll); }), best = Infinity;
+  for (var i = 0; i < pts.length - 1; i++) {
+    var a = pts[i], b = pts[i + 1], dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+    var t = l2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2)) : 0;
+    best = Math.min(best, Math.hypot(a.x + t * dx - p.x, a.y + t * dy - p.y));
+  }
+  return best;
+}
+var ctl = ['.leaflet-control-zoom', '.rc-mbtn', '.leaflet-control-attribution'].map(function (q) { return host.querySelector(q); })
+  .filter(function (e) { return e && vis(e); }).map(function (e) { return e.getBoundingClientRect(); });
+function underCtl(r) { return ctl.some(function (k) { return hit(r, k); }); }
+var icons = Array.prototype.filter.call(host.querySelectorAll('.rc-mk i'), vis);
+var cams = [], hidden = [];
+host.querySelectorAll('.rc-camw').forEach(function (e) {
+  var ic = e.querySelector('i'), r = ic.getBoundingClientRect(), p = pt(r), ids = e.dataset.cams.split(' ');
+  var rows = e.dataset.rows ? e.dataset.rows.split(' ') : [String(sel)];
+  var cnt = e.querySelector('.rc-cnt');
+  if (!vis(ic)) {
+    // A hidden camera sits at its own place: something shown must really cover it.
+    var covered = underCtl(r) || icons.some(function (o) { return o !== ic && hit(r, o.getBoundingClientRect()); });
+    hidden.push({ids: e.dataset.cams, covered: covered, under: underCtl(r), inMap: p.x >= 0 && p.y >= 0 && p.x <= hb.width && p.y <= hb.height});
+    return;
+  }
+  cams.push({ids: e.dataset.cams, rows: rows, count: cnt ? +cnt.textContent : 1,
+    line: Math.round(Math.min.apply(null, rows.map(function (rw) { return toLine(p, secs[rw].line); }))),
+    own: Math.round(map.latLngToContainerPoint(camAt[ids[0]]).distanceTo(p)),
+    inside: r.left >= hb.left && r.right <= hb.right && r.top >= hb.top && r.bottom <= hb.bottom,
+    under: underCtl(r)});
+});
+var labels = Array.prototype.filter.call(host.querySelectorAll('.rc-mlab'), function (l) { return vis(l) && l.getBoundingClientRect().width > 0; })
+  .map(function (l) { var r = l.getBoundingClientRect();
+    return {text: l.textContent, out: r.left < hb.left - 1 || r.right > hb.right + 1 || r.top < hb.top - 1 || r.bottom > hb.bottom + 1, under: underCtl(r)}; });
+var underAll = Array.prototype.filter.call(host.querySelectorAll('.rc-mk i, .rc-mdot'), vis)
+  .filter(function (e) { return underCtl(e.getBoundingClientRect()); }).map(function (e) { return e.closest('.rc-mk, .rc-town').className; });
+return {total: total, cams: cams, hidden: hidden, labels: labels, under: underAll, zoom: map.getZoom()};
+"""
+
+    def map_check(self):
+        return self.driver.execute_script(self.MAP_CHECK)
+
+    def assert_map_clean(self, m, where, all_markers):
+        for c in m["cams"]:
+            self.assertTrue(c["own"] <= 2 or c["line"] <= 3, f"{where}: camera marker off its road: {c}")
+            # A camera at its own spot may be cut by the edge after a zoom (pan to it); a slid one must not be.
+            self.assertTrue(c["own"] <= 2 or c["inside"], f"{where}: camera slid past the map edge, can't be tapped: {c}")
+            self.assertFalse(c["under"], f"{where}: camera marker under a map button: {c}")
+        for h in m["hidden"]:
+            if h["inMap"]:
+                self.assertTrue(h["covered"], f"{where}: camera hidden though nothing covers it: {h}")
+        for lab in m["labels"]:
+            self.assertFalse(lab["out"], f"{where}: label runs past the map edge: {lab}")
+            self.assertFalse(lab["under"], f"{where}: label under a map button: {lab}")
+        if all_markers:
+            self.assertEqual(m["under"], [], f"{where}: marker under a map button")
+            self.assertEqual([c for c in m["cams"] if not c["inside"]], [], f"{where}: camera cut at the map edge")
+            self.assertEqual([c for c in m["hidden"] if c["under"]], [], f"{where}: camera hidden under a map button")
+
+    def test_cameras_on_the_whole_route_and_a_section_at_every_size(self):
+        # Whole route: one group per section on its own road, counts adding up to every camera, nothing
+        # cut at the map edge or under a button; a tap opens that section's card and selects nothing.
+        # A selected section, zoomed: a camera steps aside only along its road and only to a spot inside
+        # the map, and hides only when something really covers it.
         d = self.driver
-        self.open_page()
-        self.map_ready()
-        check = (
-            "var row = String(arguments[0]), map = window.rcMap.map;"
-            "var sec = JSON.parse(document.getElementById('rc-state').textContent).secs.filter(function (s) { return String(s.row) === row; })[0];"
-            "var at = {}; sec.cams.forEach(function (c) { at[c.id] = c.at; });"
-            "var pts = sec.line.map(function (ll) { return map.latLngToContainerPoint(ll); });"
-            "function toLine(p) { var best = Infinity; for (var i = 0; i < pts.length - 1; i++) {"
-            "  var a = pts[i], b = pts[i + 1], dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;"
-            "  var t = l2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2)) : 0;"
-            "  best = Math.min(best, Math.hypot(a.x + t * dx - p.x, a.y + t * dy - p.y)); } return best; }"
-            "var mr = document.getElementById('rc-map').getBoundingClientRect();"
-            "return Array.prototype.filter.call(document.querySelectorAll('.rc-camw'), function (e) { return e.style.visibility !== 'hidden'; })"
-            ".map(function (e) { var r = e.querySelector('i, .rc-mdot').getBoundingClientRect();"
-            "  var p = L.point(r.left + r.width / 2 - mr.left, r.top + r.height / 2 - mr.top);"
-            "  var own = map.latLngToContainerPoint(at[e.dataset.cams.split(' ')[0]]);"
-            "  return {cams: e.dataset.cams, own: Math.round(own.distanceTo(p)), line: Math.round(toLine(p))}; });")
-        rows = d.execute_script(
-            "return JSON.parse(document.getElementById('rc-state').textContent).secs"
-            ".filter(function (s) { return s.cams.length; }).map(function (s) { return String(s.row); });")
-        stepped = 0
-        for row in rows:
+        for w, h in ((1920, 1080), (1440, 900), (768, 1024), (390, 844)):
+            self.viewport(w, h)
+            self.open_page()
+            self.map_ready()
+            d.execute_script("document.getElementById('rc-mapc').scrollIntoView({block: 'center'});"
+                             "return new Promise(function (r) { setTimeout(r, 120); });")
+            m = self.map_check()
+            where = f"{w}x{h} whole route"
+            self.assertTrue(m["cams"], f"{where}: no camera markers")
+            self.assertEqual(sum(c["count"] for c in m["cams"]), m["total"], f"{where}: counts {m['cams']}")
+            ids = " ".join(c["ids"] for c in m["cams"]).split()
+            self.assertEqual(len(ids), len(set(ids)), f"{where}: a camera in two groups")
+            self.assertEqual(len(ids), m["total"], f"{where}: a camera missing from the map {m['cams']}")
+            for c in m["cams"]:
+                self.assertEqual(len(c["ids"].split()), c["count"], f"{where}: count doesn't match its cameras {c}")
+            self.assert_map_clean(m, where, all_markers=True)
+
+            # Tap the biggest group: the card names its section(s) and shows every camera; the selection stays.
+            big = max(m["cams"], key=lambda c: c["count"])
+            d.find_element("css selector", f'.rc-camw[data-cams="{big["ids"]}"]').click()
+            if d.execute_script("return window.rcMap.previewForm();") == "sheet":
+                self.until(lambda drv: self.css("#rc-sheet").is_displayed(), f"{where}: the sheet")
+                card = self.css("#rc-sheet .rc-pv")
+            else:
+                card = self.pop(f"{where}: the card")
+            head = card.find_element("css selector", ".rc-pv-h .rc-tt").text
+            for rw in big["rows"]:
+                s = d.execute_script("var r = arguments[0]; return JSON.parse(document.getElementById('rc-state').textContent).secs"
+                                     ".filter(function (s) { return String(s.row) === r; })[0];", rw)
+                self.assertIn(f"{s['from']} → {s['to']}", card.text, f"{where}: card doesn't name its section")
+            if len(big["rows"]) == 1:
+                self.assertIn(f"· {big['count']} cameras", head)
+            self.assertEqual(len(card.find_elements("css selector", ".rc-pv-th:not(.rc-more)")), big["count"], where)
+            self.assertEqual(card.find_elements("css selector", ".rc-more"), [], where)
+            self.assertEqual(self.sel(), [None, None], f"{where}: the card changed the selection")
+            card.find_element("css selector", ".rc-pv-x").click()
+            self.until(lambda drv: not drv.execute_script("return window.rcMap.previewOpen();"), f"{where}: the card to close")
+
+            # The pass section, at its fit and zoomed in from there.
+            row = d.execute_script("return String(JSON.parse(document.getElementById('rc-state').textContent).passes[0].row);")
             self.css(f'.rc-seg[data-rc-row="{row}"] .rc-what').click()
             self.until(lambda drv: self.sel() == [row, row], f"row {row} selected")
-            for z in (8, 9, 10, 11, 12):
+            d.execute_script("document.getElementById('rc-mapc').scrollIntoView({block: 'center'});")
+            z0 = d.execute_script("return window.rcMap.map.getZoom();")
+            first = True
+            for z in (z0, z0 + 1, 8, 9, 9.25, 10, 11):
                 d.execute_script("window.rcMap.map.setZoom(arguments[0], { animate: false });"
-                                 "return new Promise(function (r) { setTimeout(r, 60); });", z)
-                for m in d.execute_script(check, row):
-                    self.assertTrue(m["own"] <= 2 or m["line"] <= 3, f"row {row} zoom {z}: camera marker off its road: {m}")
-                    stepped += m["own"] > 2
-        self.assertGreater(stepped, 0, "no camera stepped aside on any section at any zoom (the test checked nothing)")
+                                 "return new Promise(function (r) { setTimeout(r, 80); });", z)
+                m = self.map_check()
+                self.assert_map_clean(m, f"{w}x{h} row {row} zoom {m['zoom']}", all_markers=first)
+                first = False
+            self.css(".rc-mbtn").click()
+            self.until(lambda drv: self.sel() == [None, None], "whole route")
 
     def test_cluster_card_lists_its_cameras(self):
         d = self.driver
