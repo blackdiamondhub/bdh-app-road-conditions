@@ -409,6 +409,9 @@ def _version(meta):
     return tuple(sorted((k, v["checked_at"].isoformat() if v["checked_at"] else "") for k, v in meta.items()))
 
 
+data_version = _version
+
+
 def matched(trip, data, meta):
     """The trip's matched sections for these feeds, computed once per feed version.
 

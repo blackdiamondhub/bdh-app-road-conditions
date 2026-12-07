@@ -11,17 +11,43 @@ from datetime import timedelta
 
 from . import text as T
 from .match import applies, certain_way
-from .providers import REGIONS
+from .providers import FEEDS, REGIONS
 from .providers.base import parse_iso
 from .providers.drivebc import is_active, starts_later
 
 EVENTS_STALE = timedelta(minutes=30)
-STATION_STALE = timedelta(minutes=60)
-PASS_STALE = timedelta(minutes=90)
-BORDER_STALE = timedelta(minutes=60)
-# The DriveBC HEF limit is the largest observed gap between issues + 1 h.
-# TODO(hef): provisional 13 h until the 24 h capture on builder.mi finishes.
-HEF_STALE = timedelta(hours=13)
+
+# Every source that reports a status is judged on two clocks, and both must be current:
+# - feed liveness: our last good read of its feed, within FEED_LIVE (never less than two poll
+#   intervals, so a feed read every 30 min isn't dead between reads). This catches an outage.
+# - report age: the source's own "as of" time, within the limit below. Agencies update some
+#   reports only when something changes (a WSDOT pass report can sit unchanged for hours on a dry
+#   evening), so each limit is a normal quiet gap measured from the live feeds, with margin; not
+#   the worst case. Measurements: README "Freshness limits".
+FEED_LIVE = timedelta(minutes=30)
+# Measured 12-06 19:37 to 12-07 01:37 PT, every 5 min (HEF: 12-05 12:50 to 12-07 00:20, every 30 min).
+# DriveBC stations issue on the hour and show up ~14 min later (typical age 74 min, p95 114):
+# one missed issue is tolerated.
+DRIVEBC_STATION_STALE = timedelta(minutes=120)
+# WSDOT stations read every 15 min (age never past 30 min).
+WSDOT_STATION_STALE = timedelta(minutes=60)
+# WSDOT pass reports change only when the road does: the main passes (Snoqualmie, Stevens, White,
+# Manastash, Blewett) sat for up to 274 min on a dry evening.
+PASS_STALE = timedelta(hours=6)
+# CBP Sumas is entered by hand every 1-2 h in the evening (age up to 2 h 15 min).
+CBP_STALE = timedelta(hours=3)
+# CBSA posts every 20 min (age never past 35 min).
+CBSA_STALE = timedelta(minutes=60)
+# DriveBC high-elevation forecasts: largest gap between issues + 1 h. Issues at about 04:00, 10:00
+# and 15:00 (plus corrections); the largest gap is the overnight one, 15:00 to 04:00 = 13 h.
+HEF_STALE = timedelta(hours=14)
+# Feed key → report-age limit. Every status reading names its feed (``feed_of``).
+REPORT_STALE = {
+    "drivebc.stations": DRIVEBC_STATION_STALE, "wsdot.weather": WSDOT_STATION_STALE,
+    "wsdot.passes": PASS_STALE, "border.cbp": CBP_STALE, "border.cbsa": CBSA_STALE,
+    "drivebc.hef": HEF_STALE,
+}
+BORDER_FEEDS = {"US": "border.cbp", "CA": "border.cbsa"}
 CHECKING_FOR = timedelta(seconds=60)
 # A source time this far ahead of the hub clock is accepted (clock skew); further is not fresh.
 FUTURE_SLACK = timedelta(minutes=5)
@@ -93,18 +119,43 @@ def expiry(value, limit):
     return None if dt is None else dt + limit
 
 
-def station_ok(st, now):
-    """A station reading may count: fresh and carrying at least one temperature."""
-    return bool(st) and fresh(st.get("reported_at"), now, STATION_STALE) and \
+def feed_live_limit(key):
+    """How long a feed's last good read keeps it live: FEED_LIVE, or two poll intervals if longer."""
+    f = FEEDS.get(key)
+    return max(FEED_LIVE, 2 * timedelta(seconds=f.interval_s)) if f else FEED_LIVE
+
+
+def _checked(feeds, key):
+    return (feeds.get(key) or {}).get("checked_at") if feeds else None
+
+
+def current(value, key, feeds, now):
+    """The one freshness rule for a status reading from feed ``key``: the feed is live *and* the
+    report's own time is within its measured limit. Either clock lapsing makes it not current."""
+    return fresh(value, now, REPORT_STALE[key]) and fresh(_checked(feeds, key), now, feed_live_limit(key))
+
+
+def good_until(value, key, feeds):
+    """When a current reading stops being current (the earlier of its two clocks)."""
+    return _earliest(expiry(value, REPORT_STALE[key]), expiry(_checked(feeds, key), feed_live_limit(key)))
+
+
+def station_feed(st):
+    return "wsdot.weather" if (st or {}).get("provider") == "wsdot" else "drivebc.stations"
+
+
+def station_ok(st, now, feeds):
+    """A station reading may count: current and carrying at least one temperature."""
+    return bool(st) and current(st.get("reported_at"), station_feed(st), feeds, now) and \
         (st.get("air_c") is not None or st.get("road_c") is not None)
 
 
-def pass_report_live(rep, now):
-    """The report's time is fresh, so any closure or warning in it counts (even if other fields are blank)."""
-    return bool(rep) and fresh(rep.get("reported_at"), now, PASS_STALE)
+def pass_report_live(rep, now, feeds):
+    """The report is current, so any closure or warning in it counts (even if other fields are blank)."""
+    return bool(rep) and current(rep.get("reported_at"), "wsdot.passes", feeds, now)
 
 
-def pass_report_ok(rep, now, mine):
+def pass_report_ok(rep, now, mine, feeds):
     """A WSDOT pass report may say Open: fresh, with a road condition *and* a restriction status
     that covers my direction (``mine(restriction)``).
 
@@ -112,7 +163,7 @@ def pass_report_ok(rep, now, mine):
     report whose restriction lines cover only the other direction can't rule out
     a closure or chains on mine.
     """
-    if not pass_report_live(rep, now):
+    if not pass_report_live(rep, now, feeds):
         return False
     covered = any((r.get("text") or "").strip() and mine(r) for r in rep.get("restrictions") or [])
     return bool((rep.get("road_condition") or "").strip()) and covered
@@ -146,7 +197,7 @@ def evaluate(trip, sections, matched, feeds, direction, now, fmt, borders=None, 
 
     unplaced = [u for u in matched.get("unplaced", [])]
     state, word, reason = _banner(trip, sections, rows, causes, unplaced, direction, now, fmt, starting)
-    border = _border(trip, sections, borders or {}, direction, now)
+    border = _border(trip, sections, borders or {}, direction, now, feeds)
     return {
         "state": state, "word": word, "reason": reason,
         "as_of": min(as_of) if as_of else None,
@@ -162,6 +213,10 @@ def _section(sec, sections, m, feeds, direction, now, fmt, starting):
     cfg = REGIONS.get(sec["region"])
     row = {"idx": sec["idx"], "section": sec, "lines": [], "state": "open", "note": None, "as_of": None,
            "pass_state": None, "expires_at": None, "station_stale": None}
+    # Readings the page shows whatever the section's state, judged by the same two-clock rule.
+    row["forecasts_current"] = [h for h in (m or {}).get("forecasts") or []
+                                if current(h.get("issued_at"), "drivebc.hef", feeds, now)]
+    row["station_ok"] = station_ok((m or {}).get("station"), now, feeds)
     if cfg is None:
         row.update(state="nodata", note="No data for this section", closure_sources={}, closure_current=True)
         return row
@@ -207,22 +262,22 @@ def _section(sec, sections, m, feeds, direction, now, fmt, starting):
     pass_state = None
     p = sec.get("pass")
     if p:
-        pass_state = _pass(sec, p, m, direction, now, fmt, lines)
+        pass_state = _pass(sec, p, m, direction, now, fmt, lines, feeds)
         row["pass_state"] = pass_state
         if pass_state["fresh"] or pass_state.get("live"):
-            limit = PASS_STALE if pass_state["kind"] == "wsdot" else STATION_STALE
-            expires.append(expiry(pass_state["reported_at"], limit))
-    for h in m.get("forecasts") or []:
-        if fresh(h.get("issued_at"), now, HEF_STALE) and any("snowfall" in w.lower() for w in h.get("warnings") or []):
+            key = "wsdot.passes" if pass_state["kind"] == "wsdot" else station_feed(pass_state["reading"])
+            expires.append(good_until(pass_state["reported_at"], key, feeds))
+    for h in row["forecasts_current"]:
+        if any("snowfall" in w.lower() for w in h.get("warnings") or []):
             lines.append({"kind": "caution", "other": False, "id": h["id"], "at": sec["start"],
                           "text": f"Snowfall warning for {T.where(sec)}", "detail": "; ".join(h["warnings"]),
                           "source": "DriveBC", "cause": "Snowfall warning", "has_place": True})
-            expires.append(expiry(h["issued_at"], HEF_STALE))
+            expires.append(good_until(h["issued_at"], "drivebc.hef", feeds))
 
     st = m.get("station")
-    station_bad = bool(st) and not station_ok(st, now)
+    station_bad = bool(st) and not row["station_ok"]
     if st and not station_bad:
-        expires.append(expiry(st["reported_at"], STATION_STALE))
+        expires.append(good_until(st["reported_at"], station_feed(st), feeds))
     if station_bad:
         row["station_stale"] = st
 
@@ -271,7 +326,7 @@ def _caution_event(ev):
     return bool(ev.get("state_missing"))
 
 
-def _pass(sec, p, m, direction, now, fmt, lines):
+def _pass(sec, p, m, direction, now, fmt, lines, feeds):
     """Pass readings for this section; adds caution/closed lines. Returns the pass card state."""
     name = p["name"]
     out = {"name": name, "fresh": False, "kind": None, "reading": None, "restrictions": [], "reported_at": None,
@@ -300,8 +355,8 @@ def _pass(sec, p, m, direction, now, fmt, lines):
 
         if rep:
             out["reported_at"] = rep["reported_at"]
-            out["live"] = pass_report_live(rep, now)
-            out["fresh"] = pass_report_ok(rep, now, sure_mine)
+            out["live"] = pass_report_live(rep, now, feeds)
+            out["fresh"] = pass_report_ok(rep, now, sure_mine, feeds)
             if out["live"]:
                 # What the report says something about, under the one asymmetric rule (``covers``):
                 # a line counts for a direction only when it certainly names that direction. A
@@ -336,7 +391,7 @@ def _pass(sec, p, m, direction, now, fmt, lines):
         out.update(kind="station", reading=st)
         if st:
             out["reported_at"] = st["reported_at"]
-            out["fresh"] = station_ok(st, now)
+            out["fresh"] = station_ok(st, now, feeds)
         if st and out["fresh"] and st.get("road_c") is not None and st["road_c"] <= 0 and \
                 (st.get("surface") or "").lower() in WINTER_SURFACES:
             lines.append({"kind": "caution", "other": False, "id": st["id"] + ":road", "at": sec["start"],
@@ -445,7 +500,7 @@ def border_into(sections, crossing_at_end, direction, home_region):
     return ("US" if home_is_ca else "CA") if leaving_home else ("CA" if home_is_ca else "US")
 
 
-def _border(trip, sections, borders, direction, now):
+def _border(trip, sections, borders, direction, now, feeds):
     crossing = trip.get("crossing")
     if not crossing:
         return None
@@ -457,10 +512,11 @@ def _border(trip, sections, borders, direction, now):
         rec = borders.get(into)
         minutes = rec.get("minutes") if rec else None
         reported = rec.get("reported_at") if rec else None
-        is_fresh = minutes is not None and fresh(reported, now, BORDER_STALE)
+        key = BORDER_FEEDS[into]
+        is_fresh = minutes is not None and current(reported, key, feeds, now)
         out["waits"].append({"into": into, "minutes": minutes if is_fresh else None, "fresh": is_fresh,
                              "reported_at": reported, "last_minutes": minutes,
-                             "expires_at": expiry(reported, BORDER_STALE) if is_fresh else None,
+                             "expires_at": good_until(reported, key, feeds) if is_fresh else None,
                              "status": rec.get("status") if rec else None, "mine": into == yours})
     return out
 
@@ -498,6 +554,15 @@ def change_times(sections, matched, feeds, borders, now, horizon=timedelta(hours
         add(lapse(value, limit), closure)          # ages out
         add(_shift(value, -FUTURE_SLACK), closure)  # a reading from "the future" becomes usable
 
+    live_seen = set()
+
+    def report(value, key, closure=False):
+        # Both clocks of the one freshness rule (``current``): the report's age and its feed's read.
+        reading(value, REPORT_STALE[key], closure)
+        if (key, closure) not in live_seen:
+            live_seen.add((key, closure))
+            reading(_checked(feeds, key), feed_live_limit(key), closure)
+
     seen_feeds = set()
     for sec in sections:
         cfg = REGIONS.get(sec["region"])
@@ -516,15 +581,15 @@ def change_times(sections, matched, feeds, borders, now, horizon=timedelta(hours
         for rep in m.get("pass_reports") or []:
             # A WSDOT pass report is closure evidence (CLOSURE_SOURCES["wsdot_pass"]): its lapse and
             # its arrival can start or end a closure verdict, so they are never budgeted away.
-            reading(rep.get("reported_at"), PASS_STALE, closure=True)
+            report(rep.get("reported_at"), "wsdot.passes", closure=True)
         for key in ("summit", "station"):
             if m.get(key):
-                reading(m[key].get("reported_at"), STATION_STALE)
+                report(m[key].get("reported_at"), station_feed(m[key]))
         for h in m.get("forecasts") or []:
-            reading(h.get("issued_at"), HEF_STALE)
-    for rec in (borders or {}).values():
+            report(h.get("issued_at"), "drivebc.hef")
+    for into, rec in (borders or {}).items():
         if rec:
-            reading(rec.get("reported_at"), BORDER_STALE)
+            report(rec.get("reported_at"), BORDER_FEEDS.get(into, "border.cbp"))
     if kinds:
         return [(t, t in crit) for t in sorted(out)]
     return sorted(out)

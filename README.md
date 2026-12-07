@@ -20,11 +20,31 @@ Design and decisions: [issue #1](https://github.com/blackdiamondhub/bdh-app-road
 | Washington | [WSDOT Traveler Information API](https://wsdot.wa.gov/traffic/api/) (needs an access code) | Highway alerts, cameras, weather stations, mountain passes | ~5 min |
 | Border | [CBP](https://bwt.cbp.gov/) (US-bound), [CBSA](https://www.cbsa-asfc.gc.ca/bwt-taf/) (Canada-bound) | Passenger wait at the trip's crossing | ~5 min |
 
-The page never says Open on stale data: each feed has a limit (events 30 min, stations 60, border
-60, passes 90, high-elevation forecasts one issue interval plus an hour), measured from the
-source's own "as of" time. Past it, the section and the banner say Unknown. A section with no
-provider says "No data for this section". The app keeps the last good copy of each feed, so a
-failed poll changes nothing on screen until that copy goes stale.
+The page never says Open on stale data. A section with no provider says "No data for this
+section". The app keeps the last good copy of each feed, so a failed poll changes nothing on
+screen until that copy goes stale.
+
+### Freshness limits
+
+Every reading that sets a status is judged on two clocks, and both must be current:
+
+1. **Feed liveness.** Our last good read of the feed is under 30 minutes old (never less than two
+   poll intervals). This catches an outage.
+2. **Report age.** The source's own "as of" time is within the limit below. Agencies update some
+   reports only when something changes, so each limit is a normal quiet gap, measured from the
+   live feeds, plus margin.
+
+Past either clock the section and the banner say Unknown and the trip has no drive time.
+Road events and closures keep their own rule: 30 minutes from the last read.
+
+| Reading | Normal update pattern (measured Dec 2026) | Limit |
+|---|---|---|
+| DriveBC weather stations | Issued on the hour, visible ~14 min later (typical age 74 min) | 2 h |
+| WSDOT weather stations | Every 15 min (age under 30 min) | 1 h |
+| WSDOT mountain passes | Changed by hand when the road changes; main passes sat up to 4 h 34 min on a dry evening | 6 h |
+| CBP (US-bound) | Entered by hand every 1-2 h (age up to 2 h 15 min) | 3 h |
+| CBSA (Canada-bound) | Every 20 min (age under 35 min) | 1 h |
+| DriveBC high-elevation forecasts | About 04:00, 10:00 and 15:00; longest gap 13 h overnight | 14 h |
 
 Status words are built from structured fields, in the hub's units and time zone. Agency free text
 appears only in a row's expanded view, labelled "From DriveBC:" or "From WSDOT:". Camera stills

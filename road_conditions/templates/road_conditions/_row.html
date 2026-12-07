@@ -4,12 +4,13 @@
     <div class="rc-info">{% include "road_conditions/_rowinfo.html" %}</div>
     {% if r.cams %}
     <div class="rc-thumbs">
-      {% for c in r.cams %}<button type="button" class="rc-thumb{% if forloop.counter > 4 %} rc-extra{% elif forloop.counter == 4 %} rc-fourth{% endif %}" aria-label="{{ c.name }} camera, full screen"
+      {% for c in r.cams %}<button type="button" class="rc-thumb{% if forloop.counter > 4 %} rc-extra{% elif forloop.counter == 4 %} rc-fourth{% endif %}{% if forloop.counter > 2 and r.cams|length > 3 %} rc-past2{% endif %}" aria-label="{{ c.name }} camera, full screen"
         data-cam="{{ c.id }}" data-v="{{ c.v }}" data-name="{{ c.name }}" data-sub="{{ c.sub }}" data-time="{{ c.time }}"
         data-stale="{{ c.stale|yesno:'1,0' }}" data-provider="{{ c.provider }}" data-row="{{ r.idx }}"><img src="{{ c.src }}" alt="" loading="lazy">
         {% if c.stale %}<span class="rc-cam-stale">{% include "road_conditions/_icon.html" with name="clock" %}{{ c.time }}</span>{% endif %}<span class="rc-n">{{ c.name }}</span></button>{% endfor %}
       {% if r.cams_more4 %}<button type="button" class="rc-thumbs-more rc-more4" data-more-of="{{ r.idx }}" data-from="4" aria-label="{{ r.cams_more4 }} more camera{{ r.cams_more4|pluralize }}">+{{ r.cams_more4 }}<small>more</small></button>{% endif %}
       {% if r.cams_more3 %}<button type="button" class="rc-thumbs-more rc-more3" data-more-of="{{ r.idx }}" data-from="3" aria-label="{{ r.cams_more3 }} more camera{{ r.cams_more3|pluralize }}">+{{ r.cams_more3 }}<small>more</small></button>{% endif %}
+            {% if r.cams|length > 3 %}{% with m=r.cams|length|add:"-2" %}<button type="button" class="rc-thumbs-more rc-more2" data-more-of="{{ r.idx }}" data-from="2" aria-label="{{ m }} more cameras">+{{ m }}<small>more</small></button>{% endwith %}{% endif %}
     </div>
     {% else %}
     <div class="rc-nocam">{% include "road_conditions/_icon.html" with name="cam" %}<span>{% if r.state == "nodata" %}No cameras{% else %}No cameras on this section{% endif %}</span></div>

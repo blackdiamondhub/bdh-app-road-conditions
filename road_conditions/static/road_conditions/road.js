@@ -256,12 +256,77 @@
     if (t && document.activeElement !== t) t.focus({ preventScroll: true });
   }
 
+  // A step's part is either inline (its own children) or names its pieces in order
+  // (data-ref="3 17 18") from the page's one list of distinct pieces (present.Pieces).
+  var pieces = null;
+  function bodyOf(p) {
+    var ref = p.dataset.ref;
+    if (ref == null) return p;
+    var t = document.createElement('template');
+    t.innerHTML = ref.split(' ').map(function (i) { return pieces[+i]; }).join('');
+    return t.content;
+  }
+  // Checked once, before any step is applied: the pieces are a list of strings and every
+  // reference names one. Anything else and no step is applied (see broken()).
+  function stepsValid() {
+    var steps = bodyEl.querySelectorAll('template.rc-step');
+    if (!steps.length) return true;
+    var t = bodyEl.querySelector('template.rc-part'), s = t && t.content.querySelector('script');
+    try { pieces = s ? JSON.parse(s.textContent) : null; } catch (e) { pieces = null; }
+    var list = Array.isArray(pieces) && pieces.every(function (x) { return typeof x === 'string'; });
+    return Array.prototype.every.call(steps, function (tpl) {
+      return Array.prototype.every.call(tpl.content.querySelectorAll('[data-part]'), function (p) {
+        var ref = p.dataset.ref;
+        if (ref == null) return true;
+        return list && /^\d+( \d+)*$/.test(ref) && ref.split(' ').every(function (i) { return +i < pieces.length; });
+      });
+    });
+  }
+  // Steps that can't be trusted can't say what the page becomes, so none is applied: the whole
+  // page is held as the server holds it (store._hold) - the banner and every row Unknown unless
+  // Closed, no estimate and no times - the map follows its rows, and the page asks the server
+  // for its current state as soon as a refresh can run. The next good refresh replaces all of it.
+  function broken() {
+    bodyEl.querySelectorAll('template.rc-step, template.rc-part').forEach(function (t) { t.remove(); });
+    checked = null;
+    var b = bodyEl.querySelector('.rc-banner');
+    if (b) {
+      var e = b.querySelector('.rc-est');
+      if (e) e.remove();
+      b.classList.add('rc-noest');
+      if (b.dataset.rcState !== 'closed') {
+        b.className = Array.prototype.filter.call(b.classList, function (c) { return c.indexOf('rc-') === 0; }).concat(['unknown']).join(' ');
+        b.dataset.rcState = 'unknown';
+        b.dataset.rcWord = 'Unknown';
+        var w = b.querySelector('.rc-w'), r = b.querySelector('.rc-r');
+        if (w) w.textContent = 'Unknown';
+        if (r) r.textContent = meta().dataset.held || '';
+      }
+    }
+    bodyEl.querySelectorAll('article.rc-seg[data-rc-row]').forEach(function (r) {
+      if (r.classList.contains('closed')) return;
+      r.className = Array.prototype.filter.call(r.classList, function (c) { return c.indexOf('rc-') === 0; }).concat(['unknown']).join(' ');
+      var chip = r.querySelector('.rc-chip');
+      if (chip) { chip.className = 'rc-chip unknown'; chip.lastChild.textContent = 'Unknown'; }
+      r.querySelectorAll('.rc-tm b, .rc-tm .rc-dl').forEach(function (x) { x.remove(); });
+      var tm = r.querySelector('.rc-tm');
+      if (tm) Array.prototype.forEach.call(tm.childNodes, function (n) {
+        if (n.nodeType === 3) n.textContent = n.textContent.replace(/\s*·\s*$/, '');
+      });
+      var k = r.querySelector('.rc-k > span');
+      if (k) k.textContent = meta().dataset.heldNote || '';
+    });
+    document.dispatchEvent(new CustomEvent('rc:expired'));
+    // Once per break: a server that keeps sending a bad payload is asked on the usual schedule.
+    if (!retried) { retried = true; refresh(); }
+  }
+  var retried = false;
   function applyStep(tpl) {
     var kept = keep();
     tpl.content.querySelectorAll('[data-part]').forEach(function (p) {
-      var kind = p.dataset.part;
+      var q = bodyOf(p), kind = p.dataset.part;
       if (kind === 'banner') {
-        var b = bodyEl.querySelector('.rc-banner'), nb = p.querySelector('.rc-banner');
+        var b = bodyEl.querySelector('.rc-banner'), nb = q.querySelector('.rc-banner');
         if (b && nb) b.replaceWith(nb.cloneNode(true));
       } else if (kind === 'row') {
         var r = rowEl(p.dataset.row);
@@ -270,16 +335,16 @@
         // expanded state stay as the user left them.
         var own = Array.prototype.filter.call(r.classList, function (c) { return c.indexOf('rc-') === 0; });
         r.className = own.concat([p.dataset.cls]).join(' ');
-        var h = r.querySelector('.rc-what'), nh = p.querySelector('.rc-what');
+        var h = r.querySelector('.rc-what'), nh = q.querySelector('.rc-what');
         if (h && nh) {
           nh = nh.cloneNode(true);
           if (h.hasAttribute('aria-expanded')) nh.setAttribute('aria-expanded', h.getAttribute('aria-expanded'));
           h.replaceWith(nh);
         }
-        var i = r.querySelector('.rc-info'), ni = p.querySelector('.rc-info');
+        var i = r.querySelector('.rc-info'), ni = q.querySelector('.rc-info');
         if (i && ni) i.replaceWith(ni.cloneNode(true));
       } else if (kind === 'stop') {
-        var s = document.getElementById('rc-row-border'), ns = p.querySelector('.rc-seg');
+        var s = document.getElementById('rc-row-border'), ns = q.querySelector('.rc-seg');
         if (s && ns) {
           ns = ns.cloneNode(true);
           Array.prototype.forEach.call(s.classList, function (c) { if (c.indexOf('rc-') === 0) ns.classList.add(c); });
@@ -287,9 +352,18 @@
           if (oh && nn && oh.hasAttribute('aria-expanded')) nn.setAttribute('aria-expanded', oh.getAttribute('aria-expanded'));
           s.replaceWith(ns);
         }
+      } else if (kind === 'marks') {
+        applyMarks(q.querySelector('script'));
       }
     });
-    var marks = tpl.content.querySelector('script');
+    // An inline step (no references) carries its marks as its own script.
+    var own = Array.prototype.filter.call(tpl.content.children, function (c) { return c.tagName === 'SCRIPT'; })[0];
+    if (own) applyMarks(own);
+    tpl.remove();
+    paint();
+    restore(kept);
+  }
+  function applyMarks(marks) {
     var st = document.getElementById('rc-state');
     if (marks && st) {
       try {
@@ -299,18 +373,21 @@
         st.textContent = JSON.stringify(S);
       } catch (e) { /* keep the last marks */ }
     }
-    tpl.remove();
-    paint();
-    restore(kept);
   }
   // ``at``: apply as if the clock read this (ms); tests use it to jump ahead.
   function expire(at) {
     var t = typeof at === 'number' ? at : clock(), changed = false;
+    if (checked === undefined || checked !== bodyEl.querySelector('template.rc-step')) {   // a new body: check it once
+      checked = bodyEl.querySelector('template.rc-step');
+      if (!stepsValid()) { broken(); return; }
+      retried = false;
+    }
     document.querySelectorAll('#rc-body template.rc-step').forEach(function (tpl) {
       if (+tpl.dataset.at <= t) { applyStep(tpl); changed = true; }
     });
     if (changed) document.dispatchEvent(new CustomEvent('rc:expired'));
   }
+  var checked;
   window.rcExpire = expire;   // for tests
   setInterval(expire, 15000);
   ['visibilitychange', 'pageshow', 'online', 'focus'].forEach(function (ev) {
@@ -336,6 +413,7 @@
     var kept = keep();
     var listEl = document.getElementById('rc-list'), top = listEl ? listEl.scrollTop : 0;
     bodyEl.innerHTML = html;
+    checked = undefined;   // the server's render: its steps are checked before any is applied
     var slot = document.getElementById('rc-map');
     if (map && slot && slot !== map && map.dataset.rcLive) slot.replaceWith(map);
     listEl = document.getElementById('rc-list');

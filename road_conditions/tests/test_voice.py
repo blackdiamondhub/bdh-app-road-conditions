@@ -96,7 +96,7 @@ class VoiceTests(VoiceRuleMixin, unittest.TestCase):
     def test_stale_pass(self):
         def stale(data, meta):
             s = next(x for x in data["drivebc.stations"]["records"] if x["name"] == "Coquihalla Summit")
-            s["reported_at"] = (NOW - timedelta(hours=2)).isoformat()
+            s["reported_at"] = (NOW - state.DRIVEBC_STATION_STALE - timedelta(minutes=1)).isoformat()
 
         a = say("open", mutate=stale)
         self.check_rules(a)
@@ -112,7 +112,7 @@ class VoiceTests(VoiceRuleMixin, unittest.TestCase):
         def mutate(data, meta):
             # Chains on the pass (fresh), but every other weather station is two hours old.
             for s in data["wsdot.weather"]["records"]:
-                s["reported_at"] = (NOW - timedelta(hours=2)).isoformat()
+                s["reported_at"] = (NOW - state.WSDOT_STATION_STALE - timedelta(minutes=1)).isoformat()
         for name in ("pass_chains",):
             a = say(name, H.pullman, "fwd", WA, mutate)
             self.check_rules(a)

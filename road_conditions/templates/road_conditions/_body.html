@@ -1,4 +1,4 @@
-<span hidden id="rc-meta" data-night="{{ night|yesno:'1,0' }}" data-cold="{{ checking|yesno:'1,0' }}" data-now="{{ now_ms }}" data-sel-key="{{ sel_key }}"></span>
+<span hidden id="rc-meta" data-night="{{ night|yesno:'1,0' }}" data-cold="{{ checking|yesno:'1,0' }}" data-now="{{ now_ms }}" data-sel-key="{{ sel_key }}" data-held="{{ held_reason }}" data-held-note="{{ held_note }}"></span>
 {% if not trip %}
 <section class="rc-empty">
   <h2>No trips yet</h2>
@@ -42,5 +42,5 @@
 </div>
 {% if map %}{{ map|json_script:"rc-state" }}{% endif %}
 {# What the page becomes, with no server round trip, at each later time its data lapses (state.change_times). #}
-{% for s in steps %}<template class="rc-step" data-at="{{ s.at }}">{% for p in s.parts %}<div data-part="{{ p.kind }}"{% if p.row != None %} data-row="{{ p.row }}"{% endif %}{% if p.cls %} data-cls="{{ p.cls }}"{% endif %}>{{ p.html }}</div>{% endfor %}{% if s.marks %}{{ s.marks|json_script }}{% endif %}</template>{% endfor %}
+{{ steps }}
 {% endif %}

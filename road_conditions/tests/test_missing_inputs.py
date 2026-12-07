@@ -194,7 +194,8 @@ class KnownChangeDomTests(_Base):
         self.assertIn('data-rc-state="open"', banner)
         # The page carries what it becomes when the closure starts: banner, row and estimate together,
         # so road.js flips all of them at once without a refresh.
-        step = re.search(rf'<template class="rc-step" data-at="{_ms(start)}">([\s\S]*?)</template>', html)
+        from .test_steps import inline_steps
+        step = re.search(rf'<template class="rc-step" data-at="{_ms(start)}">([\s\S]*?)</template>', inline_steps(html))
         self.assertIsNotNone(step, "a step at the closure start")
         self.assertIn('data-rc-state="closed"', step.group(1))
         self.assertIn('data-cls="closed"', step.group(1))

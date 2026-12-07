@@ -5,14 +5,16 @@ what each row, card and the footer show, in hub units and hub time.
 """
 from __future__ import annotations
 
-from datetime import timedelta
+import hashlib
+import re
+import threading
+from datetime import datetime, timedelta, timezone
 
 from . import camproxy, estimate, mapdata, store
 from . import text as T
 from .match import chord_bearing, pick_cameras
 from .providers import REGIONS
 from .providers.base import CAM_ID, parse_iso
-from .state import HEF_STALE, STATION_STALE, fresh, station_ok
 
 CHIP = {"open": ("open", "Open"), "caution": ("caution", "Caution"), "closed": ("closed", "Closed"),
         "nodata": ("nodata", "No data"), "stale": ("unknown", "Stale"), "unknown": ("unknown", "Unknown"),
@@ -81,7 +83,7 @@ def _facts(sec, m, row, fmt, now):
         return {"kind": "station", "air": fmt.temp(st.get("air_c")) if st.get("air_c") is not None else None,
                 "road": fmt.temp(st.get("road_c")) if st.get("road_c") is not None else None,
                 "name": st["name"], "surface": (st.get("surface") or "").strip().rstrip(".").capitalize(),
-                "stale": not station_ok(st, now),
+                "stale": not row.get("station_ok"),
                 "time": fmt.time(st.get("reported_at"))}
     if m.get("surfaces"):
         return {"kind": "surface", "surface": m["surfaces"][0]["text"]}
@@ -176,11 +178,10 @@ def rows(trip, st, fmt, now, direction, est=None, cams_of=None):
     return out
 
 
-def _hef_lines(forecasts, now):
+def _hef_lines(forecasts):
+    """The first current forecast's periods (``forecasts``: the row's ``forecasts_current``)."""
     out = []
     for h in forecasts:
-        if not fresh(h.get("issued_at"), now, HEF_STALE):
-            continue
         for f in (h.get("forecasts") or [])[:2]:
             out.append({"label": f["label"], "text": f["summary"]})
         break
@@ -211,7 +212,7 @@ def _pass_view(sec, r, m, fmt, now, direction):
                     road=fmt.temp(reading.get("road_c")) if reading.get("road_c") is not None else None,
                     surface=(reading.get("surface") or "").strip().rstrip(".").capitalize(),
                     source="DriveBC")
-    card["forecast"] = _hef_lines(m.get("forecasts") or [], now)
+    card["forecast"] = _hef_lines(r.get("forecasts_current") or [])
     # The collapsed row's summary: name, elevation, the road reading, and the restriction your way.
     if card["kind"] and card["fresh"]:
         bits = [p["name"] + (f" {card['elev']}" if card.get("elev") else "")]
@@ -352,20 +353,24 @@ def steps(trip, st, fmt, now, direction, first, needs_setup, route):
     only the parts that change: road.js applies each one when its time comes, so a refresh that
     fails or is held (viewer open) can't leave a verdict past its data, and each piece of evidence
     lapses on its own (an unrelated reading expiring doesn't touch a current closure). Each step is
-    the server's own render at that time, so banner, rows, estimate and map always agree."""
+    the server's own render at that time, so banner, rows, estimate and map always agree.
+
+    Returns ``(plan, steps, pieces)``: the change times considered, the steps that change
+    something, and the markup they name (each part's ``ref`` and a step's ``marks_ref`` are
+    references into ``pieces``; see ``Pieces``)."""
     from django.template.loader import render_to_string
-    from django.utils.safestring import mark_safe
+    from django.utils.html import json_script
 
     times = store.change_times(st, now, kinds=True)
     plan = budget(times)
     cams_of = {v["idx"]: v["cams"] for v in first["rows"]}
-    prev, out = first, []
+    prev, out, pieces = first, [], Pieces()
     for t, held in plan:
         s = store.state_at(st, t, fmt, held=held)
         cur = _view_at(trip, s, fmt, t, direction, needs_setup, route, cams_of)
         parts = []
         if (cur["banner"], cur["estimate"]) != (prev["banner"], prev["estimate"]):
-            parts.append({"kind": "banner", "row": None, "html": mark_safe(render_to_string(
+            parts.append({"kind": "banner", "row": None, "ref": pieces.ref(render_to_string(
                 "road_conditions/_banner.html", {"banner": cur["banner"], "estimate": cur["estimate"]}))})
         before = {v["idx"]: v for v in prev["rows"]}
         for v in cur["rows"]:
@@ -373,16 +378,103 @@ def steps(trip, st, fmt, now, direction, first, needs_setup, route):
                 html = (render_to_string("road_conditions/_rowhead.html", {"r": v})
                         + '<div class="rc-info">' + render_to_string("road_conditions/_rowinfo.html", {"r": v})
                         + "</div>")
-                parts.append({"kind": "row", "row": v["idx"], "cls": v["state"], "html": mark_safe(html)})
+                parts.append({"kind": "row", "row": v["idx"], "cls": v["state"], "ref": pieces.ref(html)})
         if cur["border"] and cur["border"] != prev["border"]:
-            parts.append({"kind": "stop", "row": None, "html": mark_safe(
+            parts.append({"kind": "stop", "row": None, "ref": pieces.ref(
                 render_to_string("road_conditions/_stop.html", {"border": cur["border"]}))})
-        marks = cur["marks"] if cur["marks"] != prev["marks"] else None
+        marks = pieces.ref(json_script(cur["marks"])) if cur["marks"] != prev["marks"] and cur["marks"] else None
         if parts or marks:
-            out.append({"at": _ms(t), "parts": parts, "marks": marks})
+            out.append({"at": _ms(t), "parts": parts, "marks_ref": marks})
         prev = cur
-    return out
+    return plan, out, pieces
 
+
+class Pieces:
+    """Each distinct piece of step markup, once. A closure day's steps differ by little (a row
+    listing the day's closures loses one line per step), so each part is cut before every
+    ``<div`` and the page carries each distinct piece once, as one JSON list
+    (``<template class="rc-part"><script type="application/json">``). A step's part names its
+    pieces in order (``data-ref="3 17 18"``) and road.js joins them: every step and every closure
+    change is still sent, and the build never holds more than one copy of a piece."""
+
+    CUT = re.compile(r"(?=<div[ >])")
+
+    def __init__(self):
+        self.table, self.ids = [], {}
+
+    def ref(self, html):
+        seq = []
+        for piece in self.CUT.split(str(html)):
+            if not piece:
+                continue
+            i = self.ids.get(piece)
+            if i is None:
+                i = self.ids[piece] = len(self.table)
+                self.table.append(piece)
+            seq.append(str(i))
+        return " ".join(seq)
+
+    def markup(self):
+        import json
+
+        from django.utils.safestring import mark_safe
+
+        if not self.table:
+            return ""
+        # Inside a script only "</" and "<!--" can end or upset it; JSON lets "/" and "!" be escaped.
+        blob = json.dumps(self.table, ensure_ascii=False, separators=(",", ":"))
+        blob = blob.replace("</", "<\\/").replace("<!--", "<\\u0021--")
+        return mark_safe(f'<template class="rc-part"><script type="application/json">{blob}</script></template>')
+
+
+# The rendered steps, shared by every request for the same trip, direction, data and starting view
+# until the first change time passes (nothing on the page can change before it). A dense closure
+# day (40 short windows) makes ~80 steps and 1.7 MB of markup: building that per request measured
+# 13 MiB of Python objects for one render, so it is built once and every page and fragment reuses
+# the one string. Two entries: the page being looked at in each direction.
+STEPS_KEPT = 2
+_steps_cache: dict = {}
+_steps_lock = threading.Lock()
+_FAR = datetime.max.replace(tzinfo=timezone.utc)
+
+
+def _steps_key(trip, st, fmt, direction, first, needs_setup, route):
+    """Everything the steps are a function of, besides the change times after ``now``: the data
+    version, the hub's units and zone, and the view the steps are differences from."""
+    seen = hashlib.sha1(repr((first["banner"], first["estimate"], first["rows"], first["border"],
+                              first["marks"])).encode()).hexdigest()
+    m, _meta, borders = st["inputs"]
+    # ``id(m)``: the shared match for this data version (store.matched), kept alive by the entry.
+    return (trip.revision, store.data_version(st["meta"]), id(m), repr(borders), fmt.imperial, str(fmt.tz),
+            tuple(needs_setup), route, seen)
+
+
+def steps_html(trip, st, fmt, now, direction, first, needs_setup, route):
+    """The page's ``<template class="rc-step">`` markup, built once and shared (see above)."""
+    from django.template.loader import render_to_string
+    from django.utils.safestring import mark_safe
+
+    slot, key = (trip.pk, direction), _steps_key(trip, st, fmt, direction, first, needs_setup, route)
+
+    def hit():
+        got = _steps_cache.get(slot)
+        return got[3] if got is not None and got[0] == key and got[1] <= now < got[2] else None
+
+    html = hit()
+    if html is not None:
+        return html
+    with _steps_lock:
+        html = hit()
+        if html is not None:
+            return html
+        plan, out, pieces = steps(trip, st, fmt, now, direction, first, needs_setup, route)
+        html = mark_safe(render_to_string("road_conditions/_steps.html", {"steps": out, "parts": pieces.markup()}))
+        del out, pieces
+        _steps_cache.pop(slot, None)
+        while len(_steps_cache) >= STEPS_KEPT:
+            _steps_cache.pop(next(iter(_steps_cache)))
+        _steps_cache[slot] = (key, now, plan[0][0] if plan else _FAR, html, st["inputs"][0])
+    return html
 
 def page(trip, all_trips, direction, now, st=None, fmt=None):
     fmt = fmt or store.fmt()
@@ -399,11 +491,13 @@ def page(trip, all_trips, direction, now, st=None, fmt=None):
         "toolbar": tb,
         "banner": v["banner"],
         "estimate": v["estimate"],
-        "steps": steps(trip, st, fmt, now, direction, v, needs_setup, route) if "inputs" in st else [],
+        "steps": steps_html(trip, st, fmt, now, direction, v, needs_setup, route) if "inputs" in st else "",
         "now_ms": _ms(now),
         # Which trip, direction and sections the page shows: a selection survives a refresh only
         # while this stays the same (an edited route can reuse a row number for another place).
         "sel_key": _sel_key(trip, direction, st),
+        # What the banner says if a step can't be applied (road.js holds the page, as the server does).
+        "held_reason": store.HELD_REASON, "held_note": store.HELD_NOTE,
         "rows": rv, "border": bc,
         "footer": footer(trip, fmt, now), "direction": direction, "trip_id": trip.pk, "trip": trip,
         "checking": st["state"] == "checking",
