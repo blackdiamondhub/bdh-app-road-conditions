@@ -235,6 +235,42 @@ return {total: total, cams: cams, hidden: hidden, labels: labels, under: underAl
     def map_check(self):
         return self.driver.execute_script(self.MAP_CHECK)
 
+    def view(self):
+        return self.driver.execute_script("var m = window.rcMap.map, c = m.getCenter(); return [m.getZoom(), c.lat, c.lng];")
+
+    def view_off(self, v):
+        """Pixels the map is from view ``v`` (zoom, centre); 999 at another zoom."""
+        return self.driver.execute_script(
+            "var m = window.rcMap.map, v = arguments[0];"
+            "return m.getZoom() === v[0] ? m.latLngToContainerPoint([v[1], v[2]]).distanceTo(m.getSize().divideBy(2)) : 999;", v)
+
+    def assert_view(self, v, where):
+        """The map shows view ``v`` again, to within a pixel."""
+        self.assertLess(self.view_off(v), 1, f"{where}: not back on the whole-route fit {v} vs {self.view()}")
+
+    def whole_btn(self):
+        return self.driver.execute_script("var b = document.querySelector('#rc-map .rc-mbtn'); return !!b && b.getClientRects().length > 0;")
+
+    def lit_rows(self):
+        """Rows whose line is drawn as selected."""
+        return sorted(self.driver.execute_script(
+            "return JSON.parse(document.getElementById('rc-state').textContent).secs.map(function (s) { return String(s.row); })"
+            ".filter(function (r) { return / rc-line-sel( |$)/.test(' ' + window.rcMap.lineClass(r)); });"))
+
+    def assert_none_under_buttons(self, where):
+        m = self.map_check()
+        self.assertEqual([c for c in m["cams"] if c["under"]], [], f"{where}: camera marker under a map button")
+        self.assertEqual([lab for lab in m["labels"] if lab["under"]], [], f"{where}: label under a map button")
+
+    def whole_route_back(self, v, where):
+        """Tap "Whole route": it closes any card, hides again and puts the whole-route fit back."""
+        self.assertTrue(self.whole_btn(), f"{where}: no Whole route button")
+        self.css(".rc-mbtn").click()
+        self.until(lambda drv: not self.whole_btn(), f"{where}: Whole route to hide after the tap")
+        self.assertFalse(self.driver.execute_script("return window.rcMap.previewOpen();"), f"{where}: a card still open")
+        self.assertEqual(self.sel(), [None, None], where)
+        self.assert_view(v, where)
+
     def assert_map_clean(self, m, where, all_markers):
         for c in m["cams"]:
             self.assertTrue(c["own"] <= 2 or c["line"] <= 3, f"{where}: camera marker off its road: {c}")
@@ -251,6 +287,46 @@ return {total: total, cams: cams, hidden: hidden, labels: labels, under: underAl
             self.assertEqual(m["under"], [], f"{where}: marker under a map button")
             self.assertEqual([c for c in m["cams"] if not c["inside"]], [], f"{where}: camera cut at the map edge")
             self.assertEqual([c for c in m["hidden"] if c["under"]], [], f"{where}: camera hidden under a map button")
+
+    CARD_CLEAR = r"""
+var map = window.rcMap.map, ids = arguments[0], rows = arguments[1], mb = map.getContainer().getBoundingClientRect();
+var occ = [], cards = Array.prototype.filter.call(map.getContainer().querySelectorAll('.leaflet-popup.rc-pop'),
+  function (p) { return p.style.opacity !== '0'; });
+if (cards.length) occ.push({q: 'card', r: cards[cards.length - 1].querySelector('.leaflet-popup-content-wrapper').getBoundingClientRect()});
+['.rc-legend', '.leaflet-control-zoom', '.rc-mbtn', '.leaflet-control-attribution'].forEach(function (q) {
+  var e = map.getContainer().querySelector(q), r = e && e.getBoundingClientRect();
+  if (r && r.width && r.height) occ.push({q: q, r: r});
+});
+function free(x, y) {
+  if (x < mb.left || x > mb.right || y < mb.top || y > mb.bottom) return false;
+  return !occ.some(function (o) { return x >= o.r.left && x <= o.r.right && y >= o.r.top && y <= o.r.bottom; });
+}
+var k = document.querySelector('.rc-camw[data-cams="' + ids + '"] i').getBoundingClientRect();
+var mark = free(k.left + 1, k.top + 1) && free(k.right - 1, k.top + 1) && free(k.left + 1, k.bottom - 1) && free(k.right - 1, k.bottom - 1);
+var secs = JSON.parse(document.getElementById('rc-state').textContent).secs, lines = {};
+rows.forEach(function (rw) {
+  var s = secs.filter(function (s) { return String(s.row) === rw; })[0], n = 0, ok = 0;
+  for (var i = 1; i < s.line.length; i++) {
+    var a = map.latLngToContainerPoint(s.line[i - 1]), b = map.latLngToContainerPoint(s.line[i]);
+    var steps = Math.max(1, Math.ceil(a.distanceTo(b) / 4));
+    for (var j = 0; j < steps; j++) {
+      var x = a.x + (b.x - a.x) * j / steps, y = a.y + (b.y - a.y) * j / steps;
+      n++; if (free(mb.left + x, mb.top + y)) ok++;
+    }
+  }
+  lines[rw] = n ? ok / n : 0;
+});
+return {mark: mark, lines: lines, occ: occ.map(function (o) { return o.q; })};
+"""
+
+    def assert_card_clear(self, ids, rows, where):
+        """With a group's card open, its marker and most of each of its lit lines are in view, clear of the card,
+        the legend and the map buttons."""
+        r = self.driver.execute_script(self.CARD_CLEAR, ids, rows)
+        self.assertIn("card", r["occ"], f"{where}: no card open")
+        self.assertTrue(r["mark"], f"{where}: tapped marker under the card, legend or a button {r}")
+        for rw, f in r["lines"].items():
+            self.assertGreaterEqual(f, 0.6, f"{where}: lit section {rw} mostly hidden ({f:.0%} in view) {r}")
 
     def test_cameras_on_the_whole_route_and_a_section_at_every_size(self):
         # Whole route: one group per section on its own road, counts adding up to every camera, nothing
@@ -282,6 +358,20 @@ return {total: total, cams: cams, hidden: hidden, labels: labels, under: underAl
             for e in m["ends"]:
                 self.assertTrue(e["dot"] and e["label"], f"{where}: route end not shown {e}")
             self.assert_map_clean(m, where, all_markers=True)
+            # On the whole-route fit there's nothing to go back to.
+            self.assertFalse(self.whole_btn(), f"{where}: Whole route shown on the whole route")
+            v0 = self.view()
+
+            # Wall and desktop: every group's card opens clear of its marker and lit lines, and the map shifts
+            # so those stay clear of the card, the legend and the buttons.
+            if w >= 1440:
+                for c in m["cams"]:
+                    d.find_element("css selector", f'.rc-camw[data-cams="{c["ids"]}"]').click()
+                    self.pop(f"{where}: the card for {c['rows']}")
+                    self.assert_card_clear(c["ids"], c["rows"], f"{where} group {c['rows']}")
+                    if len(c["rows"]) == 1 and c["count"] > 1:
+                        self.shot(f"groupone-{w}-{c['rows'][0]}")
+                    self.whole_route_back(v0, f"{where} group {c['rows']}")
 
             # Tap the biggest group: the card names its section(s) and shows every camera; the selection stays.
             big = max(m["cams"], key=lambda c: c["count"])
@@ -310,8 +400,28 @@ return {total: total, cams: cams, hidden: hidden, labels: labels, under: underAl
             self.assertEqual(len(card.find_elements("css selector", ".rc-pv-th:not(.rc-more)")), big["count"], where)
             self.assertEqual(card.find_elements("css selector", ".rc-more"), [], where)
             self.assertEqual(self.sel(), [None, None], f"{where}: the card changed the selection")
+            # While it's open its section(s) are drawn as selected (a merged group: all of them), and Whole route shows.
+            self.assertEqual(self.lit_rows(), sorted(big["rows"]), f"{where}: highlighted lines for group {big}")
+            self.assertTrue(self.whole_btn(), f"{where}: no Whole route with a group open")
+            self.shot(f"group-{w}")
             card.find_element("css selector", ".rc-pv-x").click()
             self.until(lambda drv: not drv.execute_script("return window.rcMap.previewOpen();"), f"{where}: the card to close")
+            self.assertEqual(self.lit_rows(), [], f"{where}: highlight left after the card closed")
+            # The card may have panned the map to fit; then the way back is there, and takes the map home.
+            if self.view_off(v0) >= 1:
+                self.whole_route_back(v0, f"{where} after the card")
+            self.assertFalse(self.whole_btn(), f"{where}: Whole route on the whole-route fit after the card")
+
+            # Opened again, Whole route closes the card (and its highlight) and stays on the whole route.
+            d.find_element("css selector", f'.rc-camw[data-cams="{big["ids"]}"]').click()
+            self.until(lambda drv: drv.execute_script("return window.rcMap.previewOpen();"), f"{where}: the card again")
+            self.whole_route_back(v0, f"{where} group open")
+            self.assertEqual(self.lit_rows(), [], f"{where}: highlight left after Whole route")
+
+            # A zoom away from the fit brings Whole route back.
+            d.execute_script("window.rcMap.map.setZoom(window.rcMap.map.getZoom() + 1, {animate: false});"
+                             "return new Promise(function (r) { setTimeout(r, 80); });")
+            self.whole_route_back(v0, f"{where} zoomed")
 
             # A short pan: no camera goes into a marker off screen, and there's still a camera marker to tap.
             d.execute_script("document.getElementById('rc-mapc').scrollIntoView({block: 'center'});"
@@ -325,6 +435,11 @@ return {total: total, cams: cams, hidden: hidden, labels: labels, under: underAl
                 self.assertLessEqual(c["line"], 3, f"{where} panned: marker off its road {c}")
                 if len(c["rows"]) > 1:
                     self.assertTrue(c["inside"], f"{where} panned: cameras merged into a marker off screen {c}")
+            self.assertTrue(self.whole_btn(), f"{where}: no Whole route after a pan")
+            d.execute_script("return new Promise(function (r) { setTimeout(r, 80); });")
+            self.assert_none_under_buttons(f"{where} panned")
+            self.shot(f"panned-{w}")
+            self.whole_route_back(v0, f"{where} panned")
             self.open_page()
             self.map_ready()
 
@@ -332,6 +447,8 @@ return {total: total, cams: cams, hidden: hidden, labels: labels, under: underAl
             row = d.execute_script("return String(JSON.parse(document.getElementById('rc-state').textContent).passes[0].row);")
             self.css(f'.rc-seg[data-rc-row="{row}"] .rc-what').click()
             self.until(lambda drv: self.sel() == [row, row], f"row {row} selected")
+            self.assertTrue(self.whole_btn(), f"{where}: no Whole route with a section selected")
+            self.assertEqual(self.lit_rows(), [row], f"{where}: highlighted lines for the selected section")
             d.execute_script("document.getElementById('rc-mapc').scrollIntoView({block: 'center'});")
             z0 = d.execute_script("return window.rcMap.map.getZoom();")
             first = True
@@ -343,6 +460,7 @@ return {total: total, cams: cams, hidden: hidden, labels: labels, under: underAl
                 first = False
             self.css(".rc-mbtn").click()
             self.until(lambda drv: self.sel() == [None, None], "whole route")
+            self.until(lambda drv: not self.whole_btn(), f"{w}x{h}: Whole route to hide after clearing the section")
 
     def test_cluster_card_lists_its_cameras(self):
         d = self.driver

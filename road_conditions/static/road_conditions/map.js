@@ -3,7 +3,9 @@
      turns Unknown when the row's data expires), so the map and the list can't disagree.
    - One selection, shared with the list through road.js: tap a line or marker to select its row,
      tap it again to clear. On the whole route each section's cameras are one group marker (its count);
-     a selected section shows its own cameras, grouped when they overlap.
+     a selected section shows its own cameras, grouped when they overlap. While a group's card is open its
+     section(s) are drawn as selected, without changing the selection.
+   - "Whole route" shows whenever the map isn't on the whole-route fit; it closes any card and fits it again.
    - Camera preview in two taps: a camera marker opens a card (a bottom sheet on phones); the
      picture opens the full-screen viewer. While a preview is open, the first tap elsewhere on the
      map only closes it.
@@ -27,7 +29,7 @@
   var GROUP_PX = 44;         // cameras closer than this on screen share one marker
   var sheet = document.getElementById('rc-sheet');
 
-  var S = null, layers = {}, decl = [], sel = null, PREV = null, groups = [], allBounds = null, fitted = false, touched = false, fitSize = null;
+  var S = null, layers = {}, decl = [], sel = null, PREV = null, groups = [], allBounds = null, fitted = false, touched = false, fitSize = null, home = null, fitting = false;
 
   // ---- small DOM helpers (text only) ----
   function el(tag, cls, text) {
@@ -90,7 +92,11 @@
       b.appendChild(el('span', null, 'Whole route'));
       b.hidden = true;
       L.DomEvent.disableClickPropagation(b);
-      L.DomEvent.on(b, 'click', function () { closePreview(); window.rcPage.select(null, { from: 'map' }); });
+      L.DomEvent.on(b, 'click', function () {
+        closePreview();
+        if (sel != null) window.rcPage.select(null, { from: 'map' });
+        else { fit(); later(); }
+      });
       return b;
     }
   });
@@ -258,7 +264,12 @@
     if (sel == null || (!layers[sel] && sel !== 'border')) {
       var pad = phone() ? 24 : 56, room = Math.max(pad, endLabelRoom());
       touched = false; fitSize = map.getSize();
+      whole.getContainer().hidden = true;   // the fit's own view needs no way back to it
+      fitting = true;
       if (allBounds && allBounds.isValid()) fitTo(allBounds, [pad, pad], [room, pad]);
+      fitting = false;
+      home = { z: map.getZoom(), c: map.getCenter() };
+      wholeBtn();
     } else if (sel === 'border' && S.border) {
       map.setView(S.border.at, 13, { animate: false });
     } else if (layers[sel]) {
@@ -267,9 +278,29 @@
     }
   }
 
+  // The lines drawn as selected: the selected section, or while a whole-route camera group's card is open, the
+  // section(s) that group holds (the page selection itself doesn't change).
+  function lit() {
+    if (sel != null) return [String(sel)];
+    return PREV && PREV.opts && PREV.opts.parts ? PREV.opts.parts.map(function (p) { return String(p.sec.row); }) : [];
+  }
+  // "Whole route" shows whenever the map isn't on the whole-route view: a section selected, a group open, or the
+  // map panned or zoomed away from the whole-route fit.
+  function atHome() {
+    return !!home && map.getZoom() === home.z && map.latLngToContainerPoint(home.c).distanceTo(map.getSize().divideBy(2)) < 1;
+  }
+  // The button is occupied space: when it comes or goes, the markers are laid out again, except under an open card
+  // (nothing regroups under the user while they look at a group; the layout settles when it closes).
+  function wholeBtn() {
+    if (fitting) return;
+    var b = whole.getContainer(), h = !lit().length && atHome();
+    if (b.hidden !== h) { b.hidden = h; if (!PREV) later(); }
+  }
+
   function style() {
+    var hl = lit();
     Object.keys(layers).forEach(function (id) {
-      var Ly = layers[id], on = id === sel, dim = sel != null && !on;
+      var Ly = layers[id], on = hl.indexOf(String(id)) >= 0, dim = hl.length > 0 && !on;
       Ly.halo.setStyle({ opacity: on ? 0.95 : 0 });
       Ly.line.setStyle({ opacity: dim ? 0.35 : 1 });
       Ly.casing.setStyle({ opacity: dim ? 0.35 : 0.9 });
@@ -277,7 +308,7 @@
       Ly.markers.forEach(function (m) { var e = m.getElement(); if (e) e.firstChild.classList.toggle('rc-dim', dim); });
       if (on) { Ly.halo.bringToFront(); Ly.casing.bringToFront(); Ly.line.bringToFront(); Ly.hit.bringToFront(); }
     });
-    whole.getContainer().hidden = sel == null;
+    wholeBtn();
   }
 
   // ---- cameras ----
@@ -378,6 +409,7 @@
     return out;
   }
   function declutter() {
+    if (PREV) return;   // nothing moves or regroups under an open card; closing it lays the map out again
     var kept = [], ctl = controls(), box = host.getBoundingClientRect();
     function over(r, pad) { pad = pad == null ? 4 : pad; return kept.some(function (k) { return hit(r, k, pad); }); }
     function underCtl(r) { return ctl.some(function (k) { return hit(r, k, 0); }); }
@@ -433,9 +465,18 @@
       d.labDone = false;
       if ((d.pri === PRI.end || d.pri === PRI.border) && !gone && lab) { placeLabel(d, lab); d.labDone = true; }
       // Whole route, once every group has had its turn: a group with no free spot on its own line joins the nearest
-      // group that is on screen (a neighbouring section first); with none on screen it keeps its own marker.
+      // group that is on screen (a neighbouring section first); with none on screen, one whose own place is clear of
+      // the map buttons shows there and takes the rest, else each keeps its own marker.
       // No camera is ever hidden there, and none goes into a marker the user can't see.
       if (d.g && d === route[route.length - 1]) {
+        // None on screen: one group with its own place clear of the map buttons shows there, and takes the rest.
+        if (!route.some(function (o) { return o.on; })) {
+          var pick = route.filter(function (h) {
+            var hr = h.hidden && h.m.getElement().querySelector('i').getBoundingClientRect();
+            return hr && inside(hr) && !underCtl(hr);
+          })[0];
+          if (pick) { show(pick, pick.m.getElement().querySelector('i').getBoundingClientRect()); pick.on = true; }
+        }
         route.forEach(function (h) {
           if (!h.hidden) return;
           var to = route.filter(function (o) { return o.on; }).sort(function (a, b) {
@@ -590,15 +631,63 @@
       } else sheet.style.maxHeight = '';
       PREV = { m: m, sheet: true, sec: sec, cams: cams, opts: opts, back: m ? null : document.activeElement };
     } else {
-      var pop = L.popup({ closeButton: false, closeOnClick: false, autoPan: true, autoPanPaddingTopLeft: [72, 72],
-        autoPanPaddingBottomRight: [24, 60], maxWidth: 440, minWidth: 0, className: 'rc-pop', offset: [0, -20] })
+      var rows = opts && opts.parts ? opts.parts.map(function (p) { return String(p.sec.row); }) : null;
+      var pop = L.popup({ closeButton: false, closeOnClick: false, autoPan: !rows, autoPanPaddingTopLeft: [72, 72],
+        autoPanPaddingBottomRight: [24, 60], maxWidth: 440, minWidth: 0, className: rows ? 'rc-pop rc-pop-side' : 'rc-pop',
+        offset: [0, -20] })
         .setLatLng(m.getLatLng()).setContent(node).openOn(map);
       L.DomEvent.disableClickPropagation(pop.getElement());
       L.DomEvent.disableScrollPropagation(pop.getElement());
       PREV = { m: m, pop: pop, sec: sec, cams: cams, opts: opts };
+      if (rows) { style(); sideCard(pop, m, rows); }
     }
+    style();
   }
-  function closePreview() {
+  // A whole-route group's card opens beside its marker, level with it or reaching up or down, on whichever side
+  // leaves the most of the lines it lights in view. The map then shifts (no zoom) so the marker and card, and as much
+  // of those lines as fits, are clear of the map buttons, the legend and the attribution bar.
+  function sideCard(pop, m, rows) {
+    var wr = pop.getElement().querySelector('.leaflet-popup-content-wrapper'), grid = wr.querySelector('.rc-pv-grid');
+    var hb = host.getBoundingClientRect(), H = hb.height, W = hb.width, top = 8, bot = H - 8, occ = [], pts = [], lb = null;
+    function rel(r) { return { l: r.left - hb.left, t: r.top - hb.top, r: r.right - hb.left, b: r.bottom - hb.top }; }
+    function join(a, b) { return { l: Math.min(a.l, b.l), t: Math.min(a.t, b.t), r: Math.max(a.r, b.r), b: Math.max(a.b, b.b) }; }
+    function inR(p, r) { return p.x >= r.l && p.x <= r.r && p.y >= r.t && p.y <= r.b; }
+    var lg = host.querySelector('.rc-legend'), oc = controls();
+    if (lg && lg.offsetWidth) oc.push(lg.getBoundingClientRect());
+    oc.forEach(function (r) { r = rel(r); occ.push(r); if (r.t < H / 2) top = Math.max(top, r.b + 8); else bot = Math.min(bot, r.t - 8); });
+    // A card taller than the free height scrolls its pictures inside, like the phone sheet.
+    if (grid && wr.offsetHeight > bot - top) grid.style.maxHeight = Math.max(160, grid.offsetHeight - (wr.offsetHeight - (bot - top))) + 'px';
+    var w = wr.offsetWidth, h = wr.offsetHeight;
+    S.secs.forEach(function (s) {   // the lit lines, every few pixels
+      if (rows.indexOf(String(s.row)) < 0) return;
+      for (var i = 1; i < s.line.length; i++) {
+        var a = map.latLngToContainerPoint(s.line[i - 1]), b = map.latLngToContainerPoint(s.line[i]), n = Math.max(1, Math.ceil(a.distanceTo(b) / 8));
+        for (var j = 0; j <= n; j++) pts.push(L.point(a.x + (b.x - a.x) * j / n, a.y + (b.y - a.y) * j / n));
+      }
+    });
+    pts.forEach(function (p) { lb = lb ? join(lb, { l: p.x, t: p.y, r: p.x, b: p.y }) : { l: p.x, t: p.y, r: p.x, b: p.y }; });
+    // The shift that keeps the marker and card inside [a0, a1], as close as it can get to fitting the lines too.
+    function shift(a0, a1, k0, k1, w0, w1) {
+      var lo = a0 - k0, hi = a1 - k1, need = w1 - w0 <= a1 - a0 ? (w0 < a0 ? a0 - w0 : w1 > a1 ? a1 - w1 : 0) : (a0 + a1 - w0 - w1) / 2;
+      return lo > hi ? lo : Math.max(lo, Math.min(hi, need));
+    }
+    var mp = map.latLngToContainerPoint(m.getLatLng()), ic = rel(m.getElement().querySelector('i').getBoundingClientRect()), best = null;
+    [1, -1].forEach(function (sd) {
+      [h / 2, h - 24, 24].forEach(function (oy) {   // level with the marker, reaching down, reaching up
+        var c = { l: mp.x + (sd > 0 ? 30 : -30 - w), t: mp.y + oy - h }; c.r = c.l + w; c.b = c.t + h;
+        var K = join(c, ic), A = lb ? join(K, lb) : K;
+        var dx = shift(8, W - 8, K.l, K.r, A.l, A.r), dy = shift(top, bot, K.t, K.b, A.t, A.b), hid = 0;
+        pts.forEach(function (p) {
+          var q = L.point(p.x + dx, p.y + dy);
+          if (q.x < 0 || q.x > W || q.y < 0 || q.y > H || inR(p, c) || occ.some(function (r) { return inR(q, r); })) hid++;
+        });
+        if (!best || hid < best.hid) best = { hid: hid, x: sd * (30 + w / 2), y: oy, dx: dx, dy: dy };
+      });
+    });
+    pop.options.offset = L.point(best.x, best.y);
+    pop.update();
+    if (Math.abs(best.dx) >= 1 || Math.abs(best.dy) >= 1) map.panBy([-Math.round(best.dx), -Math.round(best.dy)], { animate: false });
+  }  function closePreview() {
     if (!PREV) return;
     var p = PREV;
     PREV = null;
@@ -607,6 +696,8 @@
     if (p.pop) map.closePopup(p.pop);
     else { sheet.hidden = true; sheet.textContent = ''; document.body.classList.remove('rc-sheet-open'); }
     document.body.classList.remove('rc-preview-open');
+    style();
+    later();
   }
   function onPreviewTap(e) {
     var b = e.target.closest('[data-pv]');
@@ -621,8 +712,8 @@
   // ---- events ----
   map.on('click', function () { closePreview(); });
   map.on('zoomstart', function () { closePreview(); });   // a group may split on zoom
-  map.on('zoomend', function () { host.classList.toggle('rc-lowz', map.getZoom() < 8); drawCams(); later(); });
-  map.on('moveend', later);
+  map.on('zoomend', function () { host.classList.toggle('rc-lowz', map.getZoom() < 8); wholeBtn(); drawCams(); later(); });
+  map.on('moveend', function () { wholeBtn(); later(); });
 
   document.addEventListener('rc:select', function (e) {
     closePreview();
