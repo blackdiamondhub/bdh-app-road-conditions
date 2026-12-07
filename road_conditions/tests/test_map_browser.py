@@ -43,10 +43,15 @@ class MapTests(_B):
             "return out;")
 
     def pop(self, what="the preview card", sel=".rc-pv"):
-        """The open (fully shown) preview popup; a closing one fades out for a moment beside it."""
+        """The open (fully shown) preview popup; a closing one fades out for a moment beside it.
+
+        Leaflet marks a closing popup at once with an inline opacity of 0 and removes it 200 ms later.
+        Its computed opacity still reads 1 until the next frame, so the computed value alone can pick
+        the dying card, and a click on it then goes stale. Skip anything Leaflet has set to 0.
+        """
         js = ("var s = arguments[0];"
               "return Array.prototype.filter.call(document.querySelectorAll('.leaflet-popup.rc-pop'), function (p) {"
-              "  return getComputedStyle(p).opacity === '1' && p.querySelector(s); }).pop() || null;")
+              "  return p.style.opacity !== '0' && getComputedStyle(p).opacity === '1' && p.querySelector(s); }).pop() || null;")
         return self.until(lambda d: d.execute_script(js, sel), what)
 
     def centre_on_camera(self, row, zoom=15):
@@ -149,6 +154,31 @@ class MapTests(_B):
         name = d.execute_script("return document.querySelector('.rc-thumb[data-cam=\"' + arguments[0] + '\"]').dataset.name;", cam)
         self.assertEqual(self.css("#rc-vw-title").text, name)
         self.assertFalse(d.execute_script("return window.rcMap.previewOpen();"))
+
+    def test_pop_skips_a_card_that_is_closing(self):
+        # Close and reopen in one task, so the closing card is still in the page (and, before the next
+        # frame, still reads opacity 1) beside the new one. pop() must return the new card, and its
+        # button must still be there after the old one is removed.
+        d = self.driver
+        self.open_page()
+        self.map_ready()
+        row = self.row_with_cams(2)
+        self.css(f'.rc-seg[data-rc-row="{row}"] .rc-what').click()
+        self.until(lambda drv: self.visible_cam_marker(), "camera markers")
+        self.visible_cam_marker().click()
+        self.pop()
+        n = d.execute_script(
+            "window.rcMap.map.fire('click');"
+            "var m = Array.prototype.filter.call(document.querySelectorAll('.rc-camw'), function (e) { return e.style.visibility !== 'hidden'; })[0];"
+            "m.click();"
+            "return document.querySelectorAll('.leaflet-popup.rc-pop').length;")
+        self.assertEqual(n, 2, "the closing card and the new one, side by side")
+        card = self.pop(sel="[data-pv='open']")
+        self.assertEqual(d.execute_script("return arguments[0].style.opacity;", card), "1")
+        target = card.find_element("css selector", "[data-pv='open']")
+        self.until(lambda drv: len(drv.find_elements("css selector", ".leaflet-popup.rc-pop")) == 1, "the closing card to go")
+        target.click()
+        self.until(lambda drv: self.css("#rc-viewer").is_displayed(), "the viewer")
 
     def test_cluster_card_lists_its_cameras(self):
         d = self.driver
