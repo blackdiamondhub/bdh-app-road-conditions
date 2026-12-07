@@ -206,9 +206,58 @@
   }
   function clock() { return Date.now() + skew; }
   function partOf(tpl, sel) { var e = tpl.content.querySelector(sel); return e ? e.cloneNode(true) : null; }
+
+  // ---- one rule for every re-render of the same route (a lapse step or a refresh) ----
+  // What the user opened (a disclosure, the expanded row) and where focus was are read before the
+  // page is rewritten and put back on whatever now stands in the same place. The new text shows
+  // at once; something the new render no longer has stays gone, and focus then falls back to its
+  // row's button. (The expanded row is `selected`; an open map preview holds the refresh and
+  // lives outside the rewritten parts.)
+  function anyRow(id) {
+    return bodyEl.querySelector('[data-rc-row="' + (window.CSS && CSS.escape ? CSS.escape(id) : id) + '"]');
+  }
+  function detKey(row, d) {   // "<first class>#<n>": the n-th disclosure of that kind in the row
+    var c = d.classList[0] || '';
+    var same = Array.prototype.filter.call(row.querySelectorAll('details'), function (x) { return (x.classList[0] || '') === c; });
+    return c + '#' + same.indexOf(d);
+  }
+  function findDet(row, key) {
+    var c = key.slice(0, key.lastIndexOf('#')), n = +key.slice(key.lastIndexOf('#') + 1);
+    return Array.prototype.filter.call(row.querySelectorAll('details'), function (x) { return (x.classList[0] || '') === c; })[n] || null;
+  }
+  function keep() {
+    var s = { open: [], focus: null };
+    bodyEl.querySelectorAll('details[open]').forEach(function (d) {
+      var row = d.closest('[data-rc-row]');
+      if (row) s.open.push({ row: row.dataset.rcRow, det: detKey(row, d) });
+    });
+    var a = document.activeElement, row = a && a !== bodyEl && bodyEl.contains(a) ? a.closest('[data-rc-row]') : null;
+    if (row) {
+      var f = { row: row.dataset.rcRow, det: null, sel: '.rc-what' }, d = a.closest('details');
+      if (d && row.contains(d)) f.det = detKey(row, d);
+      if (a.matches('summary')) f.sel = 'summary';
+      else if (a.dataset.cam && CAM_ID.test(a.dataset.cam)) f.sel = '[data-cam="' + a.dataset.cam + '"]';
+      else if (a.dataset.moreOf != null) f.sel = '[data-more-of]';
+      else if (a.dataset.showmap != null) f.sel = '[data-showmap]';
+      s.focus = f;
+    }
+    return s;
+  }
+  function restore(s) {
+    s.open.forEach(function (o) {
+      var row = anyRow(o.row), d = row && findDet(row, o.det);
+      if (d && !d.open) d.open = true;
+    });
+    var f = s.focus, row = f && anyRow(f.row);
+    if (!row) return;
+    var scope = f.det ? findDet(row, f.det) : row, t = null;
+    if (scope) t = f.sel === 'summary' ? scope.querySelector('summary') : scope.querySelector(f.sel);
+    if (!t || !t.getClientRects().length) t = row.querySelector('.rc-what');
+    if (t && document.activeElement !== t) t.focus({ preventScroll: true });
+  }
+
   function applyStep(tpl) {
-    var focusRow = null, a = document.activeElement;
-    if (a && bodyEl.contains(a) && a.closest('.rc-seg')) focusRow = a.closest('.rc-seg').dataset.rcRow;
+    var kept = keep();
     tpl.content.querySelectorAll('[data-part]').forEach(function (p) {
       var kind = p.dataset.part;
       if (kind === 'banner') {
@@ -252,7 +301,7 @@
     }
     tpl.remove();
     paint();
-    if (focusRow != null) { var fb = rowEl(focusRow); fb = fb && fb.querySelector('.rc-what'); if (fb) fb.focus({ preventScroll: true }); }
+    restore(kept);
   }
   // ``at``: apply as if the clock read this (ms); tests use it to jump ahead.
   function expire(at) {
@@ -284,7 +333,7 @@
   function swap(html) {
     var map = document.getElementById('rc-map');
     var keyBefore = meta().dataset.selKey;
-    var a = document.activeElement, focusRow = a && bodyEl.contains(a) && a.closest('.rc-seg') ? a.closest('.rc-seg').dataset.rcRow : null;
+    var kept = keep();
     var listEl = document.getElementById('rc-list'), top = listEl ? listEl.scrollTop : 0;
     bodyEl.innerHTML = html;
     var slot = document.getElementById('rc-map');
@@ -295,8 +344,9 @@
     // give a row number to another place): clear it, and tell the map.
     var same = keyBefore && keyBefore === meta().dataset.selKey;
     if (same) select(selected, { quiet: true });
-    else { focusRow = null; select(null, { from: 'refresh' }); }
-    if (focusRow != null) { var b = rowEl(focusRow); b = b && b.querySelector('.rc-what'); if (b) b.focus({ preventScroll: true }); }
+    else select(null, { from: 'refresh' });
+    // Another route: nothing to put back (a row number may now be another place).
+    if (same) restore(kept);
     applyNight();
     syncClock();
     expire();

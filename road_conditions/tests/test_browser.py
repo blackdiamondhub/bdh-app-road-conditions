@@ -358,7 +358,79 @@ class LayoutTests(BrowserBase):
             self.assertIsNone(det.get_attribute("open"))
             self.assertRegex(det.find_element("css selector", "summary").text, r"^Details from (DriveBC|WSDOT)")
             self.assertGreaterEqual(det.find_element("css selector", "summary").size["height"], 48)
+            self.assertGreaterEqual(det.find_element("css selector", "summary").size["width"], 48)
             self.assertFalse(det.find_element("css selector", ".rc-details").is_displayed())
             d.execute_script("arguments[0].scrollIntoView({block: 'center'});", det)
             det.find_element("css selector", "summary").click()
             self.assertTrue(det.find_element("css selector", ".rc-details").is_displayed())
+
+    def test_what_the_user_opened_survives_expiry_and_a_same_route_refresh(self):
+        """One rule for every re-render of the same route: an open disclosure, the expanded row and
+        focus survive a lapse step and a refresh, while the text is the new render's at once; a
+        disclosure the new render no longer has stays gone and focus falls back to the row."""
+        from . import variants as V
+
+        d = self.driver
+        data, meta, _ = V.build("closed")
+        p = mock.patch.multiple("road_conditions.store", load_feeds=mock.Mock(return_value=(data, meta, [])),
+                                wsdot_code=mock.Mock(return_value="x"))
+        p.start()
+        self.addCleanup(p.stop)
+        store._match_cache.clear()
+        self.open_page()
+        row = d.execute_script("return document.querySelector('.rc-seg:has(details.rc-agency)').dataset.rcRow;")
+        sel = f'.rc-seg[data-rc-row="{row}"]'
+        self.css(f"{sel} .rc-what").click()
+        summary = self.css(f"{sel} details.rc-agency summary")
+        d.execute_script("arguments[0].scrollIntoView({block: 'center'});", summary)
+        summary.click()
+        d.execute_script("arguments[0].focus();", summary)
+
+        STATE = """
+        var r = document.querySelector('.rc-seg[data-rc-row="' + arguments[0] + '"]');
+        var det = r && r.querySelector('details.rc-agency'), a = document.activeElement;
+        return {selected: window.rcPage.selected(), expanded: r && r.querySelector('.rc-what').getAttribute('aria-expanded'),
+                has: !!det, open: !!(det && det.open), text: det ? det.querySelector('.rc-details').textContent : null,
+                focus: a === (det && det.querySelector('summary')) ? 'summary'
+                     : a === (r && r.querySelector('.rc-what')) ? 'row' : (a ? a.tagName + '.' + a.className : null)};"""
+
+        def state():
+            return d.execute_script(STATE, row)
+
+        self.assertEqual(state()["open"], True)
+        self.assertEqual(state()["focus"], "summary")
+
+        # A lapse step rewrites the row as the server would render it then: the disclosure closed
+        # and new words. Built from the row's own current markup, so it is the real template.
+        STEP = """
+        var r = document.querySelector('.rc-seg[data-rc-row="' + arguments[0] + '"]');
+        var cls = Array.prototype.filter.call(r.classList, function (c) { return c.indexOf('rc-') !== 0; })[0] || 'open';
+        var t = document.createElement('template'); t.className = 'rc-step'; t.dataset.at = '1';
+        var part = document.createElement('div'); part.dataset.part = 'row'; part.dataset.row = arguments[0]; part.dataset.cls = cls;
+        var h = r.querySelector('.rc-what').cloneNode(true); h.removeAttribute('aria-expanded'); part.appendChild(h);
+        var info = r.querySelector('.rc-info').cloneNode(true), det = info.querySelector('details.rc-agency');
+        if (arguments[1] === null) det.remove();
+        else { det.removeAttribute('open'); det.querySelector('.rc-details').textContent = arguments[1]; }
+        part.appendChild(info); t.content.appendChild(part);
+        document.getElementById('rc-body').appendChild(t);
+        window.rcExpire(2);"""
+        d.execute_script(STEP, row, "From DriveBC: step text")
+        got = state()
+        self.assertEqual(got, {"selected": row, "expanded": "true", "has": True, "open": True,
+                               "text": "From DriveBC: step text", "focus": "summary"}, "after a lapse step")
+
+        # The same route refreshes with the agency's new words.
+        for e in data["drivebc.events"]["records"]:
+            e["text"] = "Refreshed: " + (e.get("text") or "")
+        store._match_cache.clear()
+        d.execute_script("document.getElementById('rc-list').dataset.old = '1'; window.rcPage.refresh();")
+        self.until(lambda drv: drv.execute_script("return !document.getElementById('rc-list').dataset.old;"), "the refresh")
+        got = state()
+        self.assertIn("Refreshed: ", got.pop("text"))
+        self.assertEqual(got, {"selected": row, "expanded": "true", "has": True, "open": True, "focus": "summary"},
+                         "after a same-route refresh")
+
+        # A step whose render has no disclosure: it is gone, not kept, and focus goes back to the row.
+        d.execute_script(STEP, row, None)
+        got = state()
+        self.assertEqual((got["has"], got["focus"], got["selected"]), (False, "row", row), "after the details went away")
