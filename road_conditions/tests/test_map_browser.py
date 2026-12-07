@@ -268,6 +268,12 @@ class MapTests(_B):
             for query in (f"?trip={pullman}", f"?trip={pullman}&dir=rev", "", "?dir=rev"):
                 self.open_page(query)
                 self.map_ready()
+                ends = d.execute_script(
+                    "return Array.prototype.filter.call(document.querySelectorAll('#rc-map .rc-mlab.rc-end'), function (l) {"
+                    "  return l.getBoundingClientRect().width > 0 && getComputedStyle(l).visibility !== 'hidden'; }).length;")
+                # Not vacuous: at least one end-town name is drawn. (An end label may give way to a camera marker,
+                # and the Sun Peaks trip's far end is the border marker, so the exact count varies.)
+                self.assertGreaterEqual(ends, 1, f"{width} {query}: an end-town name is drawn")
                 cut = d.execute_script(
                     "var m = document.getElementById('rc-map').getBoundingClientRect();"
                     "return Array.prototype.filter.call(document.querySelectorAll('#rc-map .rc-mlab.rc-end'), function (l) {"
@@ -293,6 +299,8 @@ class MapTests(_B):
         self.assertIn(f"{n} cameras on this section", self.css("#rc-sheet .rc-tt").text)
         self.assertEqual(len(d.find_elements("css selector", "#rc-sheet .rc-pv-th[data-cam]")), n)
         self.shot("map-6-phone-more")
+        for el in [self.css("#rc-sheet .rc-pv-x")] + d.find_elements("css selector", "#rc-sheet .rc-pv-th[data-cam]"):
+            self.assertGreaterEqual(min(el.size["width"], el.size["height"]), 48, el.get_attribute("outerHTML")[:120])
         self.css("#rc-sheet .rc-pv-x").click()
         self.until(lambda drv: not self.css("#rc-sheet").is_displayed(), "the sheet to close")
     # ---- the reviewer's 61541d2 classes ----

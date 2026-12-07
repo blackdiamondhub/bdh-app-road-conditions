@@ -194,7 +194,10 @@ class PageTests(_Base):
         html = self.get("/", "caution")
         row = next(r for r in re.split(r'(?=<article class="rc-seg )', html) if 'class="rc-pass"' in r)
         self.assertNotIn("Coquihalla Summit weather station", row)
-        self.assertIn("Coquihalla Summit", row)
+        # The reading itself, counted: the pass card's air temperature appears in the row exactly once.
+        air = re.search(r'<div class="rc-v">([^<]+)</div><div class="rc-l">Air</div>', row)
+        self.assertIsNotNone(air, "the pass card shows the station's air reading")
+        self.assertEqual(row.count(air.group(1)), 1, f"{air.group(1)} shown more than once")
 
     def test_no_wsdot_code_on_the_pullman_trip(self):
         from road_conditions import segments
