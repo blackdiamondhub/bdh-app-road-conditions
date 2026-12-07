@@ -139,58 +139,62 @@ class StepsInTheBrowserTests(BrowserBase):
         self.assertTrue({"closed", "unknown", "open"} <= seen, f"the scenario passes through every state: {seen}")
         self.assertTrue(self.css("#rc-viewer").is_displayed(), "steps don't wait for the viewer to close")
 
-    def test_a_step_part_that_isnt_on_the_page_holds_it_without_an_estimate(self):
-        """Steps point at shared parts (present.Pieces). A reference the page can't resolve (the
-        part missing, or an id it never had) holds the page as the server would: no estimate, the
-        banner Unknown unless Closed, through every later step, and it asks the server at once. A
-        good refresh brings back the server's own render."""
+    def test_a_bad_parts_payload_holds_the_whole_page_with_no_steps_applied(self):
+        """The steps' payload is checked once, before any step is applied. A missing piece or a null
+        table means no step is applied and the whole page is held as the server holds it: the
+        banner and every row Unknown unless Closed, no estimate and no times, each map line
+        following its row, and the page asks the server once. Served by the server itself, so the
+        check runs on the page's own load."""
+        from road_conditions import present
+
         d = self.driver
         data, meta = self.scenario()
         p = mock.patch.multiple("road_conditions.store", load_feeds=mock.Mock(return_value=(data, meta, [])),
                                 wsdot_code=mock.Mock(return_value="x"))
         p.start()
         self.addCleanup(p.stop)
-        breakers = {
-            # The piece the first step's row names first, gone from the page's list.
-            "missing": "var s = document.querySelector('#rc-body template.rc-part').content.querySelector('script');"
-                       " var a = JSON.parse(s.textContent); a[+p.dataset.ref.split(' ')[0]] = null;"
-                       " s.textContent = JSON.stringify(a);",
-            "unknown": "p.setAttribute('data-ref', '99999');",
+        real = present.Pieces.markup
+        payloads = {
+            "a missing piece": lambda self_: real(self_).replace(  # the last piece gone from the list
+                '</script></template>', '').rsplit(',"', 1)[0] + ']</script></template>',
+            "a null table": lambda self_: '<template class="rc-part"><script type="application/json">null'
+                                          '</script></template>',
         }
-        for how, js in breakers.items():
+        for how, markup in payloads.items():
             with self.subTest(how=how):
+                present._steps_cache.clear()
                 store._match_cache.clear()
-                self.open_page()
-                self.until(lambda drv: drv.execute_script("return !!window.rcMap"), "the map")
-                self.assertIsNotNone(self.css("#rc-body .rc-banner .rc-est"), "an estimate to start with")
-                # Break the first step's row part; its banner part (if any) still resolves.
-                d.execute_script(
-                    "var t = document.querySelector('#rc-body template.rc-step');"
-                    "var p = t.content.querySelector('[data-part=\"row\"][data-ref]');" + js)
-                d.execute_script("window.rcFetch = window.fetch; window.rcAsked = 0;"
-                                 " window.fetch = function () { window.rcAsked++;"
-                                 " return Promise.reject(new Error('hub away')); };")
-                ats = d.execute_script("return Array.prototype.map.call("
-                                       "document.querySelectorAll('#rc-body template.rc-step'),"
-                                       " function (t) { return +t.dataset.at; });")
-                for i, at in enumerate(ats):
-                    d.execute_script("window.rcExpire(arguments[0]);", at)
+                with mock.patch.object(present.Pieces, "markup", markup):
+                    self.open_page()
+                    self.until(lambda drv: drv.execute_script("return !!window.rcMap"), "the map")
+                    self.until(lambda drv: drv.execute_script(
+                        "return performance.getEntriesByType('resource').some(function (e) {"
+                        " return e.name.indexOf(document.getElementById('rc-app').dataset.bodyUrl) >= 0; });"),
+                        "one refresh asked for")
                     got = d.execute_script(BROWSER_VIEW)
-                    want = self.server_at(datetime.fromtimestamp(at / 1000, timezone.utc))
-                    with self.subTest(at=at):
-                        self.assertIsNone(got["banner"][2], "no estimate once a step couldn't be applied")
-                        self.assertEqual(got["banner"][:2],
-                                         want["banner"][:2] if want["banner"][0] == "closed" else ["unknown", "Unknown"])
-                    if i == 0:
-                        self.assertEqual(d.execute_script("return window.rcAsked;"), 1, "it asks the server at once")
-                        self.assertIn("hasn’t been able to update", self.css("#rc-body .rc-banner .rc-r").text)
-                # The hub answers again: the page is the server's render (its estimate back if it has one).
-                d.execute_script("window.fetch = window.rcFetch;")
-                d.execute_script("document.getElementById('rc-list').dataset.old = '1'; window.rcPage.refresh();")
-                self.until(lambda drv: drv.execute_script("return !document.getElementById('rc-list').dataset.old;"),
-                           "the refresh")
-                self.assertEqual(d.execute_script("return document.querySelector('#rc-body .rc-banner').dataset.rcState;"),
-                                 server_view(self.client.get(reverse("road_conditions_index")).content.decode())["banner"][0])
+                    self.assertEqual(d.execute_script("return document.querySelectorAll('#rc-body template.rc-step').length;"),
+                                     0, "no step is left to apply")
+                    self.assertIsNone(got["banner"][2], "no estimate")
+                    self.assertIn(got["banner"][0], ("unknown", "closed"))
+                    for row, (cls, delay) in got["rows"].items():
+                        with self.subTest(row=row):
+                            self.assertIn(cls, ("unknown", "closed"), "no row is left Open or Caution")
+                            self.assertIsNone(delay)
+                    for row, line in got["map"].items():
+                        self.assertEqual(line, got["rows"][row][0], f"the map line of {row} follows its row")
+                    times = d.execute_script(
+                        "return Array.prototype.filter.call(document.querySelectorAll('#rc-body .rc-tm b'),"
+                        " function (b) { return b.getClientRects().length; }).length;")
+                    self.assertEqual(times, 0, "no section time")
+                    # A later clock applies nothing: the steps are gone, the page stays held.
+                    d.execute_script("window.rcExpire(Date.now() + 864e5);")
+                    self.assertEqual(d.execute_script(BROWSER_VIEW), got)
+        # A good payload again: the server's own page, its estimate back.
+        present._steps_cache.clear()
+        store._match_cache.clear()
+        self.open_page()
+        self.assertIsNotNone(self.css("#rc-body .rc-banner .rc-est"))
+
 
     # ── the closure contract under expiry: safety at every step, parity where the page isn't held ──
 

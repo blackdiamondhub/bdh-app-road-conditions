@@ -499,7 +499,7 @@ def page(trip, all_trips, direction, now, st=None, fmt=None):
         # while this stays the same (an edited route can reuse a row number for another place).
         "sel_key": _sel_key(trip, direction, st),
         # What the banner says if a step can't be applied (road.js holds the page, as the server does).
-        "held_reason": store.HELD_REASON,
+        "held_reason": store.HELD_REASON, "held_note": store.HELD_NOTE,
         "rows": rv, "border": bc,
         "footer": footer(trip, fmt, now), "direction": direction, "trip_id": trip.pk, "trip": trip,
         "checking": st["state"] == "checking",

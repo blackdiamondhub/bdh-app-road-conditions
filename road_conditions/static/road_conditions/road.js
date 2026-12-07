@@ -258,56 +258,73 @@
 
   // A step's part is either inline (its own children) or names its pieces in order
   // (data-ref="3 17 18") from the page's one list of distinct pieces (present.Pieces).
-  // null: a piece that isn't on the page.
   var pieces = null;
-  function piecesOf() {
-    if (pieces) return pieces;
-    var t = bodyEl.querySelector('template.rc-part'), s = t && t.content.querySelector('script');
-    try { pieces = s ? JSON.parse(s.textContent) : []; } catch (e) { pieces = []; }
-    return pieces;
-  }
   function bodyOf(p) {
     var ref = p.dataset.ref;
     if (ref == null) return p;
-    if (!/^\d+( \d+)*$/.test(ref)) return null;
-    var all = piecesOf(), html = '', ids = ref.split(' ');
-    for (var k = 0; k < ids.length; k++) {
-      var piece = all[+ids[k]];
-      if (typeof piece !== 'string') return null;
-      html += piece;
-    }
     var t = document.createElement('template');
-    t.innerHTML = html;
+    t.innerHTML = ref.split(' ').map(function (i) { return pieces[+i]; }).join('');
     return t.content;
   }
-  // A step that can't be applied leaves the page between two renders, so nothing on it can be
-  // trusted to be the server's: hold it as the server does (the banner Unknown unless it is
-  // Closed, and no estimate), keep it held through later steps, and fetch the server's current
-  // state now. The next good refresh replaces all of it.
-  var held = false;
-  function hold() {
-    var b = bodyEl.querySelector('.rc-banner');
-    if (!b) return;
-    var e = b.querySelector('.rc-est');
-    if (e) e.remove();
-    b.classList.add('rc-noest');
-    if (b.dataset.rcState === 'closed') return;
-    b.className = Array.prototype.filter.call(b.classList, function (c) { return c.indexOf('rc-') === 0; }).concat(['unknown']).join(' ');
-    b.dataset.rcState = 'unknown';
-    b.dataset.rcWord = 'Unknown';
-    var w = b.querySelector('.rc-w'), r = b.querySelector('.rc-r');
-    if (w) w.textContent = 'Unknown';
-    if (r) r.textContent = meta().dataset.held || '';
+  // Checked once, before any step is applied: the pieces are a list of strings and every
+  // reference names one. Anything else and no step is applied (see broken()).
+  function stepsValid() {
+    var steps = bodyEl.querySelectorAll('template.rc-step');
+    if (!steps.length) return true;
+    var t = bodyEl.querySelector('template.rc-part'), s = t && t.content.querySelector('script');
+    try { pieces = s ? JSON.parse(s.textContent) : null; } catch (e) { pieces = null; }
+    var list = Array.isArray(pieces) && pieces.every(function (x) { return typeof x === 'string'; });
+    return Array.prototype.every.call(steps, function (tpl) {
+      return Array.prototype.every.call(tpl.content.querySelectorAll('[data-part]'), function (p) {
+        var ref = p.dataset.ref;
+        if (ref == null) return true;
+        return list && /^\d+( \d+)*$/.test(ref) && ref.split(' ').every(function (i) { return +i < pieces.length; });
+      });
+    });
   }
+  // Steps that can't be trusted can't say what the page becomes, so none is applied: the whole
+  // page is held as the server holds it (store._hold) - the banner and every row Unknown unless
+  // Closed, no estimate and no times - the map follows its rows, and the page asks the server
+  // for its current state as soon as a refresh can run. The next good refresh replaces all of it.
+  function broken() {
+    bodyEl.querySelectorAll('template.rc-step, template.rc-part').forEach(function (t) { t.remove(); });
+    checked = null;
+    var b = bodyEl.querySelector('.rc-banner');
+    if (b) {
+      var e = b.querySelector('.rc-est');
+      if (e) e.remove();
+      b.classList.add('rc-noest');
+      if (b.dataset.rcState !== 'closed') {
+        b.className = Array.prototype.filter.call(b.classList, function (c) { return c.indexOf('rc-') === 0; }).concat(['unknown']).join(' ');
+        b.dataset.rcState = 'unknown';
+        b.dataset.rcWord = 'Unknown';
+        var w = b.querySelector('.rc-w'), r = b.querySelector('.rc-r');
+        if (w) w.textContent = 'Unknown';
+        if (r) r.textContent = meta().dataset.held || '';
+      }
+    }
+    bodyEl.querySelectorAll('article.rc-seg[data-rc-row]').forEach(function (r) {
+      if (r.classList.contains('closed')) return;
+      r.className = Array.prototype.filter.call(r.classList, function (c) { return c.indexOf('rc-') === 0; }).concat(['unknown']).join(' ');
+      var chip = r.querySelector('.rc-chip');
+      if (chip) { chip.className = 'rc-chip unknown'; chip.lastChild.textContent = 'Unknown'; }
+      r.querySelectorAll('.rc-tm b, .rc-tm .rc-dl').forEach(function (x) { x.remove(); });
+      var tm = r.querySelector('.rc-tm');
+      if (tm) Array.prototype.forEach.call(tm.childNodes, function (n) {
+        if (n.nodeType === 3) n.textContent = n.textContent.replace(/\s*·\s*$/, '');
+      });
+      var k = r.querySelector('.rc-k > span');
+      if (k) k.textContent = meta().dataset.heldNote || '';
+    });
+    document.dispatchEvent(new CustomEvent('rc:expired'));
+    // Once per break: a server that keeps sending a bad payload is asked on the usual schedule.
+    if (!retried) { retried = true; refresh(); }
+  }
+  var retried = false;
   function applyStep(tpl) {
     var kept = keep();
-    var parts = Array.prototype.map.call(tpl.content.querySelectorAll('[data-part]'), function (p) {
-      return { p: p, body: bodyOf(p) };
-    });
-    if (parts.some(function (x) { return !x.body; })) held = true;
-    parts.forEach(function (x) {
-      var p = x.p, q = x.body, kind = p.dataset.part;
-      if (!q) return;
+    tpl.content.querySelectorAll('[data-part]').forEach(function (p) {
+      var q = bodyOf(p), kind = p.dataset.part;
       if (kind === 'banner') {
         var b = bodyEl.querySelector('.rc-banner'), nb = q.querySelector('.rc-banner');
         if (b && nb) b.replaceWith(nb.cloneNode(true));
@@ -343,7 +360,6 @@
     var own = Array.prototype.filter.call(tpl.content.children, function (c) { return c.tagName === 'SCRIPT'; })[0];
     if (own) applyMarks(own);
     tpl.remove();
-    if (held) hold();
     paint();
     restore(kept);
   }
@@ -360,13 +376,18 @@
   }
   // ``at``: apply as if the clock read this (ms); tests use it to jump ahead.
   function expire(at) {
-    var t = typeof at === 'number' ? at : clock(), changed = false, wasHeld = held;
+    var t = typeof at === 'number' ? at : clock(), changed = false;
+    if (checked === undefined || checked !== bodyEl.querySelector('template.rc-step')) {   // a new body: check it once
+      checked = bodyEl.querySelector('template.rc-step');
+      if (!stepsValid()) { broken(); return; }
+      retried = false;
+    }
     document.querySelectorAll('#rc-body template.rc-step').forEach(function (tpl) {
       if (+tpl.dataset.at <= t) { applyStep(tpl); changed = true; }
     });
     if (changed) document.dispatchEvent(new CustomEvent('rc:expired'));
-    if (held && !wasHeld) refresh();
   }
+  var checked;
   window.rcExpire = expire;   // for tests
   setInterval(expire, 15000);
   ['visibilitychange', 'pageshow', 'online', 'focus'].forEach(function (ev) {
@@ -392,8 +413,7 @@
     var kept = keep();
     var listEl = document.getElementById('rc-list'), top = listEl ? listEl.scrollTop : 0;
     bodyEl.innerHTML = html;
-    held = false;   // the server's render: nothing left over from a step that couldn't be applied
-    pieces = null;  // and its own pieces
+    checked = undefined;   // the server's render: its steps are checked before any is applied
     var slot = document.getElementById('rc-map');
     if (map && slot && slot !== map && map.dataset.rcLive) slot.replaceWith(map);
     listEl = document.getElementById('rc-list');
