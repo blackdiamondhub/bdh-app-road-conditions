@@ -105,6 +105,22 @@ class AllowlistTests(TestCase):
                 camproxy.check_url(bad)
         self.assertEqual(camproxy.check_url(GOOD), ("www.drivebc.ca", "/images/123.jpg"))
 
+    def test_malformed_urls_are_rejected_not_raised(self):
+        # urlsplit/.port raise ValueError on these; every one must become a Rejected (the image fallback).
+        for bad in ("https://www.drivebc.ca:abc/a.jpg", "https://www.drivebc.ca:99999/a.jpg",
+                    "https://www.drivebc.ca:-1/a.jpg", "https://[::1/a.jpg", "https://[zz]/a.jpg",
+                    "https://www.drivebc.ca:/a.jpg:x:y", "https://www.drivebc.ca:44 3/a.jpg"):
+            with self.subTest(url=bad):
+                try:
+                    camproxy.check_url(bad)
+                except Rejected:
+                    pass
+
+    def test_malformed_url_gives_no_image_instead_of_an_error(self):
+        cam = {"id": "drivebc:bad", "provider": "drivebc", "image_url": "https://www.drivebc.ca:abc/a.jpg"}
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict("os.environ", {"BDH_DATA_DIR": d}):
+            self.assertIsNone(camproxy.image(cam, now=CAPTURED, resolve=PUBLIC, opener=opener(FakeResp(jpeg(9, 9)))))
+
     def test_private_and_special_addresses_rejected(self):
         for ip in ("10.1.2.3", "127.0.0.1", "169.254.169.254", "192.168.1.179", "172.17.0.1", "100.64.0.1",
                    "0.0.0.0", "224.0.0.1", "::1", "fd00::1", "fe80::1"):
@@ -203,6 +219,74 @@ class CacheTests(TestCase):
         camproxy.sweep(cap=size * 2)
         self.assertEqual(sorted(CamImage.objects.values_list("key", flat=True)), ["drivebc:1", "drivebc:2"])
         self.assertEqual(len(list((camproxy.cache_dir()).glob("*.img"))), 2)
+
+
+class ImageCopiesTests(TestCase):
+    """Each camera request holds the image about once, however it is answered.
+
+    The memory gate (96 MB) died under overlapping camera downloads while each
+    one held the image two or three times: the chunk list and its join, plus the
+    cached file read before the download even started. The bound is on Python
+    allocations while serving, measured with tracemalloc.
+    """
+
+    SIZE = 1536 * 1024
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        p = mock.patch.dict("os.environ", {"BDH_DATA_DIR": self.tmp.name})
+        p.start()
+        self.addCleanup(p.stop)
+        self.cam = {"id": "drivebc:1", "provider": "drivebc", "image_url": GOOD,
+                    "image_time": "2026-12-05T20:35:00+00:00"}
+
+    def big(self, fill=b"\x00"):
+        head = jpeg(640, 480)
+        return head + fill * (self.SIZE - len(head))
+
+    def peak_of(self, fn):
+        import tracemalloc
+        tracemalloc.start()
+        try:
+            tracemalloc.reset_peak()
+            base = tracemalloc.get_traced_memory()[0]
+            got = fn()
+            peak = tracemalloc.get_traced_memory()[1] - base
+        finally:
+            tracemalloc.stop()
+        return got, peak
+
+    def test_a_download_holds_the_image_once(self):
+        img = self.big()
+        (body, _), peak = self.peak_of(lambda: camproxy.download(GOOD, resolve=PUBLIC, opener=opener(FakeResp(img))))
+        self.assertEqual(body, img)
+        self.assertLess(peak, 1.5 * self.SIZE, f"download peaked at {peak / self.SIZE:.2f}x the image")
+
+    def test_a_refresh_does_not_hold_the_cached_image_too(self):
+        camproxy.image(self.cam, CAPTURED, resolve=PUBLIC, opener=opener(FakeResp(self.big())))
+        later = CAPTURED + camproxy.REFRESH_AFTER + timedelta(seconds=1)
+        new = self.big(b"\x01")
+        got, peak = self.peak_of(lambda: camproxy.image(self.cam, later, resolve=PUBLIC, opener=opener(FakeResp(new))))
+        self.assertEqual(got[0], new)
+        self.assertLess(peak, 1.5 * self.SIZE, f"refresh peaked at {peak / self.SIZE:.2f}x the image")
+
+    def test_a_failed_refresh_reads_the_cached_image_once(self):
+        img = self.big()
+        camproxy.image(self.cam, CAPTURED, resolve=PUBLIC, opener=opener(FakeResp(img)))
+        later = CAPTURED + camproxy.REFRESH_AFTER + timedelta(seconds=1)
+        got, peak = self.peak_of(lambda: camproxy.image(
+            self.cam, later, resolve=PUBLIC, opener=opener(FakeResp(b"", status=503))))
+        self.assertEqual(got[0], img)
+        self.assertLess(peak, 1.5 * self.SIZE)
+
+    def test_a_cached_file_that_vanished_is_downloaded_again(self):
+        camproxy.image(self.cam, CAPTURED, resolve=PUBLIC, opener=opener(FakeResp(jpeg(10, 10))))
+        for f in camproxy.cache_dir().glob("*.img"):
+            f.unlink()
+        fresh = jpeg(20, 20)
+        got = camproxy.image(self.cam, CAPTURED + timedelta(seconds=5), resolve=PUBLIC, opener=opener(FakeResp(fresh)))
+        self.assertEqual(got[0], fresh)
 
 
 class StrictHeaderTests(TestCase):

@@ -330,7 +330,6 @@ class OutboundAuditTests(TestCase):
             for url in ("https://api.open511.gov.bc.ca/events", "https://www.drivebc.ca/api/webcams/",
                         "https://wsdot.wa.gov/Traffic/api/", "https://bwt.cbp.gov/api/bwtnew",
                         "https://www.cbsa-asfc.gc.ca/bwt-taf/bwt-eng.csv",
-                        "https://supercharge.info/service/supercharge/allSites",
                         "https://router.project-osrm.org/route/v1/driving/", "https://photon.komoot.io/api/"):
                 self.assertEqual(requests.utils.get_environ_proxies(url).get("https"), env["HTTPS_PROXY"], url)
 

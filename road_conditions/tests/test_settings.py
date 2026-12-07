@@ -22,7 +22,7 @@ SENTINEL = "SENTINEL-c0de-9f2e"
 SUN_PEAKS = SimpleNamespace(latitude=50.88, longitude=-119.89, has_coordinates=True, timezone="America/Vancouver")
 MERCER = {"label": "Mercer Island", "lat": 47.5707, "lon": -122.2221}
 PULLMAN = {"label": "Pullman", "lat": 46.7313, "lon": -117.1796}
-MUTATIONS = ("/settings/preview", "/settings/save", "/settings/delete", "/settings/wsdot")
+MUTATIONS = ("/settings/preview", "/settings/save", "/settings/rebuild", "/settings/delete", "/settings/wsdot")
 
 
 class FakeResp:
@@ -108,6 +108,7 @@ class AccessTests(_Base):
         rf = RequestFactory()
         views = {"/settings/": settings_views.settings_page, "/settings/search": settings_views.search,
                  "/settings/preview": settings_views.preview, "/settings/save": settings_views.save,
+                 "/settings/rebuild": settings_views.rebuild,
                  "/settings/delete": settings_views.delete, "/settings/wsdot": settings_views.wsdot_code}
         for url, view in views.items():
             with self.subTest(url):

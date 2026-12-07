@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 from . import text as T
-from .match import applies
+from .match import applies, certain_way
 from .providers import REGIONS
 from .providers.base import parse_iso
 from .providers.drivebc import is_active, starts_later
@@ -25,6 +25,39 @@ HEF_STALE = timedelta(hours=13)
 CHECKING_FOR = timedelta(seconds=60)
 # A source time this far ahead of the hub clock is accepted (clock skew); further is not fresh.
 FUTURE_SLACK = timedelta(minutes=5)
+
+# Every source that can say a section is closed, with how long its word lasts. One rule for all of
+# them: once a source's evidence lapses (stale, down or not read yet) the section is Unknown and the
+# trip has no drive time, until that source reports again. A new closure source is added here, and
+# the table test (tests/test_closure_sources.py) refuses to pass until it has a scenario for it.
+CLOSURE_SOURCES = {
+    "events": EVENTS_STALE,     # DriveBC/Open511 events, WSDOT highway alerts: the region's road reports
+    "wsdot_pass": PASS_STALE,   # a WSDOT mountain pass report (restrictions can say Closed)
+}
+CLOSURE_NOTE = "Checking for closures"
+DIRECTIONS = ("fwd", "rev")
+
+
+def covers(*ways):
+    """The travel directions that evidence a road is passable speaks for: the one asymmetric rule.
+
+    When a direction is uncertain, *closure* evidence applies to both directions and *reopening*
+    evidence applies to neither. Evidence may restore a drive time only for a direction it covers
+    explicitly and unambiguously:
+
+    - ``"fwd"`` / ``"rev"``: a direction the report names *and* we map onto the route with
+      certainty (``match.certain_way``);
+    - ``"both"``: only where the source genuinely means every direction (a whole-feed events read
+      with the closure gone), never as a stand-in for an unsure bearing match;
+    - ``None`` (no direction on a directional report, no bearing, a bearing near perpendicular):
+      covers nothing.
+
+    The closing side of the rule lives with each closure (``match.applies``: unsure → both).
+    """
+    out = set()
+    for w in ways:
+        out |= set(DIRECTIONS) if w == "both" else {w} & set(DIRECTIONS)
+    return out
 
 WINTER_SURFACES = ("wet", "snow", "snowy", "slush", "slushy", "ice", "icy", "frost", "frosty")
 RANK = {"open": 0, "unknown": 1, "caution": 2, "closed": 3}
@@ -44,6 +77,16 @@ def fresh(value, now, limit):
     return age is not None and -FUTURE_SLACK <= age <= limit
 
 
+# The page steps at millisecond resolution (``data-at``); a reading is still fresh at exactly its
+# limit, so it lapses one tick later. Stepping at the limit itself would change nothing.
+TICK = timedelta(milliseconds=1)
+
+
+def lapse(value, limit):
+    """The first step time at which a reading at ``value`` is no longer :func:`fresh`."""
+    return _shift(value, limit + TICK)
+
+
 def expiry(value, limit):
     """When a reading at ``value`` stops being fresh (None for no time)."""
     dt = parse_iso(value) if isinstance(value, str) else value
@@ -61,7 +104,7 @@ def pass_report_live(rep, now):
     return bool(rep) and fresh(rep.get("reported_at"), now, PASS_STALE)
 
 
-def pass_report_ok(rep, now, mine=lambda r: True):
+def pass_report_ok(rep, now, mine):
     """A WSDOT pass report may say Open: fresh, with a road condition *and* a restriction status
     that covers my direction (``mine(restriction)``).
 
@@ -120,15 +163,15 @@ def _section(sec, sections, m, feeds, direction, now, fmt, starting):
     row = {"idx": sec["idx"], "section": sec, "lines": [], "state": "open", "note": None, "as_of": None,
            "pass_state": None, "expires_at": None, "station_stale": None}
     if cfg is None:
-        row.update(state="nodata", note="No data for this section")
+        row.update(state="nodata", note="No data for this section", closure_sources={}, closure_current=True)
         return row
     ev_feed = feeds.get(cfg["events"]) or {}
     if cfg.get("needs_key") and not ev_feed.get("configured", True):
-        row.update(state="nodata", note=f"{cfg['provider']} not set up")
+        row.update(state="nodata", note=f"{cfg['provider']} not set up", closure_sources={}, closure_current=True)
         return row
     checked = ev_feed.get("checked_at")
     if checked is None and starting:
-        row.update(state="checking")
+        row.update(state="checking", closure_sources={"events": False}, closure_current=False)
         return row
     # Never read after the start-up minute: the provider covers this section but its road reports are down.
     # That is Unknown, not "No data": cameras, stations and the pass still show.
@@ -186,21 +229,37 @@ def _section(sec, sections, m, feeds, direction, now, fmt, starting):
     lines.sort(key=lambda ln: (ln["other"], -LINE_RANK[ln["kind"]],
                                ln["at"] if direction == "fwd" else -ln["at"]))
     row["lines"] = lines
+    # The one closure rule. Each source that could close this section gives the directions its
+    # current evidence covers; a report with no direction covers both. The section's closure
+    # evidence is current only when every source covers the direction being travelled, or the
+    # section is Unknown (a closure could be there unseen) and the trip has no drive time. An
+    # events read is a whole-feed snapshot with no direction: it covers both, or neither once lapsed.
+    evidence = {"events": set() if down or stale else covers("both")}
+    if pass_state and pass_state["kind"] == "wsdot":
+        evidence["wsdot_pass"] = set(pass_state["covers"])
+    row["closure_evidence"] = {k: sorted(v) for k, v in evidence.items()}
+    sources = {k: direction in v for k, v in evidence.items()}
+    row["closure_sources"] = sources
+    row["closure_current"] = all(sources.values())
     mine_kinds = {ln["kind"] for ln in lines if not ln["other"] and not ln.get("future") and not ln.get("stale")}
     if "closed" in mine_kinds:
         row["state"] = "closed"
-    elif "caution" in mine_kinds:
-        row["state"] = "caution"
     elif stale:
         row["state"] = "stale"
     elif down:
         row.update(state="unknown", note="Road reports unavailable")
+    elif not row["closure_current"]:
+        row.update(state="unknown", note=CLOSURE_NOTE)
+    elif "caution" in mine_kinds:
+        row["state"] = "caution"
     elif pass_state and not pass_state["fresh"]:
         row["state"] = "unknown"
     elif station_bad:
         row.update(state="unknown", note="Weather station not updating")
     row["stale"] = stale
-    if row["state"] in ("open", "caution", "closed"):
+    # A row that is Unknown for want of a closure source can still hold a current warning (a snowfall
+    # forecast) that sets the banner; that warning lapses too, so the row keeps its expiry.
+    if row["state"] in ("open", "caution", "closed") or mine_kinds & {"caution", "closed"}:
         row["expires_at"] = _earliest(*expires)
     return row
 
@@ -216,20 +275,41 @@ def _pass(sec, p, m, direction, now, fmt, lines):
     """Pass readings for this section; adds caution/closed lines. Returns the pass card state."""
     name = p["name"]
     out = {"name": name, "fresh": False, "kind": None, "reading": None, "restrictions": [], "reported_at": None,
-           "at": m.get("pass_at")}
+           "at": m.get("pass_at"), "covers": []}
     if sec["region"] == "WA" and p.get("wsdot"):
         reports = m.get("pass_reports") or []
         rep = reports[0] if reports else None
         out.update(kind="wsdot", reading=rep)
+
+        bearing = m.get("pass_bearing")
+
+        def letter_of(r):
+            return ((r.get("direction") or "").strip()[:1]).upper()
+
+        def way_of(r):
+            # Closing side: a restriction applies to me unless it surely names the other direction.
+            letter = letter_of(r)
+            return applies(letter, bearing) if letter in ("N", "S", "E", "W") and bearing is not None else "both"
+
         def is_mine(r):
-            letter = ((r.get("direction") or "")[:1]).upper()
-            way = applies(letter, m.get("pass_bearing", 90.0)) if letter and letter in "NSEW" else "both"
-            return way in ("both", direction)
+            return way_of(r) in ("both", direction)
+
+        def sure_mine(r):
+            # Reopening side: only a line that certainly names my direction (see ``covers``).
+            return certain_way(letter_of(r), bearing) == direction
 
         if rep:
             out["reported_at"] = rep["reported_at"]
             out["live"] = pass_report_live(rep, now)
-            out["fresh"] = pass_report_ok(rep, now, is_mine)
+            out["fresh"] = pass_report_ok(rep, now, sure_mine)
+            if out["live"]:
+                # What the report says something about, under the one asymmetric rule (``covers``):
+                # a line counts for a direction only when it certainly names that direction. A
+                # time-fresh report silent on, or unsure about, my direction is no evidence that
+                # my direction reopened.
+                out["covers"] = sorted(covers(*(certain_way(letter_of(r), bearing)
+                                                for r in rep.get("restrictions") or []
+                                                if (r.get("text") or "").strip())))
         if rep and out.get("live"):
             # Closures and warnings count whenever the report is current, even if the
             # report is too incomplete to say Open.
@@ -267,13 +347,15 @@ def _pass(sec, p, m, direction, now, fmt, lines):
 
 
 def _banner(trip, sections, rows, causes, unplaced, direction, now, fmt, starting):
+    # Rule 50: the headline is the status phrase and the sub-line never repeats it; where first, then
+    # what; "Next update" stays in the row.
     if causes["closed"]:
         sec, line = causes["closed"][0]
-        return "closed", "Closed", _sentence(_place_line(sec, line))
+        return "closed", "Closed", _sentence(_what(sec, line, direction, fmt, now))
     if causes["caution"]:
         sec, line = causes["caution"][0]
         extra = len(causes["caution"]) - 1
-        text = _place_line(sec, line)
+        text = _what(sec, line, direction, fmt, now)
         return "caution", "Caution", _sentence(text) + (f" {extra} more on this trip." if extra else "")
     if all(r["state"] == "checking" for r in rows) or (starting and any(r["state"] == "checking" for r in rows)):
         return "checking", "Checking roads…", ""
@@ -321,7 +403,6 @@ def _banner(trip, sections, rows, causes, unplaced, direction, now, fmt, startin
         return "unknown", "Unknown", f"No recent reading from {T.where(unk[0]['section'])}."
     if any(r["state"] == "checking" for r in rows):
         return "checking", "Checking roads…", ""
-    a, b = (trip["origin"], trip["dest"]) if direction == "fwd" else (trip["dest"], trip["origin"])
     if causes["info"]:
         sec, line = causes["info"][0]
         a, b = T.ends(sec, direction)
@@ -329,17 +410,25 @@ def _banner(trip, sections, rows, causes, unplaced, direction, now, fmt, startin
         rng = (line.get("event") or {}).get("range") or (line["at"], line["at"])
         mid = (max(rng[0], sec["start"]) + min(rng[1], sec["end"])) / 2
         near = a if abs(mid - start) <= abs(mid - (sec["end"] + sec["start"] - start)) else b
-        return "open", "Open", f"Open. {line['cause'] or 'Road report'} on {T.where(sec)} near {near}."
-    return "open", "Open", f"No closures or warnings from {a} to {b}."
+        return "open", "Open all the way", f"Watch for: {_lower_first(line['cause'] or 'road report')} on {T.where(sec)} near {near}."
+    return "open", "Open all the way", "No closures or warnings on your route."
 
 
-def _place_line(sec, line):
-    text = line["text"]
-    if line.get("has_place"):
-        return text
-    if text.startswith("Closed"):
-        return f"{T.where(sec)} is closed{text[len('Closed'):]}"
-    return f"{text} on {T.where(sec)}"
+def _what(sec, line, direction, fmt, now):
+    """"Hwy 5 Coquihalla, Merritt → Hope: slippery sections for 26 km, …": the road and place, then the line."""
+    ev = line.get("event")
+    text = T.event_text(ev, sec, direction, fmt, now, next_update=False) if ev else line["text"]
+    a, b = T.ends(sec, direction)
+    return f"{sec.get('label') or T.where(sec)}, {a} → {b}: {_lower_first(text)}"
+
+
+def _lower_first(text):
+    """Lower-case an ordinary first word ("Slippery" → "slippery"), never a name or code ("I-90", "US")."""
+    word, _, rest = text.partition(" ")
+    if len(word) > 1 and word[0].isupper() and word[1:].isalpha() and word[1:].islower():
+        word = word.lower()
+    return f"{word} {rest}" if rest else word
+
 
 
 def _sentence(text):
@@ -378,3 +467,64 @@ def _border(trip, sections, borders, direction, now):
 
 def worst(a, b):
     return a if RANK.get(a, 0) >= RANK.get(b, 0) else b
+
+
+def _shift(value, delta):
+    dt = parse_iso(value) if isinstance(value, str) else value
+    return None if dt is None else dt + delta
+
+
+def change_times(sections, matched, feeds, borders, now, horizon=timedelta(hours=24), kinds=False):
+    """Every time after ``now`` at which :func:`evaluate` can give a different answer with no new data.
+
+    The page renders itself at each of these (``present.steps``) so a failed or paused refresh can't
+    leave a verdict on screen past its data: each piece of evidence lapses on its own clock (a feed
+    going stale, a scheduled event starting or ending, a station or pass reading ageing out, a border
+    wait lapsing), and nothing else is touched. Over-inclusive on purpose: a time that changes
+    nothing costs one re-evaluation. Both directions, every section.
+
+    ``kinds``: ``[(time, closure)]`` instead, ``closure`` True for a time that can start or end a
+    closure verdict (a closure event's start or end, any :data:`CLOSURE_SOURCES` evidence lapsing or
+    arriving). The page always gets every one of those."""
+    out, crit = set(), set()
+
+    def add(t, closure=False):
+        if t is not None and now < t <= now + horizon:
+            out.add(t)
+            if closure:
+                crit.add(t)
+
+    def reading(value, limit, closure=False):
+        add(lapse(value, limit), closure)          # ages out
+        add(_shift(value, -FUTURE_SLACK), closure)  # a reading from "the future" becomes usable
+
+    seen_feeds = set()
+    for sec in sections:
+        cfg = REGIONS.get(sec["region"])
+        if not cfg:
+            continue
+        key = cfg["events"]
+        if key not in seen_feeds:
+            seen_feeds.add(key)
+            reading((feeds.get(key) or {}).get("checked_at"), EVENTS_STALE, closure=True)
+        m = matched["sections"][sec["idx"]] or {}
+        for ev in m.get("events") or []:
+            closed = bool(ev.get("closed"))
+            for s, e in list(ev.get("intervals") or []) + list(ev.get("alt_intervals") or []):
+                add(parse_iso(s) if s else None, closed)
+                add(parse_iso(e) if e else None, closed)
+        for rep in m.get("pass_reports") or []:
+            # A WSDOT pass report is closure evidence (CLOSURE_SOURCES["wsdot_pass"]): its lapse and
+            # its arrival can start or end a closure verdict, so they are never budgeted away.
+            reading(rep.get("reported_at"), PASS_STALE, closure=True)
+        for key in ("summit", "station"):
+            if m.get(key):
+                reading(m[key].get("reported_at"), STATION_STALE)
+        for h in m.get("forecasts") or []:
+            reading(h.get("issued_at"), HEF_STALE)
+    for rec in (borders or {}).values():
+        if rec:
+            reading(rec.get("reported_at"), BORDER_STALE)
+    if kinds:
+        return [(t, t in crit) for t in sorted(out)]
+    return sorted(out)

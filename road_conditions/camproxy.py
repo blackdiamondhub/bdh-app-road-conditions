@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import http.client
+import io
 import ipaddress
 import logging
 import os
@@ -69,12 +70,17 @@ class ProxyRefused(ConnectionError):
 
 def check_url(url):
     """``(host, path)`` for an allowed HTTPS URL, else :class:`Rejected`."""
-    parts = urlsplit(url or "")
+    try:
+        # urlsplit raises on a bad IPv6 literal, .port on a non-numeric or out-of-range port.
+        parts = urlsplit(url or "")
+        port = parts.port
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        raise Rejected("bad url") from None
     if parts.scheme != "https":
         raise Rejected("not https")
-    if parts.username or parts.password or parts.port not in (None, 443):
+    if parts.username or parts.password or port not in (None, 443):
         raise Rejected("bad authority")
-    host = (parts.hostname or "").lower()
     if host not in ALLOWED_HOSTS:
         raise Rejected("host not allowed")
     if "accesscode" in url.lower():
@@ -385,7 +391,9 @@ def download(url, resolve=socket.getaddrinfo, opener=tls_opener, clock=time.mono
             raise Rejected("image too large")
         read = getattr(resp, "read1", None) or resp.read  # one recv per call, so the deadline is checked
         sock = getattr(getattr(resp, "_rc_conn", None), "sock", None)
-        chunks, size = [], 0
+        # One growing buffer, not a list of chunks joined at the end: the join
+        # held the image twice, and every in-flight download paid that.
+        buf, size = io.BytesIO(), 0
         while True:
             rem = deadline - clock()
             if rem <= 0 or dog.fired:
@@ -401,10 +409,12 @@ def download(url, resolve=socket.getaddrinfo, opener=tls_opener, clock=time.mono
             size += len(chunk)
             if size > MAX_BYTES:
                 raise Rejected("image too large")
-            chunks.append(chunk)
+            buf.write(chunk)
+            del chunk
         if dog.fired:
             raise Rejected("too slow")
-        body = b"".join(chunks)
+        body = buf.getvalue()       # shares BytesIO's buffer: no second copy
+        del buf
     finally:
         dog.cancel()
         if resp is not None:
@@ -436,6 +446,14 @@ def _file_for(key):
 def _key_lock(key):
     with _guard:
         return _key_locks.setdefault(key, threading.Lock())
+
+
+def _read(path):
+    """The cached file's bytes, or None if it has gone (a sweep may race us)."""
+    try:
+        return path.read_bytes()
+    except OSError:
+        return None
 
 
 def _parse_time(value):
@@ -478,16 +496,21 @@ def image(cam, now=None, want=None, **download_kw):
     with _key_lock(key):
         row = CamImage.objects.filter(key=key).first()
         path = cache_dir() / row.file if row else None
-        cached = path.read_bytes() if path is not None and path.exists() else None
-        if cached is not None and now - row.fetched_at < REFRESH_AFTER and _matches(row.image_time, want):
-            CamImage.objects.filter(pk=row.pk).update(used_at=now)
-            return cached, row.content_type, row.image_time
+        # The cached file is read only when it is the answer: reading it up front
+        # held a second image in memory through every download.
+        have = path is not None and path.exists()
+        if have and now - row.fetched_at < REFRESH_AFTER and _matches(row.image_time, want):
+            cached = _read(path)
+            if cached is not None:
+                CamImage.objects.filter(pk=row.pk).update(used_at=now)
+                return cached, row.content_type, row.image_time
         try:
             with _downloads:
                 body, ctype = download(cam["image_url"], **download_kw)
         except Rejected as exc:
             log.info("camera %s: %s", key, exc)
-            if cached is not None and _matches(row.image_time, want):
+            cached = _read(path) if have and _matches(row.image_time, want) else None
+            if cached is not None:
                 CamImage.objects.filter(pk=row.pk).update(used_at=now)
                 return cached, row.content_type, row.image_time
             return None

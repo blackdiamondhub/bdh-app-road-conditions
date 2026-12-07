@@ -1,7 +1,7 @@
 """Rebuild the bundled data files from the committed fixtures.
 
     python tools/build_data.py
-
+    python tools/build_data.py --calibrate     # re-fit data/calibration.json
 Writes ``road_conditions/data/passes.json`` (HEF forecast points and WSDOT
 mountain passes) and ``road_conditions/data/seed_sumas.json`` (the Sun Peaks
 → Sumas route and its hand-checked sections). Run it again only when the
@@ -102,6 +102,25 @@ def build_seed():
               f" {s.get('forecast_only', '')}")
 
 
+def calibrate():
+    """Re-fit the fast-band factor so the Sumas fixture gives its reference time; slower bands stay 1.0."""
+    path = DATA / "calibration.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    route = segments.route_from_osrm(load(doc["reference"]["fixture"]))
+    fast_min = next(b["min_kmh"] for b in doc["bands"] if b["name"] == "fast")
+    fast = sum(s["duration"] for s in route["steps"] if s["length"] / s["duration"] * 3.6 >= fast_min)
+    rest = sum(s["duration"] for s in route["steps"]) - fast
+    factor = round((doc["reference"]["minutes"] * 60 - rest) / fast, 4)
+    for b in doc["bands"]:
+        if b["name"] == "fast":
+            b["factor"] = factor
+    path.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"fast band factor {factor}")
+
+
 if __name__ == "__main__":
+    if "--calibrate" in sys.argv:
+        calibrate()
+        sys.exit(0)
     build_passes()
     build_seed()

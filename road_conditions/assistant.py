@@ -36,8 +36,8 @@ def tools(mode=None):
     return [Tool(
         TRIP_SUMMARY, "Road report for a trip",
         "Road conditions for one of the hub's trips (e.g. Sun Peaks to the Sumas border): closures, the "
-        "mountain pass, cautions and the border wait. Use for 'how are the roads to the border?', 'is the "
-        "Coquihalla open?', 'what's the border wait?'.",
+        "mountain pass, cautions, the border wait and the drive time. Use for 'how are the roads to the border?', "
+        "'is the Coquihalla open?', 'what's the border wait?', 'how long to drive to Pullman?'.",
         params={"type": "object", "properties": {
             "trip": {"type": "string", "maxLength": 80,
                      "description": "Which trip, in the guest's words (a place on it). Leave out for the main trip."},

@@ -18,6 +18,39 @@ RETRY_AFTER_CAP = 15 * 60
 BACKOFF = (5 * 60, 10 * 60, 15 * 60)
 
 
+# One feed is parsed at a time. Downloads overlap (they are mostly waiting), but a parse turns a
+# ~1 MB body into ~8 MB of Python objects, and four at once was the largest single term in the
+# 96 MB budget (tracemalloc: 13.7 MB for the four big feeds together, 7.8 MB one at a time).
+# A thread that runs a feed opens a ``parse_turn()``; its first finished download takes the gate,
+# which it then keeps until the read is stored. Outside a turn (feedcheck, tests) there's no gate.
+_parse_gate = threading.Lock()
+_turn = threading.local()
+
+
+class parse_turn:
+    """Context for one feed read: at most one thread at a time holds downloaded data in a turn."""
+
+    def __enter__(self):
+        _turn.open, _turn.held = True, False
+        return self
+
+    def __exit__(self, *exc):
+        if getattr(_turn, "held", False):
+            _parse_gate.release()
+        _turn.open, _turn.held = False, False
+        return False
+
+
+def _take_parse_gate():
+    if getattr(_turn, "open", False) and not _turn.held:
+        _parse_gate.acquire()
+        _turn.held = True
+
+
+def parse_gate_busy():
+    return _parse_gate.locked()
+
+
 class ProviderError(Exception):
     """A feed couldn't be read or didn't have the expected shape.
 
@@ -134,9 +167,12 @@ class Http:
                         chunks.append(chunk)
                 except requests.RequestException as exc:
                     raise ProviderError(feed_key, type(exc).__name__) from None
-                return resp.status_code, b"".join(chunks)
             finally:
                 resp.close()
+        # Taken after the host lock is let go, so a thread holding the gate can always make its
+        # next request (a paged feed) without waiting on a thread that is waiting for the gate.
+        _take_parse_gate()
+        return resp.status_code, b"".join(chunks)
 
     def json(self, feed_key, url, params=None, **kw):
         body = self.get(feed_key, url, params, **kw)
@@ -275,6 +311,17 @@ def line_in_bbox(pts, bbox):
         else:
             return True
     return False
+
+
+# A camera id is part of a local URL (``cam/<id>``): only these shapes are ever stored or served,
+# so a provider value with "/", dot segments, "?" or "#" can't point the browser anywhere else.
+CAM_ID = re.compile(r"(?:drivebc|wsdot):[A-Za-z0-9_-]{1,40}")
+
+
+def cam_id(provider, raw):
+    """``"drivebc:123"``, or None when the provider's id isn't a plain token."""
+    value = f"{provider}:{str(raw).strip()}"
+    return value if CAM_ID.fullmatch(value) else None
 
 
 def synthetic_id(raw):

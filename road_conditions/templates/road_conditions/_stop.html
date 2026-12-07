@@ -1,2 +1,8 @@
-{% with w=border.mine %}<div class="rc-stop">{% include "road_conditions/_icon.html" with name="flag" %}<span><b>{{ border.stop }}</b> · {{ border.name }}</span>
-  <span class="rc-stop-wait"{% if w.expires %} data-expires="{{ w.expires }}" data-expired-tpl="rc-x-stopwait"{% endif %}>{% if not w.known %}No wait report{% elif not w.fresh %}<span class="rc-clock">{% include "road_conditions/_icon.html" with name="clock" %}</span>Not updating · last report {{ w.time }}{% elif w.minutes %}{{ w.minutes }} min {{ w.into }}{% else %}No wait {{ w.into }}{% endif %}</span></div>{% endwith %}
+{% with w=border.mine %}<article class="rc-seg rc-stop" id="rc-row-border" data-rc-row="border">
+  <button type="button" class="rc-what rc-stop-h" aria-expanded="false" data-sel="border">
+    <span class="rc-fl">{% include "road_conditions/_icon.html" with name="flag" %}</span>
+    {# One row like a section row (UX 0.2.0b2): title over a sub-line on the left, the wait on the right. #}
+    <span class="rc-t"><b>Border: {{ border.name }}</b><span class="rc-rd">{{ border.stop }} · CBP / CBSA wait times{% if border.other %}{% with o=border.other %}<span class="rc-wt-other"> · {{ o.into|capfirst }}: {% if not o.known %}no report{% elif not o.fresh %}not updating{% elif o.minutes %}{{ o.minutes }} min{% else %}no wait{% endif %}</span>{% endwith %}{% endif %}</span></span>
+    <span class="rc-wt">{% if not w.known %}<b>No report</b><span>no wait time {{ w.into }}</span>{% elif not w.fresh %}<b>{% include "road_conditions/_icon.html" with name="clock" %}Not updating</b><span>Last report {{ w.time }}: {% if w.last_minutes %}{{ w.last_minutes }} min{% else %}no wait{% endif %}</span>{% elif w.minutes %}<b>{{ w.minutes }} min</b><span>wait {{ w.into }}</span>{% else %}<b>No wait</b><span>{{ w.into }}</span>{% endif %}</span>
+  </button>
+</article>{% endwith %}

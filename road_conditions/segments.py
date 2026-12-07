@@ -57,20 +57,44 @@ def region_at(lat, lon):
 
 
 def route_from_osrm(resp):
-    """An OSRM ``route`` response (``overview=full``, ``steps=true``) → a normalised route."""
+    """An OSRM ``route`` response (``overview=full``, ``steps=true``) → a normalised route.
+
+    Each step keeps its OSRM ``duration``. The zero-length "arrive" step at each
+    waypoint is skipped; any other step without a usable duration marks the
+    route ``durations: "invalid"`` (no drive-time estimate, never a partial sum).
+    """
+    from . import durations as D
+
     route = resp["routes"][0]
     geometry = route["geometry"]
     pts = decode_polyline(geometry)
     if any(abs(lat) > 90 or abs(lon) > 180 for lat, lon in pts):
         geometry = encode_polyline(decode_polyline(geometry, 6))   # polyline6 → our precision 5
-    steps, at = [], 0.0
+    steps, at, timed, carry = [], 0.0, True, 0.0
     for leg in route["legs"]:
         for s in leg["steps"]:
+            if D.is_arrival(s):
+                continue
+            dur = s.get("duration")
+            if not D.usable(dur):
+                timed = False
+                dur = None
             if s["distance"] > 0:
                 steps.append({"start": round(at, 1), "length": round(s["distance"], 1),
-                              "ref": s.get("ref") or "", "name": s.get("name") or ""})
+                              "ref": s.get("ref") or "", "name": s.get("name") or "",
+                              "duration": None if dur is None else round(dur + carry, 1)})
+                carry = 0.0
+            elif dur is not None:
+                # A zero-length step that still takes time (a ferry ramp, a turn): keep its time.
+                if steps and steps[-1]["duration"] is not None:
+                    steps[-1]["duration"] = round(steps[-1]["duration"] + dur, 1)
+                else:
+                    carry += dur
             at += s["distance"]
-    return {"polyline": geometry, "distance": route["distance"], "steps": steps}
+    if not steps:
+        timed = False
+    return {"polyline": geometry, "distance": route["distance"], "steps": steps,
+            "durations": D.OK if timed else D.INVALID}
 
 
 def line_of(route):

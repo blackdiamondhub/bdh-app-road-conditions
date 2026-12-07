@@ -1,0 +1,7 @@
+<section class="rc-banner {{ banner.cls }}{% if not estimate %} rc-noest{% endif %}" aria-live="polite" data-rc-state="{{ banner.cls }}" data-rc-word="{{ banner.word }}">
+  <div class="rc-ic">{% include "road_conditions/_icon.html" with name=banner.icon %}</div>
+  <div class="rc-btext"><div class="rc-w">{{ banner.word }}</div><div class="rc-r">{{ banner.reason }}</div>
+    {% if banner.admin %}<div class="rc-admin">{{ banner.admin }}</div>{% endif %}
+    <div class="rc-asof">{% if banner.as_of %}{{ banner.as_of_word }} <b>{{ banner.as_of }} <span class="rc-zone">· {{ banner.zone }}</span></b> · {% endif %}{{ banner.route }}</div></div>
+  {% if estimate %}{% include "road_conditions/_est.html" with e=estimate %}{% endif %}
+</section>

@@ -19,141 +19,165 @@
     "start": 0.0,
     "length": 299.9,
     "ref": "",
-    "name": "Creekside Way"
+    "name": "Creekside Way",
+    "duration": 45.0
    },
    {
     "start": 299.9,
     "length": 9006,
     "ref": "",
-    "name": "Sun Peaks Road"
+    "name": "Sun Peaks Road",
+    "duration": 611.7
    },
    {
     "start": 9305.9,
     "length": 22756.5,
     "ref": "",
-    "name": "Heffley-Louis Creek Road"
+    "name": "Heffley-Louis Creek Road",
+    "duration": 1287.5
    },
    {
     "start": 32062.4,
     "length": 1293.8,
     "ref": "",
-    "name": "Tod Mountain Road"
+    "name": "Tod Mountain Road",
+    "duration": 118.3
    },
    {
     "start": 33356.2,
     "length": 189.2,
     "ref": "",
-    "name": "Old Highway 5"
+    "name": "Old Highway 5",
+    "duration": 17.8
    },
    {
     "start": 33545.4,
     "length": 247.3,
     "ref": "",
-    "name": ""
+    "name": "",
+    "duration": 22.2
    },
    {
     "start": 33792.7,
     "length": 17040.7,
     "ref": "YH 5",
-    "name": "Yellowhead Highway"
+    "name": "Yellowhead Highway",
+    "duration": 766.2
    },
    {
     "start": 50833.4,
     "length": 6060,
     "ref": "YH 5",
-    "name": "Highway 5"
+    "name": "Highway 5",
+    "duration": 305.9
    },
    {
     "start": 56893.4,
     "length": 986.1,
     "ref": "YH 5",
-    "name": "Yellowhead Highway"
+    "name": "Yellowhead Highway",
+    "duration": 49.3
    },
    {
     "start": 57879.5,
     "length": 11065.6,
     "ref": "TCH 1; BC 5; BC 97",
-    "name": "Trans-Canada Highway"
+    "name": "Trans-Canada Highway",
+    "duration": 529.3
    },
    {
     "start": 68945.1,
     "length": 186688.5,
     "ref": "BC 5",
-    "name": "Coquihalla Highway"
+    "name": "Coquihalla Highway",
+    "duration": 7025.0
    },
    {
     "start": 255633.6,
     "length": 5959.2,
     "ref": "CN 3",
-    "name": "Crowsnest Highway"
+    "name": "Crowsnest Highway",
+    "duration": 244.1
    },
    {
     "start": 261592.8,
     "length": 77900.9,
     "ref": "TCH 1",
-    "name": "Trans-Canada Highway"
+    "name": "Trans-Canada Highway",
+    "duration": 3497.0
    },
    {
     "start": 339493.7,
     "length": 601.1,
     "ref": "",
-    "name": ""
+    "name": "",
+    "duration": 50.2
    },
    {
     "start": 340094.8,
     "length": 1530.4,
     "ref": "BC 11",
-    "name": "Sumas Way"
+    "name": "Sumas Way",
+    "duration": 154.9
    },
    {
     "start": 341625.2,
     "length": 1978.8,
     "ref": "BC 11",
-    "name": "Sumas Way"
+    "name": "Sumas Way",
+    "duration": 188.0
    },
    {
     "start": 343604.0,
     "length": 273.2,
     "ref": "",
-    "name": "NEXUS ONLY"
+    "name": "NEXUS ONLY",
+    "duration": 72.5
    },
    {
     "start": 343877.2,
     "length": 19.4,
     "ref": "",
-    "name": ""
+    "name": "",
+    "duration": 4.9
    },
    {
     "start": 343896.6,
     "length": 7.8,
     "ref": "",
-    "name": ""
+    "name": "",
+    "duration": 3.3
    },
    {
     "start": 343904.4,
     "length": 19,
     "ref": "",
-    "name": ""
+    "name": "",
+    "duration": 10.1
    },
    {
     "start": 343923.4,
     "length": 4.2,
     "ref": "SR 9",
-    "name": "Cherry Street"
+    "name": "Cherry Street",
+    "duration": 0.2
    },
    {
     "start": 343927.6,
     "length": 22.6,
     "ref": "",
-    "name": ""
+    "name": "",
+    "duration": 5.5
    },
    {
     "start": 343950.2,
     "length": 22.6,
     "ref": "",
-    "name": ""
+    "name": "",
+    "duration": 5.4
    }
-  ]
+  ],
+  "durations": "ok"
  },
  "sections": [
   {

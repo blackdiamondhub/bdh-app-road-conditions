@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 
-from .base import ProviderError, f_to_c, feed, in_bbox, iso, line_in_bbox, ms_date, number, road_key, synthetic_id
+from .base import (ProviderError, cam_id, f_to_c, feed, in_bbox, iso, line_in_bbox, ms_date, number, road_key,
+                   synthetic_id)
 
 PROVIDER = "wsdot"
 CREDIT = "WSDOT"
@@ -290,8 +291,11 @@ def parse_cameras(body, bbox):
         mp = mp if mp is not None else number(loc.get("MilePost"))
         # One site = one road and milepost (WSDOT lists "Washtucna (1)", "(2)", "(3)" at MP 82.9).
         group = f"wsdot:{road_key(road)}:{mp:.1f}" if mp is not None else f"wsdot:{c['CameraID']}"
+        cid = cam_id("wsdot", c["CameraID"])
+        if cid is None:          # not a plain token: never put it in a URL
+            continue
         out.append({
-            "id": f"wsdot:{c['CameraID']}",
+            "id": cid,
             "provider": PROVIDER,
             "name": name or f"Camera {c['CameraID']}",
             "caption": "",

@@ -1,6 +1,6 @@
 name: Feed shape check
 
-# Daily check that the DriveBC, Open511, WSDOT, CBP, CBSA and supercharge.info
+# Daily check that the DriveBC, Open511, WSDOT, CBP and CBSA
 # feeds still have the shape the app's parsers expect. A failed run is the
 # alert (GitHub mails on failure). There is no pull_request trigger: the WSDOT
 # code is only used here, on a schedule or by hand, in one step's env, and
@@ -29,7 +29,7 @@ jobs:
           python-version: "3.12"
       - name: Install
         # The providers and the checker import neither Django nor bdh-sdk.
-        run: pip install -q "requests>=2.31" "ijson>=3.2"
+        run: pip install -q "requests>=2.31"
       - name: Check live feeds
         # --debug turns on urllib3's request-line logging, so the next step
         # proves the redaction holds on the real WSDOT URLs.

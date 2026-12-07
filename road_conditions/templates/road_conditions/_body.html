@@ -1,4 +1,4 @@
-<span hidden id="rc-meta" data-night="{{ night|yesno:'1,0' }}" data-cold="{{ checking|yesno:'1,0' }}" data-now="{{ now_ms }}"></span>
+<span hidden id="rc-meta" data-night="{{ night|yesno:'1,0' }}" data-cold="{{ checking|yesno:'1,0' }}" data-now="{{ now_ms }}" data-sel-key="{{ sel_key }}"></span>
 {% if not trip %}
 <section class="rc-empty">
   <h2>No trips yet</h2>
@@ -7,7 +7,7 @@
 {% else %}
 <div class="rc-bar">
   {% if toolbar.multi %}
-  <div class="rc-trips"><span class="rc-lbl-sm">Trip</span>
+  <div class="rc-trips">
     {% if toolbar.menu %}
     <form method="get" class="rc-trip-menu">
       <label class="visually-hidden" for="rc-trip-sel">Trip</label>
@@ -29,31 +29,18 @@
   </div></div>
 </div>
 
-<section class="rc-banner {{ banner.cls }}" aria-live="polite" data-rc-state="{{ banner.cls }}"{% if banner.expires %} data-expires="{{ banner.expires }}" data-expired-tpl="rc-x-banner"{% endif %}>
-  <div class="rc-ic">{% include "road_conditions/_icon.html" with name=banner.icon %}</div>
-  <div><div class="rc-w">{{ banner.word }}</div><div class="rc-r">{{ banner.reason }}</div>
-    {% if banner.admin %}<div class="rc-admin">{{ banner.admin }}</div>{% endif %}</div>
-  <div class="rc-asof">{% if banner.as_of %}{{ banner.as_of_word }} <b>{{ banner.as_of }} <span class="rc-zone">· {{ banner.zone }}</span></b>{% endif %}</div>
-</section>
+{% include "road_conditions/_banner.html" %}
 <div class="rc-main">
-  <div class="rc-route" aria-label="Route sections in driving order">
-    {% if border and direction == 'rev' %}{% include "road_conditions/_stop.html" %}{% endif %}
+  <div class="rc-list" id="rc-list" aria-label="Route sections in driving order">
+    {% if border and border.first %}{% include "road_conditions/_stop.html" %}{% endif %}
     {% for r in rows %}{% include "road_conditions/_row.html" %}{% endfor %}
-    {% if border and direction == 'fwd' %}{% include "road_conditions/_stop.html" %}{% endif %}
+    {% if border and not border.first %}{% include "road_conditions/_stop.html" %}{% endif %}
+    <footer class="rc-foot"><span>{{ footer.sources }}</span><span>{{ footer.zone }}</span></footer>
   </div>
-  <aside class="rc-side">
-    {% if pass %}{% include "road_conditions/_pass.html" %}{% endif %}
-    {% if border %}{% include "road_conditions/_border.html" %}{% endif %}
-  </aside>
+  {# road.js keeps the live map element across refreshes by moving it into this slot. #}
+  <div class="rc-mapc" id="rc-mapc"><div id="rc-map" role="region" aria-label="Route map"></div></div>
 </div>
-<footer class="rc-foot"><span>{{ footer.sources }}</span><span>{{ footer.zone }}</span></footer>
-{# Shown by road.js, without a server round trip, when the verdict above outlives its data. #}
-<template id="rc-x-banner"><section class="rc-banner unknown" aria-live="polite" data-rc-state="unknown" data-rc-expired="1">
-  <div class="rc-ic">{% include "road_conditions/_icon.html" with name="clock" %}</div>
-  <div><div class="rc-w">Not updating</div><div class="rc-r">{{ banner.expired_reason }}</div></div>
-  <div class="rc-asof">{% if banner.as_of %}Last checked <b>{{ banner.as_of }} <span class="rc-zone">· {{ banner.zone }}</span></b>{% endif %}</div>
-</section></template>
-<template id="rc-x-chip"><span class="rc-chip unknown">{% include "road_conditions/_icon.html" with name="clock" %}Stale</span></template>
-{% if border %}<template id="rc-x-wait"><div class="rc-wait stale" data-rc-expired="1"><div class="rc-v">{% include "road_conditions/_icon.html" with name="clock" %}Not updating</div></div></template>
-<template id="rc-x-stopwait"><span class="rc-stop-wait" data-rc-expired="1"><span class="rc-clock">{% include "road_conditions/_icon.html" with name="clock" %}</span>Not updating</span></template>{% endif %}
+{% if map %}{{ map|json_script:"rc-state" }}{% endif %}
+{# What the page becomes, with no server round trip, at each later time its data lapses (state.change_times). #}
+{% for s in steps %}<template class="rc-step" data-at="{{ s.at }}">{% for p in s.parts %}<div data-part="{{ p.kind }}"{% if p.row != None %} data-row="{{ p.row }}"{% endif %}{% if p.cls %} data-cls="{{ p.cls }}"{% endif %}>{{ p.html }}</div>{% endfor %}{% if s.marks %}{{ s.marks|json_script }}{% endif %}</template>{% endfor %}
 {% endif %}

@@ -12,20 +12,28 @@ from functools import lru_cache
 from pathlib import Path
 
 DATA = Path(__file__).resolve().parent / "data" / "towns.tsv.gz"
+# Hand-picked places GeoNames cities1000 leaves out (too small) but that drivers name: passes, junctions.
+EXTRA = Path(__file__).resolve().parent / "data" / "towns_extra.tsv"
 NEAR = 15_000
 ATTRIBUTION = "Place names from GeoNames (CC BY 4.0)."
 
 
+def _read(fh, out):
+    for line in fh:
+        if line.startswith("#") or not line.strip():
+            continue
+        name, lat, lon, pop, _region = line.rstrip("\r\n").split("\t")
+        out.append((name, float(lat), float(lon), int(pop)))
+
+
 @lru_cache(maxsize=1)
 def towns():
-    """``[(name, lat, lon, population), ...]``."""
+    """``[(name, lat, lon, population), ...]``: the GeoNames extract plus :data:`EXTRA`."""
     out = []
     with gzip.open(DATA, "rt", encoding="utf-8") as fh:
-        for line in fh:
-            if line.startswith("#") or not line.strip():
-                continue
-            name, lat, lon, pop, _region = line.rstrip("\n").split("\t")
-            out.append((name, float(lat), float(lon), int(pop)))
+        _read(fh, out)
+    with open(EXTRA, encoding="utf-8") as fh:
+        _read(fh, out)
     return out
 
 

@@ -1,0 +1,7 @@
+<div class="rc-est{% if not e.ok %} none{% endif %}">
+  <div class="rc-el">Estimate</div>
+  <div class="rc-ev2">{{ e.headline }}</div>
+  {% if e.ok %}<div class="rc-eb">{% for p in e.parts %}{% if not forloop.first %} + {% endif %}{% if p.bold %}<b>{{ p.text }}</b>{% else %}{{ p.text }}{% endif %}{% endfor %}</div>
+  {% else %}<div class="rc-eb">{{ e.why }}</div>{% endif %}
+  {% if e.note %}<div class="rc-en">{{ e.note }}</div>{% endif %}
+</div>

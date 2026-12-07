@@ -1,0 +1,22 @@
+{% if r.state == "nodata" %}
+<div class="rc-ev none">{% include "road_conditions/_icon.html" with name="nodata" %}<span>{{ r.no_cams_note|default:"No data for this section" }}</span></div>
+{% elif r.state == "checking" %}
+<div class="rc-ev none">{% include "road_conditions/_icon.html" with name="checking" %}<span>Checking roads…</span></div>
+{% elif r.down and not r.lines %}
+<div class="rc-ev unknown">{% include "road_conditions/_icon.html" with name="unknown" %}<span>Road reports unavailable</span></div>
+{% elif not r.lines %}
+<div class="rc-ev none">{% include "road_conditions/_icon.html" with name="open" %}<span>{% if r.stale %}No closures or warnings in the last report{% else %}No closures, warnings or roadwork{% endif %}</span></div>
+{% else %}
+{% for ln in r.lines %}<div class="rc-ev {{ ln.kind }}{% if ln.stale %} rc-ev-stale{% endif %}">{% include "road_conditions/_icon.html" with name=ln.kind %}<span>{% if ln.other %}<span class="rc-other">Other direction:</span> {% endif %}{{ ln.text }}</span></div>{% endfor %}
+{% endif %}
+{% if r.stale_line and r.state != "nodata" %}<div class="rc-ev rc-stale-line">{% include "road_conditions/_icon.html" with name="clock" %}<span>Not updated since {{ r.as_of }}</span></div>{% endif %}
+{% if r.facts.kind == "station" and not r.facts_dup %}
+<div class="rc-stn">{% include "road_conditions/_icon.html" with name="therm" %}<span>{{ r.facts.name }} weather station: {% if r.facts.air %}air {{ r.facts.air }}{% endif %}{% if r.facts.air and r.facts.road %}, {% endif %}{% if r.facts.road %}road {{ r.facts.road }}{% endif %}{% if r.facts.surface %}, {{ r.facts.surface|lower }}{% endif %}{% if r.facts.stale %} <span class="rc-stn-old">({% include "road_conditions/_icon.html" with name="clock" %}{{ r.facts.time }})</span>{% endif %}</span></div>
+{% elif r.facts.kind == "surface" %}
+<div class="rc-stn">{% include "road_conditions/_icon.html" with name="road" %}<span>WSDOT road report: {{ r.facts.surface }}</span></div>
+{% endif %}
+{% if r.pass %}{% include "road_conditions/_passblock.html" with p=r.pass %}{% endif %}
+{# The agencies' own words: closed by default, at every width (rule 31). #}
+{% if r.detail_from %}<details class="rc-agency{% if r.detail_mixed %} rc-mixed{% endif %}"><summary>{% include "road_conditions/_icon.html" with name="chev" %}<span>Details from {{ r.detail_from }}</span></summary>
+{% for ln in r.lines %}{% if ln.detail %}<div class="rc-details"><span class="rc-from">From {{ ln.source }}:</span> {{ ln.detail }}</div>{% endif %}{% endfor %}
+</details>{% endif %}

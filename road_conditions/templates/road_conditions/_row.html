@@ -1,54 +1,19 @@
-<article class="rc-seg {{ r.state }}" data-rc-row="{{ r.idx }}"{% if r.expires %} data-expires="{{ r.expires }}" data-expired-tpl="rc-x-chip"{% endif %}>
-  <div class="rc-rail"></div>
-  <button type="button" class="rc-what" aria-expanded="false" aria-controls="rc-exp-{{ r.idx }}">
-    <span class="rc-t"><span class="rc-chip {{ r.state }}">{% include "road_conditions/_icon.html" with name=r.chip_icon %}{{ r.chip_word }}</span><b>{{ r.road }}</b>
-      <span class="rc-span">{{ r.from }} → {{ r.to }}<span class="rc-km"> · {{ r.km }}</span></span></span>
-    {% if r.state == "nodata" %}
-    <span class="rc-ev none">{% include "road_conditions/_icon.html" with name="nodata" %}<span>No data for this section</span></span>
-    {% elif r.state == "checking" %}
-    <span class="rc-ev none">{% include "road_conditions/_icon.html" with name="checking" %}<span>Checking roads…</span></span>
-    {% elif r.down and not r.lines %}
-    <span class="rc-ev unknown">{% include "road_conditions/_icon.html" with name="unknown" %}<span>Road reports unavailable</span></span>
-    {% elif not r.lines %}
-    <span class="rc-ev none">{% include "road_conditions/_icon.html" with name="open" %}<span>{% if r.stale %}No closures or warnings in the last report{% else %}No closures, warnings or roadwork{% endif %}</span></span>
-    {% else %}
-    {% for ln in r.lines %}<span class="rc-ev {{ ln.kind }}{% if ln.stale %} rc-ev-stale{% endif %}{% if not forloop.first %} rc-more-line{% endif %}">{% include "road_conditions/_icon.html" with name=ln.kind %}<span>{% if ln.other %}<span class="rc-other">Other direction:</span> {% endif %}{{ ln.text }}</span></span>{% endfor %}
-    {% if r.more %}<span class="rc-more">+{{ r.more }} more</span>{% endif %}
-    {% endif %}
-    {% if r.stale_line and r.state != "nodata" %}<span class="rc-ev rc-stale-line">{% include "road_conditions/_icon.html" with name="clock" %}<span>Not updated since {{ r.as_of }}</span></span>{% endif %}
-  </button>
-  <div class="rc-facts">
-    {% if r.facts %}
-      {% if r.facts.kind == "station" %}
-      <div class="rc-st">{% if r.facts.stale %}<span class="rc-clock">{% include "road_conditions/_icon.html" with name="clock" %}</span> {% endif %}{% if r.facts.air %}<b>{{ r.facts.air }}</b> air{% endif %}{% if r.facts.air and r.facts.road %} · {% endif %}{% if r.facts.road %}<b>{{ r.facts.road }}</b> road{% endif %}<small>{{ r.facts.name }} station{% if r.facts.surface %} · {{ r.facts.surface }}{% endif %}{% if r.facts.stale %} · {{ r.facts.time }}{% endif %}</small></div>
-      {% elif r.facts.kind == "surface" %}
-      <div class="rc-st"><b>{{ r.facts.surface }}</b><small>WSDOT road report</small></div>
-      {% else %}
-      <div class="rc-st"><small>No weather station</small></div>
-      {% endif %}
-    {% endif %}
-    <div class="rc-chg-sum">{% include "road_conditions/_icon.html" with name="bolt" %}<span>{% if r.charger_sum.none %}No Superchargers{% else %}{{ r.charger_sum.open }} Supercharger{{ r.charger_sum.open|pluralize }}{% if r.charger_sum.kw %} · up to {{ r.charger_sum.kw }} kW{% endif %}{% if r.charger_sum.closed %} · <span class="rc-x">{{ r.charger_sum.closed }} closed</span>{% endif %}{% endif %}</span></div>
-  </div>
-  {% if r.cams %}
-  <div class="rc-thumbs">
-    {% for c in r.cams %}<button type="button" class="rc-thumb{% if forloop.counter > 2 %} rc-extra{% endif %}" aria-label="Enlarge {{ c.name }} camera"
-      data-cam="{{ c.id }}" data-src="{{ c.src }}" data-name="{{ c.name }}" data-sub="{{ c.sub }}" data-time="{{ c.time }}"
-      data-stale="{{ c.stale|yesno:'1,0' }}" data-provider="{{ c.provider }}" data-row="{{ r.idx }}"><img src="{{ c.src }}" alt="" loading="lazy">
-      {% if c.stale %}<span class="rc-cam-stale">{% include "road_conditions/_icon.html" with name="clock" %}{{ c.time }}</span>{% endif %}<span class="rc-n">{{ c.name }}</span></button>{% endfor %}
-    {% if r.cams_more %}<button type="button" class="rc-thumbs-more" data-more-of="{{ r.idx }}" aria-label="{{ r.cams_more }} more camera{{ r.cams_more|pluralize }}">+{{ r.cams_more }}</button>{% endif %}
-  </div>
-  {% else %}
-  <div class="rc-nocam">{{ r.no_cams_note }}</div>
-  {% endif %}
+<article class="rc-seg {{ r.state }}" id="rc-row-{{ r.idx }}" data-rc-row="{{ r.idx }}">
+  {% include "road_conditions/_rowhead.html" %}
   <div class="rc-exp" id="rc-exp-{{ r.idx }}">
-    {% for ln in r.lines %}{% if ln.detail %}<div class="rc-details"><span class="rc-from">From {{ ln.source }}:</span> {{ ln.detail }}</div>{% endif %}{% endfor %}
-    {% if r.state != "nodata" %}
-    <div class="rc-chg"><h4>{% include "road_conditions/_icon.html" with name="bolt" %}Tesla Superchargers on this section</h4>
-      {% for c in r.chargers %}<div class="rc-chg-row"><span class="rc-nm">{{ c.name }}</span><span class="rc-spec">{% if c.stalls %}{{ c.stalls }} stalls{% endif %}{% if c.stalls and c.kw %} · {% endif %}{% if c.kw %}{{ c.kw }} kW{% endif %}</span>
-        <span class="rc-off">{{ c.off }}</span><span class="rc-stt {{ c.status }}">{% if c.status == "ok" %}{% include "road_conditions/_icon.html" with name="open" %}{% elif c.status == "tc" %}{% include "road_conditions/_icon.html" with name="caution" %}{% else %}{% include "road_conditions/_icon.html" with name="info" %}{% endif %}{{ c.status_word }}</span></div>
-      {% empty %}<div class="rc-chg-none">None within 3 km of the route.</div>{% endfor %}
-      <div class="rc-src">Chargers: supercharge.info, checked daily. No live stall information.</div>
+    <div class="rc-info">{% include "road_conditions/_rowinfo.html" %}</div>
+    {% if r.cams %}
+    <div class="rc-thumbs">
+      {% for c in r.cams %}<button type="button" class="rc-thumb{% if forloop.counter > 4 %} rc-extra{% elif forloop.counter == 4 %} rc-fourth{% endif %}" aria-label="{{ c.name }} camera, full screen"
+        data-cam="{{ c.id }}" data-v="{{ c.v }}" data-name="{{ c.name }}" data-sub="{{ c.sub }}" data-time="{{ c.time }}"
+        data-stale="{{ c.stale|yesno:'1,0' }}" data-provider="{{ c.provider }}" data-row="{{ r.idx }}"><img src="{{ c.src }}" alt="" loading="lazy">
+        {% if c.stale %}<span class="rc-cam-stale">{% include "road_conditions/_icon.html" with name="clock" %}{{ c.time }}</span>{% endif %}<span class="rc-n">{{ c.name }}</span></button>{% endfor %}
+      {% if r.cams_more4 %}<button type="button" class="rc-thumbs-more rc-more4" data-more-of="{{ r.idx }}" data-from="4" aria-label="{{ r.cams_more4 }} more camera{{ r.cams_more4|pluralize }}">+{{ r.cams_more4 }}<small>more</small></button>{% endif %}
+      {% if r.cams_more3 %}<button type="button" class="rc-thumbs-more rc-more3" data-more-of="{{ r.idx }}" data-from="3" aria-label="{{ r.cams_more3 }} more camera{{ r.cams_more3|pluralize }}">+{{ r.cams_more3 }}<small>more</small></button>{% endif %}
     </div>
+    {% else %}
+    <div class="rc-nocam">{% include "road_conditions/_icon.html" with name="cam" %}<span>{% if r.state == "nodata" %}No cameras{% else %}No cameras on this section{% endif %}</span></div>
     {% endif %}
+    <div class="rc-x-acts"><button type="button" data-showmap="{{ r.idx }}">{% include "road_conditions/_icon.html" with name="map" %}Show on map</button></div>
   </div>
 </article>

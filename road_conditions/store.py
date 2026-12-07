@@ -22,7 +22,7 @@ from functools import lru_cache
 from django.db import transaction
 from django.db.models import F
 
-from . import match, segments, state, text
+from . import durations, estimate, match, segments, state, text
 from .geo import Line, decode_polyline, haversine
 from .models import Corridor, FeedSnapshot, ProviderCheck, RouteDraft, Trip
 from .providers import FEEDS, REGIONS, border
@@ -162,10 +162,16 @@ def commit_trip(trip_id, base_revision, fields, draft_token=None, max_trips=None
         _write_lock()
         if draft_token and RouteDraft.objects.filter(token=draft_token).delete()[0] != 1:
             raise DraftUsed()
+        if "route" in fields:
+            # A route write (save from a preview, or an explicit rebuild) sets the route's identity
+            # and re-arms its one automatic OSRM try, even when the identity is unchanged.
+            fields = dict(fields, backfill_key=None, backfill_gen=F("backfill_gen") + 1, route_key=durations.route_key(
+                (fields["origin_lat"], fields["origin_lon"]), (fields["dest_lat"], fields["dest_lon"]),
+                fields["route"]["polyline"]))
         if trip_id is None:
             if max_trips is not None and Trip.objects.count() >= max_trips:
                 raise TooMany()
-            trip = Trip.objects.create(revision=1, **fields)
+            trip = Trip.objects.create(revision=1, **{k: v for k, v in fields.items() if k != "backfill_gen"})
         else:
             n = Trip.objects.filter(pk=trip_id, revision=base_revision).update(
                 revision=F("revision") + 1, **fields)
@@ -204,6 +210,62 @@ def reorder(ids_with_revisions):
             if Trip.objects.filter(pk=tid, revision=rev).update(position=pos, revision=F("revision") + 1) != 1:
                 raise StaleRevision()
     _changed()
+
+
+# ── drive-time backfill: one automatic OSRM try per route identity ──
+
+def rearm_backfill(trip_id, base_revision):
+    """An admin asked for a rebuild that couldn't reach OSRM: give the worker one more try for this
+    route. Guarded by the revision (a stale page changes nothing); doesn't bump it."""
+    with transaction.atomic():
+        trip = Trip.objects.filter(pk=trip_id, revision=base_revision).first()
+        if trip is None:
+            return False
+        route = trip.route
+        if durations.state(route) != durations.OK:
+            route = dict(route, durations=durations.PENDING)
+        # A new generation: a try still in flight from before this re-arm can't store its result.
+        n = Trip.objects.filter(pk=trip_id, revision=base_revision).update(
+            route=route, backfill_key=None, backfill_gen=F("backfill_gen") + 1)
+    if n:
+        worker_wake()
+    return n == 1
+
+
+def worker_wake():
+    from . import worker
+
+    worker.refresh_now(keys=[])
+
+
+def backfill_candidates():
+    """Trips whose route has no durations yet and whose one try isn't spent (cheap, no I/O)."""
+    out = []
+    for t in Trip.objects.all():
+        if durations.state(t.route) == durations.PENDING and t.route_key and t.backfill_key != t.route_key:
+            out.append(t)
+    return out
+
+
+def claim_backfill(trip):
+    """Spend the try **before** any I/O: True only for the one caller whose UPDATE changed the row.
+    A crash after this point leaves the try spent (no retry loop across restarts)."""
+    n = Trip.objects.filter(pk=trip.pk, revision=trip.revision, route_key=trip.route_key,
+                            backfill_gen=trip.backfill_gen).exclude(
+        backfill_key=trip.route_key).update(backfill_key=trip.route_key)
+    return n == 1
+
+
+def finish_backfill(trip, route):
+    """Store the backfilled route (durations "ok" or "failed") if the trip still has that route
+    *and* no re-arm happened since the try was claimed (``backfill_gen``): a re-armed try is never
+    overwritten by an older one's result. No revision bump: a Settings page stays valid."""
+    with transaction.atomic():
+        n = Trip.objects.filter(pk=trip.pk, revision=trip.revision, route_key=trip.route_key,
+                                backfill_gen=trip.backfill_gen, backfill_key=trip.route_key).update(route=route)
+    if n:
+        _match_cache.clear()
+    return n == 1
 
 
 def _changed():
@@ -252,19 +314,35 @@ def _snapshot(key):
         hit = _snap_cache.get(key)
     if hit and hit[0] == row[0] and hit[1] == row[1]:
         return hit
-    full = FeedSnapshot.objects.filter(key=key).values_list("checked_at", "corridor_rev", "payload").first()
-    if full is None:
-        return None
-    try:
-        data = _unpack(full[2])
-    except (ValueError, zlib.error):
-        log.error("snapshot %s unreadable", key)
-        return None
-    with _snap_lock:
-        cur = _snap_cache.get(key)
-        if not cur or (cur[1], cur[0]) <= (full[1], full[0]):
-            _snap_cache[key] = (full[0], full[1], data)
-    return full[0], full[1], data
+    # One unpack per feed at a time: after a restart every request misses at
+    # once, and each unpack of the events feed costs about 8 MB of heap.
+    with _load_lock(key):
+        with _snap_lock:
+            hit = _snap_cache.get(key)
+        if hit and (hit[1], hit[0]) >= (row[1], row[0]):
+            return hit
+        full = FeedSnapshot.objects.filter(key=key).values_list("checked_at", "corridor_rev", "payload").first()
+        if full is None:
+            return None
+        try:
+            data = _unpack(full[2])
+        except (ValueError, zlib.error):
+            log.error("snapshot %s unreadable", key)
+            return None
+        with _snap_lock:
+            cur = _snap_cache.get(key)
+            if not cur or (cur[1], cur[0]) <= (full[1], full[0]):
+                _snap_cache[key] = (full[0], full[1], data)
+        return full[0], full[1], data
+
+
+_load_guard = threading.Lock()
+_load_locks: dict = {}
+
+
+def _load_lock(key):
+    with _load_guard:
+        return _load_locks.setdefault(key, threading.Lock())
 
 
 _secret_cache = {"at": 0.0, "value": None}
@@ -323,7 +401,8 @@ def load_feeds():
 
 # ── the pipeline ──
 
-_match_cache: dict = {}
+_match_cache: dict = {}     # trip pk → (key, matched): the latest version only
+_match_lock = threading.Lock()
 
 
 def _version(meta):
@@ -331,15 +410,26 @@ def _version(meta):
 
 
 def matched(trip, data, meta):
-    key = (trip.pk, trip.revision, _version(meta))
-    hit = _match_cache.get(key)
-    if hit is None:
+    """The trip's matched sections for these feeds, computed once per feed version.
+
+    The cache holds one entry per trip, the latest version: feeds finish at
+    different times, so every poll round makes several versions and none is
+    asked for again once a newer one exists. Keeping old ones (up to 17 before)
+    held that many copies of the matched records. A miss is computed under one
+    lock, so requests arriving together don't each build the same match.
+    """
+    key = (trip.revision, _version(meta))
+    got = _match_cache.get(trip.pk)
+    if got is not None and got[0] == key:
+        return got[1]
+    with _match_lock:
+        got = _match_cache.get(trip.pk)
+        if got is not None and got[0] == key:
+            return got[1]
         secs = trip.sections
         roads = {k for s in secs for sp in s["spans"] for k in sp[2]}
         hit = match.match_trip(roads, secs, line_of(trip), data)
-        if len(_match_cache) > 16:
-            _match_cache.clear()
-        _match_cache[key] = hit
+        _match_cache[trip.pk] = (key, hit)
     return hit
 
 
@@ -409,12 +499,54 @@ def _evaluate(trip, direction, now, loaded):
         worker.refresh_now(corridor_only=True)
     m = matched(trip, data, meta)
     starting = bool(outdated) or worker.starting(now)
+    borders = borders_for(trip, data) if trip.crossing else None
     st = state.evaluate(trip_dict(trip), trip.sections, m, meta, direction, now, fmt(),
-                        borders_for(trip, data) if trip.crossing else None, starting=starting)
+                        borders, starting=starting)
     st["matched"] = m
     st["meta"] = meta
     st["trip"] = trip
+    st["inputs"] = (m, meta, borders)
+    st["estimate"] = estimate.for_trip(trip, trip.route, trip.sections, st, now)
     return st
+
+
+def state_at(st, t, fmt_=None, held=False):
+    """``st`` re-evaluated at a later time ``t`` on the same data (no fetch, no start-up "checking").
+
+    ``held``: the page has skipped some earlier change times (the step budget), so anything but a
+    closure may be out of date. Every section that isn't Closed reads Unknown, the banner is Closed
+    or Unknown, and there is no drive time; closures stay exact."""
+    trip, (m, meta, borders) = st["trip"], st["inputs"]
+    out = state.evaluate(trip_dict(trip), trip.sections, m, meta, st["direction"], t, fmt_ or fmt(),
+                         borders, starting=False)
+    out.update(matched=m, meta=meta, trip=trip, inputs=st["inputs"])
+    if held:
+        _hold(out)
+        out["estimate"] = dict(estimate.for_trip(trip, trip.route, trip.sections, out, t), ok=False,
+                               minutes=None, parts=[], notes=[], row_delays={}, withhold_at=None)
+        if out["state"] != "closed":
+            out["estimate"]["why"] = estimate.WHY_CHECKING
+        return out
+    out["estimate"] = estimate.for_trip(trip, trip.route, trip.sections, out, t)
+    return out
+
+
+HELD_NOTE = "Waiting for an update"
+HELD_REASON = "This page hasn’t been able to update. Check the road reports before you leave."
+
+
+def _hold(out):
+    for r in out["rows"]:
+        if r["state"] != "closed":
+            r.update(state="unknown", note=HELD_NOTE, expires_at=None)
+    if out["state"] != "closed":
+        out.update(state="unknown", word="Unknown", reason=HELD_REASON, stale_banner=False)
+    out["expires_at"] = None
+
+
+def change_times(st, now, kinds=False):
+    trip, (m, meta, borders) = st["trip"], st["inputs"]
+    return state.change_times(trip.sections, m, meta, borders, now, kinds=kinds)
 
 
 def _unpinned(trip, direction, now):

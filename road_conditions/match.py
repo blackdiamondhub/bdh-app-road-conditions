@@ -28,7 +28,6 @@ EXTENT_PAD = 1500      # metres around a WSDOT extent's bounding box
 EXTENT_STEP = 250      # route sampling step when matching a WSDOT extent
 UNPLACED_REACH = 5000   # a closure on the trip's road this close that can't be placed: don't say Open
 SUMMIT_REACH = 8000
-CHARGER_REACH = 3000
 ON_ROUTE = 200
 CHORD_MIN = 2000      # direction is judged over at least 2 km of route
 DIR_COMPONENT = 0.38   # cos(67.5°): within ±22.5° of perpendicular the direction is ambiguous → both
@@ -55,6 +54,19 @@ def applies(direction, bearing):
     if comp < -DIR_COMPONENT:
         return "rev"
     return "both"
+
+
+def certain_way(direction, bearing):
+    """``fwd``/``rev`` when a compass letter maps onto the route with certainty, else None.
+
+    For evidence that a road is passable (see ``state.covers``): no letter, no bearing, or a
+    bearing within the ambiguous band around perpendicular is not certain, where :func:`applies`
+    would say "both" for a closure.
+    """
+    if direction not in ("N", "S", "E", "W") or bearing is None:
+        return None
+    way = applies(direction, bearing)
+    return way if way in ("fwd", "rev") else None
 
 
 def place_event(ev, line, sections):
@@ -190,7 +202,7 @@ def match_trip(trip_roads, sections, line, data):
     ``trip_roads`` is the set of road numbers on the route (for unplaced events).
     """
     out = {"sections": {s["idx"]: {"cameras": [], "events": [], "station": None, "summit": None,
-                                   "pass_reports": [], "forecasts": [], "chargers": [], "surfaces": []}
+                                   "pass_reports": [], "forecasts": [], "surfaces": []}
                         for s in sections},
            "unplaced": []}
     regions = {s["region"] for s in sections}
@@ -275,16 +287,6 @@ def match_trip(trip_roads, sections, line, data):
             hef = {h["id"]: h for h in (data.get("drivebc.hef") or {}).get("records", [])}
             by[s["idx"]]["forecasts"] = [hef[i] for i in hef_ids if i in hef]
 
-    for site in (data.get("superchargers") or {}).get("records", []):
-        hit = line.project(site["lat"], site["lon"], CHARGER_REACH)
-        if not hit:
-            continue
-        sec = section_at(sections, hit[0])
-        if sec:
-            by[sec["idx"]]["chargers"].append(dict(site, at=round(hit[0], 1), off=round(hit[1]),
-                                                    on_route=hit[1] < ON_ROUTE))
-    for m in by.values():
-        m["chargers"].sort(key=lambda c: c["at"])
     return out
 
 

@@ -12,8 +12,8 @@ import time
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from .base import (ProviderError, feed, in_bbox, iso, line_in_bbox, number, parse_iso, parse_json, road_key,
-                   synthetic_id)
+from .base import (ProviderError, cam_id, feed, in_bbox, iso, line_in_bbox, number, parse_iso, parse_json,
+                   road_key, synthetic_id)
 
 PROVIDER = "drivebc"
 CREDIT = "DriveBC (Open Government Licence – British Columbia)"
@@ -422,8 +422,12 @@ def parse_webcams(body, bbox):
             raise ProviderError("drivebc.webcams", "corridor camera without an image link")
         if c.get("is_on") is False or c.get("should_appear") is False:
             continue
+        cid = cam_id("drivebc", c["id"])
+        if cid is None:          # not a plain token: never put it in a URL
+            bad += 1
+            continue
         out.append({
-            "id": f"drivebc:{c['id']}",
+            "id": cid,
             "provider": PROVIDER,
             "name": str(c.get("name") or "").removesuffix(f" - {c.get('orientation')}").strip()
             or f"Camera {c['id']}",

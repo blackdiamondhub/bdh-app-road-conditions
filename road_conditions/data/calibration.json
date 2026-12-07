@@ -1,0 +1,24 @@
+{
+ "about": "One-trip speed-band heuristic for OSRM drive times (see durations.py). A step's band is its own OSRM speed. Only the fast band is fitted: Sun Peaks -> Sumas border (tests/fixtures/osrm_sumas_via11.json.gz) is 3 h 30 min of driving on clean roads (Stefan, 2026-12-06). Re-derive with: python tools/build_data.py --calibrate",
+ "reference": {
+  "fixture": "osrm_sumas_via11.json",
+  "minutes": 210
+ },
+ "bands": [
+  {
+   "name": "fast",
+   "min_kmh": 80,
+   "factor": 0.7906
+  },
+  {
+   "name": "mid",
+   "min_kmh": 50,
+   "factor": 1.0
+  },
+  {
+   "name": "slow",
+   "min_kmh": 0,
+   "factor": 1.0
+  }
+ ]
+}

@@ -48,12 +48,6 @@ class Fmt:
             return f"under 1 {unit}"
         return f"{round(v)} {unit}"
 
-    def off_route(self, metres):
-        if metres < 200:
-            return "On the route"
-        v = metres / 1609.344 if self.imperial else metres / 1000
-        return f"{v:.1f} {'mi' if self.imperial else 'km'} off route"
-
     def temp_value(self, c):
         if c is None:
             return None
@@ -130,6 +124,24 @@ class Fmt:
         return f"Times are {utc}." if ambiguous else f"Times are {abbr} ({utc})."
 
 
+def duration(minutes):
+    """"3 h 30 min", "45 min", "4 h" (minutes already rounded by the caller)."""
+    m = int(round(minutes))
+    h, m = divmod(max(m, 0), 60)
+    if not h:
+        return f"{m} min"
+    return f"{h} h" if not m else f"{h} h {m} min"
+
+
+def duration_spoken(minutes):
+    """"three hours and thirty minutes", "one hour", "forty-five minutes"."""
+    m = int(round(minutes))
+    h, m = divmod(max(m, 0), 60)
+    hp = f"{number_words(h)} hour{'s' if h != 1 else ''}" if h else ""
+    mp = f"{number_words(m)} minute{'s' if m != 1 else ''}" if m or not h else ""
+    return " and ".join(p for p in (hp, mp) if p)
+
+
 def where(section):
     return section.get("where") or section.get("label") or "the road"
 
@@ -170,8 +182,11 @@ def place_phrase(rng, sec, direction, fmt, line_event):
     return f"{fmt.dist(d_end)} before {b}" if d_end < d_start else f"{fmt.dist(d_start)} past {a}"
 
 
-def event_text(ev, sec, direction, fmt, now):
-    """The one-line headline for an event row, built from structured fields only."""
+def event_text(ev, sec, direction, fmt, now, next_update=True):
+    """The one-line headline for an event row, built from structured fields only.
+
+    ``next_update=False`` leaves out the agency's "Next update" time: that is row housekeeping,
+    never banner wording (rule 50)."""
     rng = ev["range"]
     line_event = rng[1] - rng[0] >= 1000
     place = place_phrase(rng, sec, direction, fmt, line_event)
@@ -184,7 +199,7 @@ def event_text(ev, sec, direction, fmt, now):
     else:
         text = f"{cause} {place}"
     nxt = parse_iso(ev.get("next_update")) if ev.get("next_update") else None
-    if nxt and nxt > now:
+    if next_update and nxt and nxt > now:
         text += f". Next update {fmt.day_time(nxt, now)}"
     return text
 

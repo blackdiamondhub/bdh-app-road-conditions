@@ -1,0 +1,545 @@
+/* Road Conditions route map (Leaflet 1.9.4, vendored).
+   - Each section's line takes its status from its row in the list (the row's class, which road.js
+     turns Unknown when the row's data expires), so the map and the list can't disagree.
+   - One selection, shared with the list through road.js: tap a line or marker to select its row,
+     tap it again to clear. Cameras show for the selected section only, grouped when they overlap.
+   - Camera preview in two taps: a camera marker opens a card (a bottom sheet on phones); the
+     picture opens the full-screen viewer. While a preview is open, the first tap elsewhere on the
+     map only closes it.
+   - Every label is set with textContent; glyphs are cloned from <template id="rc-glyphs">. */
+(function () {
+  'use strict';
+  var host = document.getElementById('rc-map');
+  if (!host || !window.rcPage) return;
+  if (!window.L) { host.classList.add('rc-map-off'); host.textContent = 'Map unavailable'; return; }
+
+  var LINE = {
+    open: { color: '#22a05a', weight: 7, dash: null, cap: 'round' },
+    caution: { color: '#e08a1e', weight: 7, dash: '18 10', cap: 'butt' },
+    closed: { color: '#e04545', weight: 8, dash: '2 11', cap: 'round' },
+    unknown: { color: '#8a9bb0', weight: 5, dash: '1 9', cap: 'round' }
+  };
+  var WORD = { open: 'Open', caution: 'Caution', closed: 'Closed', unknown: 'Unknown' };
+  var PRI = { closed: 0, caution: 1, border: 2, pass: 3, cam: 3.5, end: 4, town: 5 };
+  var OLD_MIN = 10;          // a picture older than this shows its age in amber
+  var GROUP_PX = 44;         // cameras closer than this on screen share one marker
+  var sheet = document.getElementById('rc-sheet');
+
+  var S = null, layers = {}, decl = [], sel = null, PREV = null, groups = [], allBounds = null, fitted = false, touched = false, fitSize = null;
+
+  // ---- small DOM helpers (text only) ----
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function glyph(name) {
+    var t = document.getElementById('rc-glyphs');
+    var g = t && t.content.querySelector('[data-g="' + name + '"]');
+    return g && g.firstElementChild ? g.firstElementChild.cloneNode(true) : el('span');
+  }
+  // The approved phone layout (bottom sheet) runs to 900 px, the same break as the page's stacked layout.
+  var PHONE_MAX = 900;
+  function phone() { return window.innerWidth <= PHONE_MAX; }
+  // Picture ages use the hub's clock, resynced at every refresh (road.js), never the time since load.
+  function now() { return window.rcPage.now ? window.rcPage.now() : Date.now(); }
+
+  // ---- the list is the source of each section's status ----
+  // Rows and the map's markers come from the same server render (road.js applies both together
+  // when data lapses), so a line's pattern and its row's chip always agree.
+  function rowEl(id) { return document.querySelector('.rc-seg[data-rc-row="' + id + '"]'); }
+  function status(id) {
+    var r = rowEl(id);
+    if (!r) return 'unknown';
+    if (r.classList.contains('closed')) return 'closed';
+    if (r.classList.contains('caution')) return 'caution';
+    if (r.classList.contains('open')) return 'open';
+    return 'unknown';
+  }
+
+  function readState() {
+    var s = document.getElementById('rc-state');
+    try { return s ? JSON.parse(s.textContent) : null; } catch (e) { return null; }
+  }
+
+  // ---- map ----
+  // Leaflet focuses the map on mousedown and then puts back only the *window* scroll. This page
+  // scrolls inside .rc-page, so the focus scrolled the map under the finger between press and
+  // release and the tap landed on whatever moved there (the first tap on a marker was lost).
+  L.Map.Keyboard.include({
+    _onMouseDown: function () { if (!this._focused) this._map._container.focus({ preventScroll: true }); }
+  });
+  var map = L.map(host, { zoomControl: true, attributionControl: true, zoomSnap: 0.25 });
+  host.dataset.rcLive = '1';   // road.js moves this element back in after each refresh
+  map.attributionControl.setPrefix(false);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+  }).addTo(map);
+  var lineLayer = L.layerGroup().addTo(map), markLayer = L.layerGroup().addTo(map), camLayer = L.layerGroup().addTo(map);
+
+  var Whole = L.Control.extend({
+    options: { position: 'topright' },
+    onAdd: function () {
+      var b = el('button', 'rc-mbtn');
+      b.type = 'button';
+      b.appendChild(glyph('expand'));
+      b.appendChild(el('span', null, 'Whole route'));
+      b.hidden = true;
+      L.DomEvent.disableClickPropagation(b);
+      L.DomEvent.on(b, 'click', function () { closePreview(); window.rcPage.select(null, { from: 'map' }); });
+      return b;
+    }
+  });
+  var whole = new Whole().addTo(map);
+  var Legend = L.Control.extend({
+    options: { position: 'bottomleft' },
+    onAdd: function () {
+      var d = el('div', 'rc-legend');
+      ['open', 'caution', 'closed', 'unknown'].forEach(function (k) {
+        var s = el('span'), st = LINE[k], NS = 'http://www.w3.org/2000/svg';
+        var svg = document.createElementNS(NS, 'svg'), ln = document.createElementNS(NS, 'line');
+        svg.setAttribute('viewBox', '0 0 34 10'); svg.setAttribute('aria-hidden', 'true');
+        ln.setAttribute('x1', '3'); ln.setAttribute('y1', '5'); ln.setAttribute('x2', '31'); ln.setAttribute('y2', '5');
+        ln.setAttribute('stroke', st.color); ln.setAttribute('stroke-width', String(Math.min(st.weight, 6)));
+        ln.setAttribute('stroke-linecap', st.cap);
+        if (st.dash) ln.setAttribute('stroke-dasharray', k === 'caution' ? '9 5' : k === 'closed' ? '1 6' : '1 5');
+        svg.appendChild(ln); s.appendChild(svg); s.appendChild(document.createTextNode(WORD[k]));
+        d.appendChild(s);
+      });
+      L.DomEvent.disableClickPropagation(d);
+      return d;
+    }
+  });
+  new Legend().addTo(map);
+
+  function markerIcon(cls, g, label, sub, opts) {
+    opts = opts || {};
+    var d = el('div', 'rc-mk ' + cls), i = el('i');
+    i.appendChild(glyph(g));
+    if (opts.badge) { var bd = el('b', 'rc-badge'); bd.appendChild(glyph(opts.badge)); i.appendChild(bd); }
+    if (opts.count) i.appendChild(el('b', 'rc-cnt', String(opts.count)));
+    d.appendChild(i);
+    if (label) {
+      var lab = el('span', 'rc-mlab' + (opts.left ? ' rc-left' : ''), label);
+      if (sub) lab.appendChild(el('small', null, sub));
+      d.appendChild(lab);
+    }
+    return L.divIcon({ className: 'rc-mkw' + (opts.wrap ? ' ' + opts.wrap : ''), iconSize: [48, 48], iconAnchor: [24, 24], html: d });
+  }
+
+  // A tap on the map's own things: closes an open preview first, and does nothing else.
+  function guard() { if (!PREV) return false; closePreview(); return true; }
+  function tap(row) {
+    if (guard()) return;
+    window.rcPage.select(sel === row ? null : row, { from: 'map' });
+    var r = sel != null && rowEl(sel);
+    if (r) r.scrollIntoView({ block: window.innerWidth <= 900 ? 'start' : 'nearest' });
+  }
+
+  function distTo(pt, line) {
+    var best = Infinity, prev = null;
+    line.forEach(function (ll) {
+      var q = map.latLngToContainerPoint(ll);
+      if (prev) best = Math.min(best, L.LineUtil.pointToSegmentDistance(pt, prev, q));
+      prev = q;
+    });
+    return best;
+  }
+  function nearest(pt, fallback) {
+    var best = fallback, d = Infinity;
+    if (!pt) return fallback;
+    Object.keys(layers).forEach(function (id) {
+      var x = distTo(pt, layers[id].sec.line);
+      if (x < d) { d = x; best = id; }
+    });
+    return best;
+  }
+
+  function draw() {
+    S = readState();
+    lineLayer.clearLayers(); markLayer.clearLayers();
+    layers = {}; decl = [];
+    if (!S || !S.secs.length) return;
+    allBounds = L.latLngBounds([]);
+    var all = S.secs.every(function (s) { return status(s.row) === 'unknown'; });
+    S.secs.forEach(function (s) {
+      if (s.line.length < 2) return;
+      var k = status(s.row), st = LINE[k];
+      var halo = L.polyline(s.line, { color: '#fff', weight: 22, opacity: 0, interactive: false, className: 'rc-halo' }).addTo(lineLayer);
+      var casing = L.polyline(s.line, { color: '#0b0f16', weight: st.weight + 5, opacity: 0.9, lineCap: 'round', interactive: false }).addTo(lineLayer);
+      var line = L.polyline(s.line, { color: st.color, weight: st.weight, dashArray: st.dash, lineCap: st.cap, opacity: 1, interactive: false,
+        className: 'rc-line rc-line-' + k }).addTo(lineLayer);
+      // An invisible 48 px wide line on top: the finger target.
+      var hit = L.polyline(s.line, { color: '#000', weight: 48, opacity: 0, className: 'rc-hit' }).addTo(lineLayer);
+      // Hit lines overlap where sections meet (and where a road doubles back): the tap goes to the
+      // line nearest the finger, not to whichever path happens to be on top.
+      hit.on('click', function (e) { tap(nearest(e.containerPoint, s.row)); });
+      layers[s.row] = { sec: s, halo: halo, casing: casing, line: line, hit: hit, markers: [], status: k };
+      allBounds.extend(line.getBounds());
+      var marks = s.markers || [];
+      marks.forEach(function (mk) {
+        if (mk.kind === 'unknown' && all) return;   // a map of grey "?"s says nothing the banner doesn't
+        var m = L.marker(mk.at, { icon: markerIcon(mk.kind, mk.kind), zIndexOffset: mk.kind === 'closed' ? 900 : 800,
+          title: WORD[mk.kind] + ': ' + s.from + ' → ' + s.to, keyboard: true }).addTo(markLayer);
+        m.on('click', function () { tap(s.row); });
+        layers[s.row].markers.push(m);
+        decl.push({ m: m, pri: PRI[mk.kind] != null ? PRI[mk.kind] : 1 });
+      });
+    });
+    S.towns.forEach(function (t) {
+      var d = el('div', 'rc-town'), dot = el('div', 'rc-mdot' + (t.end ? ' rc-end' : ''));
+      d.appendChild(dot); d.appendChild(el('span', 'rc-mlab ' + (t.end ? 'rc-end' : 'rc-mid'), t.name));
+      var m = L.marker(t.at, { interactive: false, keyboard: false,
+        icon: L.divIcon({ className: 'rc-mkw', iconSize: [18, 18], iconAnchor: [9, 9], html: d }) }).addTo(markLayer);
+      decl.push({ m: m, pri: t.end ? PRI.end : PRI.town });
+    });
+    S.passes.forEach(function (p) {
+      if (!layers[p.row]) return;
+      var kind = p.kind;
+      // rc-mk-pass, not rc-pass: .rc-pass is the pass block in the list (card background, padding).
+      var m = L.marker(p.at, { icon: markerIcon('rc-mk-pass' + (kind ? ' rc-st-' + kind : ''), 'pass', p.name, p.elev, { left: true, badge: kind }),
+        zIndexOffset: kind ? 850 : 500, title: p.name }).addTo(markLayer);
+      m.on('click', function () { tap(p.row); });
+      layers[p.row].markers.push(m);
+      decl.push({ m: m, pri: kind ? PRI[kind] : PRI.pass });
+    });
+    if (S.border) {
+      var w = document.querySelector('.rc-stop .rc-wt b');
+      var m = L.marker(S.border.at, { icon: markerIcon('rc-border', 'flag', 'Border', w ? w.textContent.trim() : ''),
+        zIndexOffset: 600, title: S.border.name }).addTo(markLayer);
+      m.on('click', function () { tap('border'); });
+      decl.push({ m: m, pri: PRI.border });
+    }
+    if (!fitted) { fitted = true; fit(); }
+    style();
+  }
+
+  // Town labels sit to the right of their dot: the right edge needs room for the widest end label,
+  // or the far end's name is cut ("Pullm"). Measured on a probe from the text: the first fit runs
+  // before the map has a view, when Leaflet hasn't drawn any marker yet.
+  function endLabelRoom() {
+    var w = 0, probe = el('span', 'rc-mlab rc-end');
+    probe.style.cssText = 'position:absolute;visibility:hidden;left:0;top:0';
+    host.appendChild(probe);
+    (S.towns || []).forEach(function (t) {
+      if (!t.end) return;
+      probe.textContent = t.name;
+      w = Math.max(w, probe.getBoundingClientRect().width);
+    });
+    host.removeChild(probe);
+    var cap = Math.round(map.getSize().x * 0.4), need = Math.ceil(w) + 24 + 12;
+    return w ? (cap > 0 ? Math.min(need, cap) : need) : 0;
+  }
+  function fit() {
+    if (!S) return;
+    if (sel == null || (!layers[sel] && sel !== 'border')) {
+      var pad = phone() ? 24 : 56, room = Math.max(pad, endLabelRoom());
+      touched = false; fitSize = map.getSize();
+      if (allBounds && allBounds.isValid()) map.fitBounds(allBounds, { paddingTopLeft: [pad, pad], paddingBottomRight: [room, pad], animate: false });
+    } else if (sel === 'border' && S.border) {
+      map.setView(S.border.at, 13, { animate: false });
+    } else if (layers[sel]) {
+      map.fitBounds(layers[sel].line.getBounds(), { padding: phone() ? [30, 30] : [70, 70], maxZoom: 12, animate: false });
+    }
+  }
+
+  function style() {
+    Object.keys(layers).forEach(function (id) {
+      var Ly = layers[id], on = id === sel, dim = sel != null && !on;
+      Ly.halo.setStyle({ opacity: on ? 0.95 : 0 });
+      Ly.line.setStyle({ opacity: dim ? 0.35 : 1 });
+      Ly.casing.setStyle({ opacity: dim ? 0.35 : 0.9 });
+      Ly.line.getElement && Ly.line.getElement() && Ly.line.getElement().classList.toggle('rc-line-sel', on);
+      Ly.markers.forEach(function (m) { var e = m.getElement(); if (e) e.firstChild.classList.toggle('rc-dim', dim); });
+      if (on) { Ly.halo.bringToFront(); Ly.casing.bringToFront(); Ly.line.bringToFront(); Ly.hit.bringToFront(); }
+    });
+    whole.getContainer().hidden = sel == null;
+  }
+
+  // ---- cameras: the selected section only, grouped when they'd overlap ----
+  function drawCams() {
+    camLayer.clearLayers();
+    decl = decl.filter(function (d) { return d.pri !== PRI.cam; });
+    groups = [];
+    var Ly = sel != null && layers[sel];
+    if (!Ly) return;
+    Ly.sec.cams.forEach(function (c) {
+      var p = map.latLngToContainerPoint(c.at);
+      var g = groups.filter(function (g) { return g.p.distanceTo(p) < GROUP_PX; })[0];
+      if (g) g.cams.push(c); else groups.push({ p: p, at: c.at, cams: [c] });
+    });
+    groups.forEach(function (g) {
+      var n = g.cams.length;
+      var m = L.marker(g.at, { icon: markerIcon('rc-cam', 'cam', null, null, { count: n > 1 ? n : 0, wrap: 'rc-camw' }), zIndexOffset: 300,
+        title: g.cams.map(function (c) { return c.name; }).join(', ') }).addTo(camLayer);
+      m.on('click', function () {
+        if (PREV && PREV.m === m) { closePreview(); return; }   // the open marker again closes it
+        openPreview(Ly.sec, g.cams, m);
+      });
+      g.m = m;
+      var e = m.getElement();
+      if (e) e.dataset.cams = g.cams.map(function (c) { return c.id; }).join(' ');
+      decl.push({ m: m, pri: PRI.cam, at: g.at });
+    });
+  }
+
+  // ---- declutter: icons by priority, then labels; whatever would overlap waits for a zoom ----
+  function declutter() {
+    var kept = [];
+    function over(r) {
+      return kept.some(function (k) { return r.left < k.right + 4 && r.right > k.left - 4 && r.top < k.bottom + 4 && r.bottom > k.top - 4; });
+    }
+    var live = decl.filter(function (d) { return d.m.getElement() && map.hasLayer(d.m); }).sort(function (a, b) { return a.pri - b.pri; });
+    live.forEach(function (d) {
+      var e = d.m.getElement();
+      e.style.visibility = '';
+      var lab = e.querySelector('.rc-mlab'); if (lab) lab.style.visibility = '';
+      var ic = e.querySelector('i, .rc-mdot'), r = ic.getBoundingClientRect();
+      if (d.pri === PRI.cam && over(r)) {   // a camera next to a busier marker steps aside rather than vanishing
+        var base = map.latLngToContainerPoint(d.at);
+        var steps = [[46, 0], [-46, 0], [0, 46], [0, -46], [40, 40], [-40, -40]];
+        for (var i = 0; i < steps.length; i++) {
+          d.m.setLatLng(map.containerPointToLatLng(base.add(steps[i])));
+          r = ic.getBoundingClientRect();
+          if (!over(r)) break;
+        }
+      }
+      if (over(r)) { e.style.visibility = 'hidden'; d.hidden = true; } else { kept.push(r); d.hidden = false; }
+    });
+    live.forEach(function (d) {
+      var lab = d.m.getElement().querySelector('.rc-mlab');
+      if (!lab || d.hidden) return;
+      var r = lab.getBoundingClientRect();
+      if (over(r)) lab.style.visibility = 'hidden'; else kept.push(r);
+    });
+  }
+  var dq = null;
+  function later() { clearTimeout(dq); dq = setTimeout(declutter, 0); }
+
+  // ---- camera preview ----
+  function minutesOld(c) { return c.t ? Math.max(0, Math.floor((now() - c.t) / 60000)) : null; }
+  function isOld(c) { var m = minutesOld(c); return !!c.stale || (m != null && m > OLD_MIN); }
+  function ago(m) {
+    if (m < 1) return 'Just now';
+    if (m < 60) return m + ' min ago';
+    var h = Math.floor(m / 60), r = m % 60;
+    return h + ' h' + (r ? ' ' + r + ' min' : '') + ' ago';
+  }
+  function short(m) { return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h'; }
+  function camImg(frame, c) {
+    var img = new Image();
+    img.alt = '';
+    img.decoding = 'async';
+    frame.insertBefore(img, frame.firstChild);
+    return img;
+  }
+  function previewNode(sec, cams, opts) {
+    opts = opts || {};
+    var pv = el('div', 'rc-pv ' + (cams.length === 1 ? 'rc-one' : 'rc-many'));
+    var h = el('div', 'rc-pv-h'), x = el('button', 'rc-pv-x');
+    x.type = 'button'; x.dataset.pv = 'x'; x.setAttribute('aria-label', 'Close preview'); x.appendChild(glyph('x'));
+    pv.appendChild(h);
+    if (cams.length === 1) {
+      var c = cams[0];
+      var tt = el('div', 'rc-tt', c.name);
+      tt.appendChild(el('small', null, (c.look ? c.look + ' · ' : '') + sec.road));
+      h.appendChild(tt); h.appendChild(x);
+      var b = el('button', 'rc-pv-img');
+      b.type = 'button'; b.dataset.pv = 'open'; b.dataset.cam = c.id; b.setAttribute('aria-label', c.name + ' camera, full screen');
+      var zoom = el('span', 'rc-pv-zoom'); zoom.appendChild(glyph('expand')); b.appendChild(zoom);
+      var img = camImg(b, c);
+      var f = el('div', 'rc-pv-f'), m = minutesOld(c), old = isOld(c);
+      var age = el('span', 'rc-age' + (old ? ' rc-old' : ''));
+      if (old) age.appendChild(glyph('clock'));
+      age.appendChild(document.createTextNode(m == null ? 'Image time unknown' : ago(m) + (old && c.time ? ' · ' + c.time : '')));
+      var hint = el('span', 'rc-hint', 'Tap for full screen');
+      f.appendChild(age); f.appendChild(hint);
+      pv.appendChild(b); pv.appendChild(f);
+      var words = age.cloneNode(true), failed = false;
+      // We only learn the picture is missing when it fails: switch the words then, not when drawing.
+      img.addEventListener('error', function () {
+        failed = true;
+        b.classList.add('rc-noimg');
+        b.setAttribute('aria-label', c.name + ' camera, image unavailable, try again');
+        age.className = 'rc-age'; age.textContent = 'No picture right now';
+        hint.textContent = 'Tap to try again';
+      });
+      img.addEventListener('load', function () {
+        if (!failed) return;
+        failed = false;
+        b.classList.remove('rc-noimg');
+        b.setAttribute('aria-label', c.name + ' camera, full screen');
+        age.replaceWith(words); age = words; words = age.cloneNode(true);
+        hint.textContent = 'Tap for full screen';
+      });
+      // With no picture, a tap asks for it again here rather than opening an empty full screen.
+      b.addEventListener('click', function (ev) {
+        if (!failed) return;
+        ev.stopPropagation();
+        window.rcPage.poke();
+        var again = window.rcPage.camSrc(c.id, c.v);
+        if (!again) return;
+        hint.textContent = 'Trying again…';
+        img.removeAttribute('src');
+        img.src = again;
+      });
+      var src = window.rcPage.camSrc(c.id, c.v);
+      if (src) img.src = src; else img.dispatchEvent(new Event('error'));
+    } else {
+      var t2 = el('div', 'rc-tt', cams.length + (opts.section ? ' cameras on this section' : ' cameras here'));
+      t2.appendChild(el('small', null, sec.road + ' · tap one for full screen'));
+      h.appendChild(t2); h.appendChild(x);
+      // The strip's "+N more" opens every camera of the section (the sheet scrolls).
+      var grid = el('div', 'rc-pv-grid'), cap = opts.section ? cams.length : phone() ? 4 : 6;
+      var show = cams.slice(0, cams.length > cap ? cap - 1 : cap), more = cams.length - show.length;
+      show.forEach(function (c) {
+        var th = el('button', 'rc-pv-th');
+        th.type = 'button'; th.dataset.pv = 'open'; th.dataset.cam = c.id; th.setAttribute('aria-label', c.name + ' camera, full screen');
+        th.appendChild(el('span', 'rc-n', c.name));
+        if (isOld(c) && minutesOld(c) != null) { var o = el('span', 'rc-oldb'); o.appendChild(glyph('clock')); o.appendChild(document.createTextNode(short(minutesOld(c)))); th.appendChild(o); }
+        var im = camImg(th, c);
+        im.addEventListener('error', function () { th.classList.add('rc-noimg'); });
+        var s2 = window.rcPage.camSrc(c.id, c.v);
+        if (s2) im.src = s2; else th.classList.add('rc-noimg');
+        grid.appendChild(th);
+      });
+      if (more > 0) {
+        var mb = el('button', 'rc-pv-th rc-more', '+' + more);
+        mb.type = 'button'; mb.dataset.pv = 'open'; mb.dataset.cam = cams[show.length].id;
+        mb.setAttribute('aria-label', more + ' more camera' + (more === 1 ? '' : 's'));
+        mb.appendChild(el('small', null, 'more'));
+        grid.appendChild(mb);
+      }
+      pv.appendChild(grid);
+    }
+    pv.addEventListener('click', onPreviewTap);
+    return pv;
+  }
+  // ``m``: the camera marker it belongs to, or null for a whole section's cameras (the strip's "+N more").
+  function openPreview(sec, cams, m, opts) {
+    closePreview();
+    window.rcPage.poke();
+    var node = previewNode(sec, cams, opts), e = m && m.getElement();
+    if (e) e.firstChild.classList.add('rc-on');
+    document.body.classList.add('rc-preview-open');   // holds the 60 s refresh
+    if (phone()) {
+      sheet.textContent = '';
+      sheet.appendChild(node);
+      sheet.hidden = false;
+      document.body.classList.add('rc-sheet-open');
+      var mc = document.getElementById('rc-mapc');
+      if (mc && m) window.scrollTo(0, mc.getBoundingClientRect().top + window.scrollY - 72);   // the whole map stays above the sheet
+      PREV = { m: m, sheet: true, sec: sec, cams: cams, opts: opts, back: m ? null : document.activeElement };
+    } else {
+      var pop = L.popup({ closeButton: false, closeOnClick: false, autoPan: true, autoPanPaddingTopLeft: [72, 72],
+        autoPanPaddingBottomRight: [24, 60], maxWidth: 440, minWidth: 0, className: 'rc-pop', offset: [0, -20] })
+        .setLatLng(m.getLatLng()).setContent(node).openOn(map);
+      L.DomEvent.disableClickPropagation(pop.getElement());
+      PREV = { m: m, pop: pop, sec: sec, cams: cams };
+    }
+  }
+  function closePreview() {
+    if (!PREV) return;
+    var p = PREV;
+    PREV = null;
+    var e = p.m && p.m.getElement();
+    if (e) e.firstChild.classList.remove('rc-on');
+    if (p.pop) map.closePopup(p.pop);
+    else { sheet.hidden = true; sheet.textContent = ''; document.body.classList.remove('rc-sheet-open'); }
+    document.body.classList.remove('rc-preview-open');
+  }
+  function onPreviewTap(e) {
+    var b = e.target.closest('[data-pv]');
+    if (!b) return;
+    if (b.dataset.pv === 'x') { closePreview(); return; }
+    var cid = b.dataset.cam, back = PREV && (PREV.m ? PREV.m.getElement() : PREV.back);
+    closePreview();
+    window.rcPage.openCam(cid, back);
+  }
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && PREV && !window.rcPage.viewerOpen()) closePreview(); });
+
+  // ---- events ----
+  map.on('click', function () { closePreview(); });
+  map.on('zoomstart', function () { closePreview(); });   // a group may split on zoom
+  map.on('zoomend', function () { host.classList.toggle('rc-lowz', map.getZoom() < 8); drawCams(); later(); });
+  map.on('moveend', later);
+
+  document.addEventListener('rc:select', function (e) {
+    closePreview();
+    sel = e.detail.row;
+    style(); fit(); drawCams(); later();
+  });
+  document.addEventListener('rc:refreshed', function (e) {
+    // New data for the same trip: redraw in place; the view and the selection stay. Another trip,
+    // direction or route (the sections changed): fit the new route once it is drawn, not the old
+    // bounds the selection reset fitted a moment ago.
+    sel = window.rcPage.selected();
+    if (e.detail && e.detail.changed) { fitted = false; closePreview(); }
+    map.invalidateSize();
+    draw(); if (!PREV) drawCams(); later();
+  });
+  document.addEventListener('rc:expired', function () {
+    draw(); if (!PREV) drawCams(); later();
+  });
+  document.addEventListener('rc:showmap', function () {
+    var mc = document.getElementById('rc-mapc');
+    if (mc) mc.scrollIntoView({ block: 'start' });
+    map.invalidateSize();
+  });
+  if (window.ResizeObserver) new ResizeObserver(function () {
+    map.invalidateSize();
+    // The map's box settled after the first fit (fonts, the list, a window resize): fit the whole
+    // route again unless someone has moved the map since, so the ends and their names stay inside.
+    var now = map.getSize();
+    if (!touched && sel == null && !PREV && fitSize && (now.x !== fitSize.x || now.y !== fitSize.y)) fit();
+    later();
+  }).observe(host);
+  ['pointerdown', 'wheel', 'keydown'].forEach(function (t) { host.addEventListener(t, function () { touched = true; }, { passive: true }); });
+  // Crossing the phone break with a preview open: the same preview, in the other form (card <-> sheet).
+  window.addEventListener('resize', function () {
+    if (!PREV || !!PREV.sheet === phone()) return;
+    if (PREV.m && PREV.m.getElement()) openPreview(PREV.sec, PREV.cams, PREV.m);
+    else closePreview();   // a section's cameras from the strip: the wide strip shows them itself
+  });
+
+  // The strip's "+N more" on a phone: the section's cameras in the bottom sheet.
+  document.addEventListener('rc:morecams', function (e) {
+    var Ly = layers[e.detail.row];
+    if (!Ly || !phone() || !Ly.sec.cams.length) return;
+    e.preventDefault();
+    openPreview(Ly.sec, Ly.sec.cams, null, { section: true });
+  });
+
+  // For tests: where to tap a section's line, and the current camera groups.
+  window.rcMap = {
+    map: map,
+    pointOf: function (row) {
+      var Ly = layers[row]; if (!Ly) return null;
+      var pts = Ly.sec.line, p = map.latLngToContainerPoint(pts[Math.floor(pts.length / 2)]);
+      return { x: Math.round(p.x), y: Math.round(p.y) };
+    },
+    status: function (row) { return layers[row] ? status(row) : null; },
+    lineClass: function (row) { var e = layers[row] && layers[row].line.getElement(); return e ? e.getAttribute('class') : ''; },
+    groups: function () { return groups.map(function (g) { return g.cams.map(function (c) { return c.id; }); }); },
+    previewOpen: function () { return !!PREV; },
+    previewForm: function () { return PREV ? (PREV.sheet ? 'sheet' : 'card') : null; },
+    // A container point on ``row``'s line ``px`` pixels short of where it meets the next section.
+    nearJunction: function (row, px) {
+      var Ly = layers[row]; if (!Ly) return null;
+      var pts = Ly.sec.line.map(function (ll) { return map.latLngToContainerPoint(ll); });
+      var end = pts[pts.length - 1], i = pts.length - 2, left = px;
+      while (i >= 0) {
+        var seg = end.distanceTo(pts[i]);
+        if (seg >= left) { var f = left / seg; return { x: Math.round(end.x + (pts[i].x - end.x) * f), y: Math.round(end.y + (pts[i].y - end.y) * f) }; }
+        left -= seg; end = pts[i]; i -= 1;
+      }
+      return null;
+    },
+    selected: function () { return sel; }
+  };
+
+  sel = window.rcPage.selected();
+  draw(); drawCams(); later();
+})();
