@@ -7,13 +7,14 @@ are now built once per trip, direction and data, and shared until the first chan
 from __future__ import annotations
 
 import copy
+import re
 from datetime import timedelta
 from unittest import mock
 
 from road_conditions import present, store
 
 from . import variants as V
-from .test_steps import CLOSURE, NOW, STEP, _event, _ms, _Steps, parse_steps
+from .test_steps import CLOSURE, NOW, STEP, _event, _ms, _Steps, parse_steps, pieces
 
 
 def dense():
@@ -52,6 +53,27 @@ class SharedStepsTests(_Steps):
         present._steps_cache.clear()
         store._match_cache.clear()
         return self.get(t, built=1)
+
+    def test_a_dense_page_sends_each_piece_once_and_stays_small(self):
+        """The class of bug: every step carrying its own copy of the same markup (1.6 MB for this
+        day, per page, on a wall WebView or a phone on cellular)."""
+        html = self.get(NOW, built=1)
+        table = pieces(html)
+        self.assertEqual(len(table), len(set(table)), "each distinct piece once")
+        for _, body in STEP.findall(html):
+            self.assertNotIn("<section", body, "a step only names its pieces")
+            self.assertNotIn("<article", body)
+            self.assertNotIn("<script", body)
+        self.assertGreater(len(parse_steps(html)), present.MAX_STEPS, "every closure change is still a step")
+        size = len(html.encode())
+        print(f"\ndense page: {size} bytes, {len(parse_steps(html))} steps, {len(table)} pieces")
+        self.assertLessEqual(size, 200_000)
+
+    def test_every_reference_is_to_a_piece_on_the_page(self):
+        html = self.get(NOW, built=1)
+        refs = [int(i) for r in re.findall(r'data-ref="([^"]*)"', html) for i in r.split()]
+        self.assertTrue(refs)
+        self.assertEqual(set(refs), set(range(len(pieces(html)))), "every piece is used, and only those")
 
     def test_the_steps_are_built_once_and_shared(self):
         first = self.get(NOW, built=1)

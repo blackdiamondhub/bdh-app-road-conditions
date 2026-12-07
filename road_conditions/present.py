@@ -6,6 +6,7 @@ what each row, card and the footer show, in hub units and hub time.
 from __future__ import annotations
 
 import hashlib
+import re
 import threading
 from datetime import datetime, timedelta, timezone
 
@@ -356,20 +357,22 @@ def steps(trip, st, fmt, now, direction, first, needs_setup, route):
     lapses on its own (an unrelated reading expiring doesn't touch a current closure). Each step is
     the server's own render at that time, so banner, rows, estimate and map always agree.
 
-    Returns ``(plan, steps)``: the change times considered and the steps that change something."""
+    Returns ``(plan, steps, pieces)``: the change times considered, the steps that change
+    something, and the markup they name (each part's ``ref`` and a step's ``marks_ref`` are
+    references into ``pieces``; see ``Pieces``)."""
     from django.template.loader import render_to_string
-    from django.utils.safestring import mark_safe
+    from django.utils.html import json_script
 
     times = store.change_times(st, now, kinds=True)
     plan = budget(times)
     cams_of = {v["idx"]: v["cams"] for v in first["rows"]}
-    prev, out = first, []
+    prev, out, pieces = first, [], Pieces()
     for t, held in plan:
         s = store.state_at(st, t, fmt, held=held)
         cur = _view_at(trip, s, fmt, t, direction, needs_setup, route, cams_of)
         parts = []
         if (cur["banner"], cur["estimate"]) != (prev["banner"], prev["estimate"]):
-            parts.append({"kind": "banner", "row": None, "html": mark_safe(render_to_string(
+            parts.append({"kind": "banner", "row": None, "ref": pieces.ref(render_to_string(
                 "road_conditions/_banner.html", {"banner": cur["banner"], "estimate": cur["estimate"]}))})
         before = {v["idx"]: v for v in prev["rows"]}
         for v in cur["rows"]:
@@ -377,15 +380,53 @@ def steps(trip, st, fmt, now, direction, first, needs_setup, route):
                 html = (render_to_string("road_conditions/_rowhead.html", {"r": v})
                         + '<div class="rc-info">' + render_to_string("road_conditions/_rowinfo.html", {"r": v})
                         + "</div>")
-                parts.append({"kind": "row", "row": v["idx"], "cls": v["state"], "html": mark_safe(html)})
+                parts.append({"kind": "row", "row": v["idx"], "cls": v["state"], "ref": pieces.ref(html)})
         if cur["border"] and cur["border"] != prev["border"]:
-            parts.append({"kind": "stop", "row": None, "html": mark_safe(
+            parts.append({"kind": "stop", "row": None, "ref": pieces.ref(
                 render_to_string("road_conditions/_stop.html", {"border": cur["border"]}))})
-        marks = cur["marks"] if cur["marks"] != prev["marks"] else None
+        marks = pieces.ref(json_script(cur["marks"])) if cur["marks"] != prev["marks"] and cur["marks"] else None
         if parts or marks:
-            out.append({"at": _ms(t), "parts": parts, "marks": marks})
+            out.append({"at": _ms(t), "parts": parts, "marks_ref": marks})
         prev = cur
-    return plan, out
+    return plan, out, pieces
+
+
+class Pieces:
+    """Each distinct piece of step markup, once. A closure day's steps differ by little (a row
+    listing the day's closures loses one line per step), so each part is cut before every
+    ``<div`` and the page carries each distinct piece once, as one JSON list
+    (``<template class="rc-part"><script type="application/json">``). A step's part names its
+    pieces in order (``data-ref="3 17 18"``) and road.js joins them: every step and every closure
+    change is still sent, and the build never holds more than one copy of a piece."""
+
+    CUT = re.compile(r"(?=<div[ >])")
+
+    def __init__(self):
+        self.table, self.ids = [], {}
+
+    def ref(self, html):
+        seq = []
+        for piece in self.CUT.split(str(html)):
+            if not piece:
+                continue
+            i = self.ids.get(piece)
+            if i is None:
+                i = self.ids[piece] = len(self.table)
+                self.table.append(piece)
+            seq.append(str(i))
+        return " ".join(seq)
+
+    def markup(self):
+        import json
+
+        from django.utils.safestring import mark_safe
+
+        if not self.table:
+            return ""
+        # Inside a script only "</" and "<!--" can end or upset it; JSON lets "/" and "!" be escaped.
+        blob = json.dumps(self.table, ensure_ascii=False, separators=(",", ":"))
+        blob = blob.replace("</", "<\\/").replace("<!--", "<\\u0021--")
+        return mark_safe(f'<template class="rc-part"><script type="application/json">{blob}</script></template>')
 
 
 # The rendered steps, shared by every request for the same trip, direction, data and starting view
@@ -428,9 +469,9 @@ def steps_html(trip, st, fmt, now, direction, first, needs_setup, route):
         html = hit()
         if html is not None:
             return html
-        plan, out = steps(trip, st, fmt, now, direction, first, needs_setup, route)
-        html = mark_safe(render_to_string("road_conditions/_steps.html", {"steps": out}))
-        del out
+        plan, out, pieces = steps(trip, st, fmt, now, direction, first, needs_setup, route)
+        html = mark_safe(render_to_string("road_conditions/_steps.html", {"steps": out, "parts": pieces.markup()}))
+        del out, pieces
         _steps_cache.pop(slot, None)
         while len(_steps_cache) >= STEPS_KEPT:
             _steps_cache.pop(next(iter(_steps_cache)))
@@ -457,6 +498,8 @@ def page(trip, all_trips, direction, now, st=None, fmt=None):
         # Which trip, direction and sections the page shows: a selection survives a refresh only
         # while this stays the same (an edited route can reuse a row number for another place).
         "sel_key": _sel_key(trip, direction, st),
+        # What the banner says if a step can't be applied (road.js holds the page, as the server does).
+        "held_reason": store.HELD_REASON,
         "rows": rv, "border": bc,
         "footer": footer(trip, fmt, now), "direction": direction, "trip_id": trip.pk, "trip": trip,
         "checking": st["state"] == "checking",

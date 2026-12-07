@@ -256,12 +256,60 @@
     if (t && document.activeElement !== t) t.focus({ preventScroll: true });
   }
 
+  // A step's part is either inline (its own children) or names its pieces in order
+  // (data-ref="3 17 18") from the page's one list of distinct pieces (present.Pieces).
+  // null: a piece that isn't on the page.
+  var pieces = null;
+  function piecesOf() {
+    if (pieces) return pieces;
+    var t = bodyEl.querySelector('template.rc-part'), s = t && t.content.querySelector('script');
+    try { pieces = s ? JSON.parse(s.textContent) : []; } catch (e) { pieces = []; }
+    return pieces;
+  }
+  function bodyOf(p) {
+    var ref = p.dataset.ref;
+    if (ref == null) return p;
+    if (!/^\d+( \d+)*$/.test(ref)) return null;
+    var all = piecesOf(), html = '', ids = ref.split(' ');
+    for (var k = 0; k < ids.length; k++) {
+      var piece = all[+ids[k]];
+      if (typeof piece !== 'string') return null;
+      html += piece;
+    }
+    var t = document.createElement('template');
+    t.innerHTML = html;
+    return t.content;
+  }
+  // A step that can't be applied leaves the page between two renders, so nothing on it can be
+  // trusted to be the server's: hold it as the server does (the banner Unknown unless it is
+  // Closed, and no estimate), keep it held through later steps, and fetch the server's current
+  // state now. The next good refresh replaces all of it.
+  var held = false;
+  function hold() {
+    var b = bodyEl.querySelector('.rc-banner');
+    if (!b) return;
+    var e = b.querySelector('.rc-est');
+    if (e) e.remove();
+    b.classList.add('rc-noest');
+    if (b.dataset.rcState === 'closed') return;
+    b.className = Array.prototype.filter.call(b.classList, function (c) { return c.indexOf('rc-') === 0; }).concat(['unknown']).join(' ');
+    b.dataset.rcState = 'unknown';
+    b.dataset.rcWord = 'Unknown';
+    var w = b.querySelector('.rc-w'), r = b.querySelector('.rc-r');
+    if (w) w.textContent = 'Unknown';
+    if (r) r.textContent = meta().dataset.held || '';
+  }
   function applyStep(tpl) {
     var kept = keep();
-    tpl.content.querySelectorAll('[data-part]').forEach(function (p) {
-      var kind = p.dataset.part;
+    var parts = Array.prototype.map.call(tpl.content.querySelectorAll('[data-part]'), function (p) {
+      return { p: p, body: bodyOf(p) };
+    });
+    if (parts.some(function (x) { return !x.body; })) held = true;
+    parts.forEach(function (x) {
+      var p = x.p, q = x.body, kind = p.dataset.part;
+      if (!q) return;
       if (kind === 'banner') {
-        var b = bodyEl.querySelector('.rc-banner'), nb = p.querySelector('.rc-banner');
+        var b = bodyEl.querySelector('.rc-banner'), nb = q.querySelector('.rc-banner');
         if (b && nb) b.replaceWith(nb.cloneNode(true));
       } else if (kind === 'row') {
         var r = rowEl(p.dataset.row);
@@ -270,16 +318,16 @@
         // expanded state stay as the user left them.
         var own = Array.prototype.filter.call(r.classList, function (c) { return c.indexOf('rc-') === 0; });
         r.className = own.concat([p.dataset.cls]).join(' ');
-        var h = r.querySelector('.rc-what'), nh = p.querySelector('.rc-what');
+        var h = r.querySelector('.rc-what'), nh = q.querySelector('.rc-what');
         if (h && nh) {
           nh = nh.cloneNode(true);
           if (h.hasAttribute('aria-expanded')) nh.setAttribute('aria-expanded', h.getAttribute('aria-expanded'));
           h.replaceWith(nh);
         }
-        var i = r.querySelector('.rc-info'), ni = p.querySelector('.rc-info');
+        var i = r.querySelector('.rc-info'), ni = q.querySelector('.rc-info');
         if (i && ni) i.replaceWith(ni.cloneNode(true));
       } else if (kind === 'stop') {
-        var s = document.getElementById('rc-row-border'), ns = p.querySelector('.rc-seg');
+        var s = document.getElementById('rc-row-border'), ns = q.querySelector('.rc-seg');
         if (s && ns) {
           ns = ns.cloneNode(true);
           Array.prototype.forEach.call(s.classList, function (c) { if (c.indexOf('rc-') === 0) ns.classList.add(c); });
@@ -287,9 +335,19 @@
           if (oh && nn && oh.hasAttribute('aria-expanded')) nn.setAttribute('aria-expanded', oh.getAttribute('aria-expanded'));
           s.replaceWith(ns);
         }
+      } else if (kind === 'marks') {
+        applyMarks(q.querySelector('script'));
       }
     });
-    var marks = tpl.content.querySelector('script');
+    // An inline step (no references) carries its marks as its own script.
+    var own = Array.prototype.filter.call(tpl.content.children, function (c) { return c.tagName === 'SCRIPT'; })[0];
+    if (own) applyMarks(own);
+    tpl.remove();
+    if (held) hold();
+    paint();
+    restore(kept);
+  }
+  function applyMarks(marks) {
     var st = document.getElementById('rc-state');
     if (marks && st) {
       try {
@@ -299,17 +357,15 @@
         st.textContent = JSON.stringify(S);
       } catch (e) { /* keep the last marks */ }
     }
-    tpl.remove();
-    paint();
-    restore(kept);
   }
   // ``at``: apply as if the clock read this (ms); tests use it to jump ahead.
   function expire(at) {
-    var t = typeof at === 'number' ? at : clock(), changed = false;
+    var t = typeof at === 'number' ? at : clock(), changed = false, wasHeld = held;
     document.querySelectorAll('#rc-body template.rc-step').forEach(function (tpl) {
       if (+tpl.dataset.at <= t) { applyStep(tpl); changed = true; }
     });
     if (changed) document.dispatchEvent(new CustomEvent('rc:expired'));
+    if (held && !wasHeld) refresh();
   }
   window.rcExpire = expire;   // for tests
   setInterval(expire, 15000);
@@ -336,6 +392,8 @@
     var kept = keep();
     var listEl = document.getElementById('rc-list'), top = listEl ? listEl.scrollTop : 0;
     bodyEl.innerHTML = html;
+    held = false;   // the server's render: nothing left over from a step that couldn't be applied
+    pieces = null;  // and its own pieces
     var slot = document.getElementById('rc-map');
     if (map && slot && slot !== map && map.dataset.rcLive) slot.replaceWith(map);
     listEl = document.getElementById('rc-list');

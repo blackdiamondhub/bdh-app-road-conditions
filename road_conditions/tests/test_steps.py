@@ -7,6 +7,7 @@ disagreeing after one. Every step is checked against a full server render at tha
 from __future__ import annotations
 
 import copy
+import json
 import re
 from datetime import timedelta
 from unittest import mock
@@ -20,6 +21,25 @@ from .test_views import _Base
 NOW = H.CAPTURED
 CLOSURE = "drivebc:RIDE-109453"
 STEP = re.compile(r'<template class="rc-step" data-at="(\d+)">([\s\S]*?)</template>')
+PART = re.compile(r'<template class="rc-part"><script type="application/json">([\s\S]*?)</script></template>')
+LATER = re.compile(r'<template class="rc-(?:step|part)"[\s\S]*?</template>')   # what the page carries for later
+
+
+def pieces(html):
+    m = PART.search(html)
+    return json.loads(m.group(1)) if m else []
+
+
+def inline_steps(html):
+    """The page with each step's part references replaced by the markup they name, so tests read
+    what a step shows, not how it is sent. A reference to a piece that isn't there fails."""
+    table = pieces(html)
+
+    def put(m):
+        kind, attrs, ref = m.groups()
+        return f'<div data-part="{kind}"{attrs}>' + "".join(table[int(i)] for i in ref.split()) + "</div>"
+
+    return re.sub(r'<div data-part="(\w+)"([^>]*?) data-ref="([\d ]+)"></div>', put, PART.sub("", html))
 
 
 def _ms(dt):
@@ -34,7 +54,7 @@ def parse_steps(html):
     """``[(at_ms, {"banner": state|None, "word": str|None, "est": str|None,
     "rows": {idx: (cls, html)}, "stop": html|None, "marks": bool})]``."""
     out = []
-    for at, body in STEP.findall(html):
+    for at, body in STEP.findall(inline_steps(html)):
         step = {"banner": None, "word": None, "est": None, "rows": {}, "stop": None, "marks": "<script" in body}
         for chunk in re.split(r'(?=<div data-part=)', body):
             m = re.match(r'<div data-part="(\w+)"(?: data-row="(\w+)")?(?: data-cls="(\w+)")?>', chunk)
@@ -78,12 +98,12 @@ class _Steps(_Base):
 
 
 def _row_classes(html):
-    html = re.sub(r'<template class="rc-step"[\s\S]*?</template>', "", html)
+    html = re.sub(r'<template class="rc-(?:step|part)"[\s\S]*?</template>', "", html)
     return {idx: cls for cls, idx in re.findall(r'<article class="rc-seg (\w+)" id="rc-row-\d+" data-rc-row="(\d+)"', html)}
 
 
 def _banner_of(html):
-    html = re.sub(r'<template class="rc-step"[\s\S]*?</template>', "", html)
+    html = re.sub(r'<template class="rc-(?:step|part)"[\s\S]*?</template>', "", html)
     b = re.search(r'<section class="rc-banner[\s\S]*?</section>', html).group(0)
     est = re.search(r'class="rc-ev2">([^<]*)<', b)
     return (re.search(r'data-rc-state="(\w+)"', b).group(1), re.search(r'data-rc-word="([^"]*)"', b).group(1),
@@ -190,7 +210,7 @@ class StaggeredDelayTests(_Steps):
                       intervals=[[(NOW - timedelta(hours=1)).isoformat(), end.isoformat()]], alt_intervals=[])
             data["drivebc.events"]["records"].append(ev)
         html = self.render(data, meta)
-        live = re.sub(r'<template class="rc-step"[\s\S]*?</template>', "", html)
+        live = re.sub(r'<template class="rc-(?:step|part)"[\s\S]*?</template>', "", html)
         self.assertEqual(delay_badge(live), 30)
         steps = dict(parse_steps(html))
         first = steps[_ms(ends[0])]

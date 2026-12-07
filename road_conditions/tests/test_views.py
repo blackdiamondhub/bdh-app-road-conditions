@@ -54,7 +54,7 @@ class _Base(TestCase):
 
 def live(html):
     """The page as drawn now, without the later steps it carries (``<template class="rc-step">``)."""
-    return re.sub(r'<template class="rc-step"[\s\S]*?</template>', "", html)
+    return re.sub(r'<template class="rc-(?:step|part)"[\s\S]*?</template>', "", html)
 
 
 class PageTests(_Base):
