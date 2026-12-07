@@ -185,9 +185,14 @@ class MapTests(_B):
             single.click()
             card = self.pop("the unavailable frame", ".rc-pv-img.rc-noimg")
             self.assertEqual(card.find_element("css selector", ".rc-age").text, "No picture right now")
-            self.assertEqual(card.find_element("css selector", ".rc-hint").text, "Tap for the cameras nearby")
+            self.assertEqual(card.find_element("css selector", ".rc-hint").text, "Tap to try again")
             self.assertFalse(card.find_element("css selector", ".rc-pv-zoom").is_displayed())
             self.shot("map-4-unavailable")
+        # The hint says what a tap does: it asks for the picture again, in place (no empty viewer).
+        card.find_element("css selector", ".rc-pv-img").click()
+        self.until(lambda d: card.find_element("css selector", ".rc-hint").text == "Tap for full screen", "the retried picture")
+        self.assertFalse(self.driver.find_elements("css selector", ".rc-pv-img.rc-noimg"))
+        self.assertFalse(self.css("#rc-viewer").is_displayed())
 
     def test_phone_uses_a_bottom_sheet(self):
         d = self.driver
@@ -213,6 +218,83 @@ class MapTests(_B):
         self.until(lambda drv: not self.css("#rc-sheet").is_displayed(), "the sheet to close")
         self.assertNotIn("rc-sheet-open", self.css("body").get_attribute("class"))
 
+    # ---- UX 0.2.0b2 ----
+
+    def test_markers_draw_no_box_behind_their_circle(self):
+        # .rc-pass (the list's pass block) once styled the pass marker too: a dark square, off its anchor.
+        d = self.driver
+        self.open_page()
+        self.map_ready()
+        bad = d.execute_script(
+            "var out = [];"
+            "document.querySelectorAll('#rc-map .leaflet-marker-icon, #rc-map .rc-mk').forEach(function (e) {"
+            "  var s = getComputedStyle(e);"
+            "  if (s.backgroundColor !== 'rgba(0, 0, 0, 0)' || s.backgroundImage !== 'none' || parseFloat(s.paddingTop)"
+            "      || parseFloat(s.borderTopWidth)) out.push(e.className + ': ' + s.backgroundColor + ' pad ' + s.padding);"
+            "});"
+            "document.querySelectorAll('#rc-map .rc-mk').forEach(function (m) {"
+            "  var w = m.parentNode.getBoundingClientRect(), i = m.querySelector('i').getBoundingClientRect();"
+            "  if (Math.abs(w.left + w.width / 2 - (i.left + i.width / 2)) > 1 || Math.abs(w.top + w.height / 2 - (i.top + i.height / 2)) > 1)"
+            "    out.push(m.className + ': circle off its anchor');"
+            "});"
+            "return out;")
+        self.assertTrue(d.find_elements("css selector", "#rc-map .rc-mk-pass"), "no pass marker drawn")
+        self.assertEqual(bad, [])
+
+    def test_selection_dims_the_pass_marker_but_never_hides_it(self):
+        d = self.driver
+        self.open_page()
+        self.map_ready()
+        pass_row = d.execute_script("return String(JSON.parse(document.getElementById('rc-state').textContent).passes[0].row);")
+        other = next(r for r in d.execute_script(
+            "return Array.prototype.map.call(document.querySelectorAll('.rc-seg:not(.rc-stop)'), function (r) { return r.dataset.rcRow; });")
+            if r != pass_row)
+        self.css(f'.rc-seg[data-rc-row="{other}"] .rc-what').click()
+        # Bring the pass into view (the selected section's fit may leave it out of frame), then let the declutter run.
+        d.execute_script("var p = JSON.parse(document.getElementById('rc-state').textContent).passes[0];"
+                         "window.rcMap.map.setView(p.at, 9, { animate: false });")
+        self.until(lambda drv: drv.execute_script(
+            "var m = document.querySelector('#rc-map .rc-mk-pass'); return m && m.classList.contains('rc-dim');"), "the dimmed pass marker")
+        got = d.execute_script(
+            "var m = document.querySelector('#rc-map .rc-mk-pass');"
+            "return [getComputedStyle(m).opacity, m.parentNode.style.visibility];")
+        self.assertEqual(got, ["0.35", ""])
+
+    def test_end_town_labels_are_never_cut_by_the_map_edge(self):
+        pullman = self.add_pullman()
+        d = self.driver
+        for width, height in ((1920, 1080), (1440, 900), (1280, 800)):
+            self.viewport(width, height)
+            for query in (f"?trip={pullman}", f"?trip={pullman}&dir=rev", "", "?dir=rev"):
+                self.open_page(query)
+                self.map_ready()
+                cut = d.execute_script(
+                    "var m = document.getElementById('rc-map').getBoundingClientRect();"
+                    "return Array.prototype.filter.call(document.querySelectorAll('#rc-map .rc-mlab.rc-end'), function (l) {"
+                    "  var r = l.getBoundingClientRect(); return r.width && (r.left < m.left || r.right > m.right || r.top < m.top || r.bottom > m.bottom); })"
+                    ".map(function (l) { var r = l.getBoundingClientRect();"
+                    "  return l.textContent + ' ' + [r.left, r.right, r.top, r.bottom].map(Math.round) + ' in ' + [m.left, m.right, m.top, m.bottom].map(Math.round); });")
+                self.assertEqual(cut, [], f"{width} {query}")
+
+    def test_phone_more_cameras_opens_the_sheet(self):
+        pullman = self.add_pullman()
+        d = self.driver
+        d.set_window_size(390, 844)
+        self.open_page(f"?trip={pullman}")
+        self.map_ready()
+        row = self.row_with_cams(5)
+        self.css(f'.rc-seg[data-rc-row="{row}"] .rc-what').click()
+        n = len(d.find_elements("css selector", f'.rc-seg[data-rc-row="{row}"] .rc-thumb[data-cam]'))
+        more = self.css(f'.rc-seg[data-rc-row="{row}"] .rc-more4')
+        d.execute_script("arguments[0].scrollIntoView({block: 'center', inline: 'nearest'});", more)
+        more.click()
+        self.until(lambda drv: self.css("#rc-sheet").is_displayed(), "the bottom sheet")
+        self.assertFalse(self.css("#rc-viewer").is_displayed())
+        self.assertIn(f"{n} cameras on this section", self.css("#rc-sheet .rc-tt").text)
+        self.assertEqual(len(d.find_elements("css selector", "#rc-sheet .rc-pv-th[data-cam]")), n)
+        self.shot("map-6-phone-more")
+        self.css("#rc-sheet .rc-pv-x").click()
+        self.until(lambda drv: not self.css("#rc-sheet").is_displayed(), "the sheet to close")
     # ---- the reviewer's 61541d2 classes ----
 
     def tap_point(self, p):

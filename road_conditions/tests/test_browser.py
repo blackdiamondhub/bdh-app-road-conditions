@@ -48,6 +48,17 @@ return out;"""
 class BrowserBase(StaticLiveServerTestCase):
     """Driver, fixtures and helpers; no tests of its own (the map tests share it)."""
 
+    maxDiff = None
+
+    def viewport(self, width, height):
+        """Size the page itself (not the window, whose frame headless Chrome also counts) to width x height."""
+        d = self.driver
+        d.set_window_size(width, height + 200)
+        d.execute_cdp_cmd("Emulation.setDeviceMetricsOverride",
+                          {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False})
+        self.until(lambda drv: drv.execute_script("return [window.innerWidth, window.innerHeight];") == [width, height],
+                   f"a {width}x{height} page")
+
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
@@ -80,6 +91,7 @@ class BrowserBase(StaticLiveServerTestCase):
         # A live-server test flushes the tables, the seeded trip with them.
         if not store.trips():
             store.commit_trip(None, None, store.seed_fields())
+        self.driver.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})   # viewport() of an earlier test
         self.driver.set_window_size(1920, 1080)
         self.driver.execute_cdp_cmd("Network.clearBrowserCache", {})   # one browser serves every test; camera pictures are cacheable
         self.driver.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {"source": NO_DIALOGS})
@@ -113,6 +125,26 @@ class BrowserBase(StaticLiveServerTestCase):
     def open_page(self, query=""):
         self.driver.get(self.live_server_url + reverse("road_conditions_index") + query)
         self.until(lambda d: d.find_elements("css selector", ".rc-banner"), "the banner")
+
+    def use(self, name):
+        """Serve fixture variant ``name`` instead of "open" for the rest of the test."""
+        p = _load(name)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def add_pullman(self, long_name=False):
+        """The second trip (no border, WSDOT only); returns its ``?trip=`` id."""
+        from road_conditions import segments
+
+        route = segments.route_from_osrm(H.load("osrm_pullman.json"))
+        f = store.seed_fields()
+        f.update(name="Mercer Island ↔ Washington State University, Pullman" if long_name else "Mercer Island ↔ Pullman",
+                 origin_label="Mercer Island",
+                 origin_lat=47.57, origin_lon=-122.22, dest_label="Pullman", dest_lat=46.73, dest_lon=-117.18,
+                 crossing="", shown_first=False, position=1, route=route, route_source="osrm",
+                 sections=segments.build_sections(route, "Mercer Island", "Pullman"))
+        store.commit_trip(None, None, f)
+        return next(t.pk for t in store.trips() if t.dest_label == "Pullman")
 
 
 @tag("selenium")
@@ -198,15 +230,7 @@ class BrowserTests(BrowserBase):
 
     def test_no_overflow_from_601_to_1920(self):
         # Two trips with long names, so the trip picker is in the toolbar and has to wrap.
-        from road_conditions import segments
-
-        route = segments.route_from_osrm(H.load("osrm_pullman.json"))
-        f = store.seed_fields()
-        f.update(name="Mercer Island ↔ Washington State University, Pullman", origin_label="Mercer Island",
-                 origin_lat=47.57, origin_lon=-122.22, dest_label="Pullman", dest_lat=46.73, dest_lon=-117.18,
-                 crossing="", shown_first=False, position=1, route=route, route_source="osrm",
-                 sections=segments.build_sections(route, "Mercer Island", "Pullman"))
-        store.commit_trip(None, None, f)
+        self.add_pullman(long_name=True)
         d = self.driver
         problems = []
         for width in range(601, 1921, 80):
@@ -220,3 +244,121 @@ class BrowserTests(BrowserBase):
         d.execute_script("document.querySelectorAll('.rc-seg').forEach(function (r) { r.classList.add('rc-sel'); });")
         problems += [f"1920px: {p}" for p in d.execute_script(OVERFLOW)]
         self.assertEqual(problems, [])
+
+
+# One collapsed row's height, the border row's, and whether the list scrolls.
+LIST = """
+const l = document.getElementById('rc-list'), b = document.getElementById('rc-row-border');
+const rows = Array.prototype.map.call(document.querySelectorAll('.rc-seg:not(.rc-stop)'), function (r) {
+  return [r.dataset.rcRow, Math.round(r.getBoundingClientRect().height)]; });
+return {rows: rows, border: b ? Math.round(b.getBoundingClientRect().height) : null,
+        scroll: l.scrollHeight - l.clientHeight, ovf: l.classList.contains('rc-ovf'),
+        hint: !!document.querySelector('.hub-scroll-hint.on')};"""
+
+
+@tag("selenium")
+class LayoutTests(BrowserBase):
+    """UX 0.2.0b2: the wall display shows every collapsed row without scrolling, compact rows stay short,
+    and the details the page keeps out of the way stay closed."""
+
+    def layout(self):
+        return self.driver.execute_script(LIST)
+
+    def test_wall_display_fits_every_collapsed_row_on_both_trips(self):
+        # The hub's page at the Connect display's 1920x1080: navbar, trip picker, banner, then the list.
+        pullman = self.add_pullman()
+        self.viewport(1920, 1080)
+        problems = []
+        for variant in ("open", "unknown"):
+            self.use(variant)
+            for query in ("", "?dir=rev", f"?trip={pullman}", f"?trip={pullman}&dir=rev"):
+                self.open_page(query)
+                lay = self.layout()
+                where = f"{variant} {query or 'sumas'}"
+                if lay["border"] is not None and lay["border"] > 80:
+                    problems.append(f"{where}: border row {lay['border']} px")
+                if lay["scroll"] > 0:
+                    problems.append(f"{where}: the list scrolls by {lay['scroll']} px (rows {lay['rows']})")
+                if lay["ovf"]:
+                    problems.append(f"{where}: room for the scroll hint in a list that fits")
+                self.shot(f"layout-1920-{variant}-{query.strip('?').replace('&', '-') or 'sumas'}")
+        self.assertEqual(problems, [])
+
+    def test_compact_rows_stay_short(self):
+        pullman = self.add_pullman()
+        problems = []
+        for variant in ("open", "caution", "closed", "unknown"):
+            self.use(variant)
+            for width in (1280, 1440):
+                self.driver.set_window_size(width, 1000)
+                for query in ("", f"?trip={pullman}"):
+                    self.open_page(query)
+                    lay = self.layout()
+                    problems += [f"{variant} {width} {query or 'sumas'}: row {r} is {h} px" for r, h in lay["rows"] if h > 110]
+                    if lay["border"] is not None and lay["border"] > 110:
+                        problems.append(f"{variant} {width}: border row {lay['border']} px")
+        self.assertEqual(problems, [])
+
+    def test_scroll_hint_only_when_the_list_scrolls(self):
+        d = self.driver
+        self.viewport(1920, 1080)
+        self.open_page()
+        lay = self.layout()
+        self.assertLessEqual(lay["scroll"], 0, lay)
+        d.execute_script("window.hubScrollHint && window.hubScrollHint.refresh();")
+        self.assertFalse(self.layout()["hint"], "scroll hint shown on a list that fits")
+        self.assertFalse(lay["ovf"])
+
+        # A short window: the list scrolls, makes room for the hint, and the last line scrolls clear of it.
+        self.viewport(1920, 700)
+        self.until(lambda drv: self.layout()["ovf"], "room for the scroll hint")
+        d.execute_script("var l = document.getElementById('rc-list'); l.scrollTop = l.scrollHeight;")
+        d.execute_script("window.hubScrollHint && window.hubScrollHint.refresh();")
+        self.until(lambda drv: not self.layout()["hint"], "the hint to hide at the end")
+        gap = d.execute_script(
+            "var l = document.getElementById('rc-list'), f = l.lastElementChild;"
+            "return l.getBoundingClientRect().bottom - f.getBoundingClientRect().bottom;")
+        self.assertGreaterEqual(gap, 80, "the last line can't scroll clear of the hint")
+
+        # Back to a tall window: the room goes again.
+        self.viewport(1920, 1080)
+        self.until(lambda drv: not self.layout()["ovf"], "the room to go")
+
+    def test_strip_shows_four_cameras_then_more(self):
+        pullman = self.add_pullman()
+        d = self.driver
+        for width, height in ((1920, 1080), (390, 844)):
+            d.set_window_size(width, height)
+            self.open_page(f"?trip={pullman}")
+            row = d.execute_script(
+                "return Array.prototype.filter.call(document.querySelectorAll('.rc-seg[data-rc-row]'), function (r) {"
+                "  return r.querySelectorAll('.rc-thumb[data-cam]').length > 4; })[0].dataset.rcRow;")
+            self.css(f'.rc-seg[data-rc-row="{row}"] .rc-what').click()
+            got = d.execute_script(
+                "var r = document.querySelector('.rc-seg.rc-sel'), all = r.querySelectorAll('.rc-thumb[data-cam]');"
+                "var shown = Array.prototype.filter.call(all, function (t) { return getComputedStyle(t).display !== 'none'; });"
+                "var more = Array.prototype.filter.call(r.querySelectorAll('.rc-thumbs-more'), function (t) { return getComputedStyle(t).display !== 'none'; });"
+                "return {all: all.length, shown: shown.length, more: more.map(function (m) { return m.textContent.trim(); }),"
+                "        eager: Array.prototype.every.call(r.querySelectorAll('.rc-thumb > img'), function (i) { return i.loading === 'eager'; })};")
+            self.assertLessEqual(got["shown"], 4, (width, got))
+            self.assertEqual(len(got["more"]), 1, (width, got))
+            self.assertTrue(got["more"][0].startswith(f"+{got['all'] - got['shown']}"), (width, got))
+            # The open row's pictures load now, not on a sideways scroll that may never come.
+            self.assertTrue(got["eager"], (width, got))
+
+    def test_agency_details_are_closed_by_default(self):
+        self.use("closed")
+        d = self.driver
+        for width in (1920, 390):
+            d.set_window_size(width, 1000)
+            self.open_page()
+            row = d.execute_script("return document.querySelector('.rc-seg:has(details.rc-agency)').dataset.rcRow;")
+            self.css(f'.rc-seg[data-rc-row="{row}"] .rc-what').click()
+            det = self.css(".rc-seg.rc-sel details.rc-agency")
+            self.assertIsNone(det.get_attribute("open"))
+            self.assertRegex(det.find_element("css selector", "summary").text, r"^Details from (DriveBC|WSDOT)")
+            self.assertGreaterEqual(det.find_element("css selector", "summary").size["height"], 48)
+            self.assertFalse(det.find_element("css selector", ".rc-details").is_displayed())
+            d.execute_script("arguments[0].scrollIntoView({block: 'center'});", det)
+            det.find_element("css selector", "summary").click()
+            self.assertTrue(det.find_element("css selector", ".rc-details").is_displayed())

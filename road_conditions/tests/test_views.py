@@ -144,7 +144,7 @@ class PageTests(_Base):
 
     def test_rows_show_drive_time(self):
         html = self.get("/", "open")
-        times = re.findall(r'<span class="rc-tm">[^<]*· <b>([^<]+)</b>', html)
+        times = re.findall(r'<span class="rc-tm">(?:<span class="rc-rd2">[^<]*</span>)?[^<]*· <b>([^<]+)</b>', html)
         self.assertGreaterEqual(len(times), 3)
         for t in times:
             self.assertRegex(t, r"^(\d+ h( \d+ min)?|\d+ min)$")
@@ -181,6 +181,20 @@ class PageTests(_Base):
         outside = re.sub(r'<div class="rc-details">.*?</div>', "", html, flags=re.S)
         for text in free:
             self.assertNotIn(text[:40], outside)
+        # Every agency paragraph is inside a closed "Details from …" disclosure (rule 31).
+        blocks = re.findall(r'<details class="rc-agency[^"]*">([\s\S]*?)</details>', html)
+        self.assertTrue(blocks)
+        self.assertEqual(sum(b.count('<div class="rc-details">') for b in blocks), len(details))
+        self.assertNotRegex(html, r'<details class="rc-agency[^"]*" open')
+        for b in blocks:
+            self.assertRegex(b, r"<summary>[\s\S]*?<span>Details from (DriveBC|WSDOT)( and (DriveBC|WSDOT))?</span></summary>")
+
+    def test_pass_station_reading_shown_once(self):
+        # Rule 50, one fact once: the pass card shows its summit station; the row doesn't repeat it.
+        html = self.get("/", "caution")
+        row = next(r for r in re.split(r'(?=<article class="rc-seg )', html) if 'class="rc-pass"' in r)
+        self.assertNotIn("Coquihalla Summit weather station", row)
+        self.assertIn("Coquihalla Summit", row)
 
     def test_no_wsdot_code_on_the_pullman_trip(self):
         from road_conditions import segments

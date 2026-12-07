@@ -161,6 +161,17 @@ def rows(trip, st, fmt, now, direction, est=None, cams_of=None):
         }
         view["pass"] = _pass_view(sec, r, m, fmt, now, direction) if sec.get("pass") else None
         view["key"] = _key_line(view, view["pass"] and view["pass"].get("line"))
+        # The agencies' own words go in one "Details from …" disclosure per row (rule 31).
+        srcs = []
+        for ln in view["lines"]:
+            if ln["detail"] and ln["source"] not in srcs:
+                srcs.append(ln["source"])
+        view["detail_from"] = " and ".join(srcs)
+        view["detail_mixed"] = len(srcs) > 1
+        # Rule 50, one fact once: the pass card already shows its summit station's reading.
+        st_, summit = m.get("station"), m.get("summit")
+        view["facts_dup"] = bool(view["pass"] and view["pass"].get("kind") == "station" and st_ and summit
+                                 and st_.get("id") == summit.get("id"))
         out.append(view)
     return out
 

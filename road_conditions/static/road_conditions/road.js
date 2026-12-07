@@ -39,7 +39,28 @@
       if (b) b.setAttribute('aria-expanded', on ? 'true' : 'false');
     });
     if (listEl) listEl.classList.toggle('has-sel', selected != null && !!rowEl(selected));
+    // The open row's strip loads now: a lazy image in a sideways strip may wait for a scroll that never comes.
+    var openRow = rowEl(selected);
+    if (openRow) openRow.querySelectorAll('.rc-thumb > img[loading="lazy"]').forEach(function (i) { i.loading = 'eager'; });
+    fitList();
   }
+  // Rule 23: the list makes room for the shared scroll hint only when it scrolls, so a list that
+  // fits isn't pushed into scrolling by the room itself.
+  var OVF_PAD = 88;
+  function fitList() {
+    var l = document.getElementById('rc-list');
+    if (!l) return;
+    if (getComputedStyle(l).overflowY !== 'auto' && getComputedStyle(l).overflowY !== 'scroll') { l.classList.remove('rc-ovf'); return; }
+    var pad = l.classList.contains('rc-ovf') ? OVF_PAD : 0;
+    var ovf = l.scrollHeight - pad > l.clientHeight + 1;
+    if (ovf !== l.classList.contains('rc-ovf')) {
+      l.classList.toggle('rc-ovf', ovf);
+      if (window.hubScrollHint) window.hubScrollHint.refresh();
+    }
+  }
+  window.addEventListener('resize', fitList);
+  document.addEventListener('load', function (e) { if (e.target && e.target.tagName === 'IMG') fitList(); }, true);
+  document.addEventListener('toggle', fitList, true);   // a details disclosure opened or closed
   function select(id, opts) {
     opts = opts || {};
     id = id == null ? null : String(id);
@@ -133,6 +154,9 @@
     poke();
     if (t.dataset.cam) open(t.dataset.cam);
     else if (t.dataset.moreOf) {
+      // On a phone the rest go in the bottom sheet (map.js); wider, the viewer opens at the first one not shown.
+      var ev = new CustomEvent('rc:morecams', { detail: { row: t.dataset.moreOf }, cancelable: true });
+      if (!document.dispatchEvent(ev)) return;
       var strip = document.querySelectorAll('.rc-seg[data-rc-row="' + t.dataset.moreOf + '"] .rc-thumb[data-cam]');
       var first = strip[+t.dataset.from] || strip[0];
       if (first) open(first.dataset.cam);
@@ -307,5 +331,8 @@
   syncClock();
   expire();
   sweepImgs();
+  fitList();
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitList);
+  window.addEventListener('load', fitList);
   schedule();
 })();
