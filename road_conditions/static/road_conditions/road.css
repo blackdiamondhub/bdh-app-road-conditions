@@ -232,6 +232,7 @@ body.theme-night .rc-list { --hub-scroll-hint-bg: #07080c; }
 .rc-lowz .rc-mlab.rc-mid { display: none; }
 .rc-town { position: relative; }
 .rc-town .rc-mlab { position: absolute; left: 24px; top: -3px; }
+.rc-town .rc-mlab.rc-left { left: auto; right: 24px; text-align: right; }
 .rc-mdot { width: 14px; height: 14px; margin: 2px; border-radius: 50%; background: #1a1f28; border: 3px solid #e8eef5; box-sizing: border-box; }
 .rc-mdot.rc-end { width: 18px; height: 18px; margin: 0; border-width: 4px; }
 .rc-mk { position: relative; width: 48px; height: 48px; display: grid; place-items: center; cursor: pointer; }
@@ -277,7 +278,8 @@ body.theme-night .rc-list { --hub-scroll-hint-bg: #07080c; }
 .rc-age { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; flex: none; } .rc-age svg { width: 18px; height: 18px; flex: none; }
 @media (max-width: 399px) { .rc-pv-f { flex-wrap: wrap; } .rc-pv-f .rc-hint { text-align: left; } }
 .rc-age.rc-old { color: var(--warn); }
-.rc-pv-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.rc-pv-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; overflow-y: auto; overscroll-behavior: contain; }
+.rc-pv-sec { grid-column: 1 / -1; font-size: 16px; font-weight: 700; color: #e8eef5; margin-top: 4px; }
 .rc-pv-th { all: unset; position: relative; display: block; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; cursor: pointer; background: #0a0f18; min-height: 48px; }
 .rc-pv-th .rc-n { position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 8px 5px; font-size: 15px; color: #fff;
   background: linear-gradient(transparent, rgba(0,0,0,.85)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
