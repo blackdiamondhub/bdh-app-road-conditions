@@ -5,7 +5,9 @@ what each row, card and the footer show, in hub units and hub time.
 """
 from __future__ import annotations
 
-from datetime import timedelta
+import hashlib
+import threading
+from datetime import datetime, timedelta, timezone
 
 from . import camproxy, estimate, mapdata, store
 from . import text as T
@@ -352,7 +354,9 @@ def steps(trip, st, fmt, now, direction, first, needs_setup, route):
     only the parts that change: road.js applies each one when its time comes, so a refresh that
     fails or is held (viewer open) can't leave a verdict past its data, and each piece of evidence
     lapses on its own (an unrelated reading expiring doesn't touch a current closure). Each step is
-    the server's own render at that time, so banner, rows, estimate and map always agree."""
+    the server's own render at that time, so banner, rows, estimate and map always agree.
+
+    Returns ``(plan, steps)``: the change times considered and the steps that change something."""
     from django.template.loader import render_to_string
     from django.utils.safestring import mark_safe
 
@@ -381,8 +385,57 @@ def steps(trip, st, fmt, now, direction, first, needs_setup, route):
         if parts or marks:
             out.append({"at": _ms(t), "parts": parts, "marks": marks})
         prev = cur
-    return out
+    return plan, out
 
+
+# The rendered steps, shared by every request for the same trip, direction, data and starting view
+# until the first change time passes (nothing on the page can change before it). A dense closure
+# day (40 short windows) makes ~80 steps and 1.7 MB of markup: building that per request measured
+# 13 MiB of Python objects for one render, so it is built once and every page and fragment reuses
+# the one string. Two entries: the page being looked at in each direction.
+STEPS_KEPT = 2
+_steps_cache: dict = {}
+_steps_lock = threading.Lock()
+_FAR = datetime.max.replace(tzinfo=timezone.utc)
+
+
+def _steps_key(trip, st, fmt, direction, first, needs_setup, route):
+    """Everything the steps are a function of, besides the change times after ``now``: the data
+    version, the hub's units and zone, and the view the steps are differences from."""
+    seen = hashlib.sha1(repr((first["banner"], first["estimate"], first["rows"], first["border"],
+                              first["marks"])).encode()).hexdigest()
+    m, _meta, borders = st["inputs"]
+    # ``id(m)``: the shared match for this data version (store.matched), kept alive by the entry.
+    return (trip.revision, store.data_version(st["meta"]), id(m), repr(borders), fmt.imperial, str(fmt.tz),
+            tuple(needs_setup), route, seen)
+
+
+def steps_html(trip, st, fmt, now, direction, first, needs_setup, route):
+    """The page's ``<template class="rc-step">`` markup, built once and shared (see above)."""
+    from django.template.loader import render_to_string
+    from django.utils.safestring import mark_safe
+
+    slot, key = (trip.pk, direction), _steps_key(trip, st, fmt, direction, first, needs_setup, route)
+
+    def hit():
+        got = _steps_cache.get(slot)
+        return got[3] if got is not None and got[0] == key and got[1] <= now < got[2] else None
+
+    html = hit()
+    if html is not None:
+        return html
+    with _steps_lock:
+        html = hit()
+        if html is not None:
+            return html
+        plan, out = steps(trip, st, fmt, now, direction, first, needs_setup, route)
+        html = mark_safe(render_to_string("road_conditions/_steps.html", {"steps": out}))
+        del out
+        _steps_cache.pop(slot, None)
+        while len(_steps_cache) >= STEPS_KEPT:
+            _steps_cache.pop(next(iter(_steps_cache)))
+        _steps_cache[slot] = (key, now, plan[0][0] if plan else _FAR, html, st["inputs"][0])
+    return html
 
 def page(trip, all_trips, direction, now, st=None, fmt=None):
     fmt = fmt or store.fmt()
@@ -399,7 +452,7 @@ def page(trip, all_trips, direction, now, st=None, fmt=None):
         "toolbar": tb,
         "banner": v["banner"],
         "estimate": v["estimate"],
-        "steps": steps(trip, st, fmt, now, direction, v, needs_setup, route) if "inputs" in st else [],
+        "steps": steps_html(trip, st, fmt, now, direction, v, needs_setup, route) if "inputs" in st else "",
         "now_ms": _ms(now),
         # Which trip, direction and sections the page shows: a selection survives a refresh only
         # while this stays the same (an edited route can reuse a row number for another place).

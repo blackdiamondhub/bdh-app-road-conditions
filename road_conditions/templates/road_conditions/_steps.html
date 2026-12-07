@@ -1,0 +1,1 @@
+{% for s in steps %}<template class="rc-step" data-at="{{ s.at }}">{% for p in s.parts %}<div data-part="{{ p.kind }}"{% if p.row != None %} data-row="{{ p.row }}"{% endif %}{% if p.cls %} data-cls="{{ p.cls }}"{% endif %}>{{ p.html }}</div>{% endfor %}{% if s.marks %}{{ s.marks|json_script }}{% endif %}</template>{% endfor %}
