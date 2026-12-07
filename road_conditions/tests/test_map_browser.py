@@ -224,7 +224,12 @@ var labels = Array.prototype.filter.call(host.querySelectorAll('.rc-mlab'), func
     return {text: l.textContent, out: r.left < hb.left - 1 || r.right > hb.right + 1 || r.top < hb.top - 1 || r.bottom > hb.bottom + 1, under: underCtl(r)}; });
 var underAll = Array.prototype.filter.call(host.querySelectorAll('.rc-mk i, .rc-mdot'), vis)
   .filter(function (e) { return underCtl(e.getBoundingClientRect()); }).map(function (e) { return e.closest('.rc-mk, .rc-town').className; });
-return {total: total, cams: cams, hidden: hidden, labels: labels, under: underAll, zoom: map.getZoom()};
+var ends = Array.prototype.map.call(host.querySelectorAll('.rc-mdot.rc-end'), function (e) {
+  var l = e.closest('.rc-town').querySelector('.rc-mlab'); return {name: l.textContent, dot: vis(e), label: vis(l)}; });
+var bd = host.querySelector('.rc-border');
+if (st.border) ends.push({name: 'Border', dot: !!bd && vis(bd.querySelector('i') || bd),
+  label: !!bd && !!bd.querySelector('.rc-mlab') && vis(bd.querySelector('.rc-mlab'))});
+return {total: total, cams: cams, hidden: hidden, labels: labels, under: underAll, ends: ends, zoom: map.getZoom()};
 """
 
     def map_check(self):
@@ -268,6 +273,14 @@ return {total: total, cams: cams, hidden: hidden, labels: labels, under: underAl
             self.assertEqual(len(ids), m["total"], f"{where}: a camera missing from the map {m['cams']}")
             for c in m["cams"]:
                 self.assertEqual(len(c["ids"].split()), c["count"], f"{where}: count doesn't match its cameras {c}")
+                # Anywhere on the road of a section it holds; two sections at most unless a phone has no room.
+                self.assertLessEqual(c["line"], 3, f"{where}: marker off the road of its sections {c}")
+                if w >= 768:
+                    self.assertLessEqual(len(c["rows"]), 2, f"{where}: one marker holds {len(c['rows'])} sections {c}")
+            # The route's two ends outrank camera markers.
+            self.assertEqual(len(m["ends"]), 2, f"{where}: ends {m['ends']}")
+            for e in m["ends"]:
+                self.assertTrue(e["dot"] and e["label"], f"{where}: route end not shown {e}")
             self.assert_map_clean(m, where, all_markers=True)
 
             # Tap the biggest group: the card names its section(s) and shows every camera; the selection stays.
@@ -276,6 +289,15 @@ return {total: total, cams: cams, hidden: hidden, labels: labels, under: underAl
             if d.execute_script("return window.rcMap.previewForm();") == "sheet":
                 self.until(lambda drv: self.css("#rc-sheet").is_displayed(), f"{where}: the sheet")
                 card = self.css("#rc-sheet .rc-pv")
+                # The whole map, with the tapped marker, stays above the sheet; the list scrolls inside the sheet.
+                b = d.execute_script("""var m = document.getElementById('rc-mapc').getBoundingClientRect(),
+                    s = document.getElementById('rc-sheet').getBoundingClientRect(),
+                    k = document.querySelector('.rc-camw[data-cams="' + arguments[0] + '"] i').getBoundingClientRect();
+                    return {mapTop: m.top, mapBottom: m.bottom, sheetTop: s.top, markBottom: k.bottom, markTop: k.top};""",
+                                     big["ids"])
+                self.assertGreaterEqual(b["mapTop"], 0, f"{where}: map scrolled off the top {b}")
+                self.assertLessEqual(b["mapBottom"], b["sheetTop"] + 1, f"{where}: the sheet covers the map {b}")
+                self.assertGreaterEqual(b["markTop"], 0, f"{where}: tapped marker off screen {b}")
             else:
                 card = self.pop(f"{where}: the card")
             head = card.find_element("css selector", ".rc-pv-h .rc-tt").text
@@ -290,6 +312,21 @@ return {total: total, cams: cams, hidden: hidden, labels: labels, under: underAl
             self.assertEqual(self.sel(), [None, None], f"{where}: the card changed the selection")
             card.find_element("css selector", ".rc-pv-x").click()
             self.until(lambda drv: not drv.execute_script("return window.rcMap.previewOpen();"), f"{where}: the card to close")
+
+            # A short pan: no camera goes into a marker off screen, and there's still a camera marker to tap.
+            d.execute_script("document.getElementById('rc-mapc').scrollIntoView({block: 'center'});"
+                             "window.rcMap.map.panBy([0, 115], {animate: false});"
+                             "return new Promise(function (r) { setTimeout(r, 120); });")
+            m = self.map_check()
+            ids = " ".join(c["ids"] for c in m["cams"]).split()
+            self.assertEqual(len(ids), m["total"], f"{where} panned: a camera missing {m['cams']}")
+            self.assertTrue([c for c in m["cams"] if c["inside"]], f"{where} panned: no camera marker on screen")
+            for c in m["cams"]:
+                self.assertLessEqual(c["line"], 3, f"{where} panned: marker off its road {c}")
+                if len(c["rows"]) > 1:
+                    self.assertTrue(c["inside"], f"{where} panned: cameras merged into a marker off screen {c}")
+            self.open_page()
+            self.map_ready()
 
             # The pass section, at its fit and zoomed in from there.
             row = d.execute_script("return String(JSON.parse(document.getElementById('rc-state').textContent).passes[0].row);")

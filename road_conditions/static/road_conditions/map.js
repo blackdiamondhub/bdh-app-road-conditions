@@ -21,7 +21,8 @@
     unknown: { color: '#8a9bb0', weight: 5, dash: '1 9', cap: 'round' }
   };
   var WORD = { open: 'Open', caution: 'Caution', closed: 'Closed', unknown: 'Unknown' };
-  var PRI = { closed: 0, caution: 1, border: 2, pass: 3, cam: 3.5, end: 4, town: 5 };
+  // The route's two ends outrank cameras (their dot and name); other town dots and names yield to cameras.
+  var PRI = { closed: 0, caution: 1, border: 2, pass: 3, end: 3.4, cam: 3.5, town: 5 };
   var OLD_MIN = 10;          // a picture older than this shows its age in amber
   var GROUP_PX = 44;         // cameras closer than this on screen share one marker
   var sheet = document.getElementById('rc-sheet');
@@ -299,7 +300,7 @@
       });
       g.m = m;
       groups.push(g);
-      decl.push({ m: m, pri: PRI.cam, at: at, line: s.line, g: g, idx: idx });
+      decl.push({ m: m, pri: PRI.cam, at: at, line: s.line, g: g, idx: idx, len: L.polyline(s.line).getLatLngs().reduce(function (t, ll, i, a) { return i ? t + a[i - 1].distanceTo(ll) : 0; }, 0) });
     });
     camLabel();
   }
@@ -383,7 +384,9 @@
     function inside(r) { return r.left >= box.left && r.right <= box.right && r.top >= box.top && r.bottom <= box.bottom; }
     function show(d, r) { d.m.getElement().style.visibility = ''; d.hidden = false; kept.push(r); }
     groups.forEach(function (g) { if (g.own) g.parts = [g.own]; });
-    var live = decl.filter(function (d) { return d.m.getElement() && map.hasLayer(d.m); }).sort(function (a, b) { return a.pri - b.pri; });
+    // Overview groups go shortest road first: a short section has the fewest free spots.
+    var live = decl.filter(function (d) { return d.m.getElement() && map.hasLayer(d.m); })
+      .sort(function (a, b) { return a.pri - b.pri || (a.len || 0) - (b.len || 0); });
     var route = live.filter(function (d) { return d.g; });
     live.forEach(function (d) {
       var e = d.m.getElement();
@@ -394,15 +397,27 @@
         // A camera next to a busier marker or a map button steps aside along its own road, never off it, and only
         // to a spot inside the map. With no such spot it stays at its own place, and hides only if it really overlaps.
         d.m.setLatLng(d.at);
+        // A section's overview group may sit anywhere on its own section's line; a camera in the section view
+        // moves at most about two marker widths.
         var home = r = ic.getBoundingClientRect();
-        if (over(r) || underCtl(r)) {
+        if (over(r) || underCtl(r) || (d.g && !inside(r))) {
           var base = map.latLngToContainerPoint(d.at), steps = [46, -46, 92, -92], found = false;
-          for (var i = 0; i < steps.length && !found; i++) {
-            var q = alongLine(d.line, base, steps[i]);
-            if (!q) continue;
-            d.m.setLatLng(map.containerPointToLatLng(q));
-            r = ic.getBoundingClientRect();
-            found = inside(r) && !over(r) && !underCtl(r);
+          if (d.g) {
+            var span = 0;
+            for (var j = 1; j < d.line.length; j++) span += map.latLngToContainerPoint(d.line[j]).distanceTo(map.latLngToContainerPoint(d.line[j - 1]));
+            steps = [];
+            for (var st = 12; st <= span; st += 12) steps.push(st, -st);
+          }
+          // Overview groups: a clear spot anywhere on the line first, then one that only touches its neighbours.
+          var pads = d.g ? [4, 0] : [4];
+          for (var pi = 0; pi < pads.length && !found; pi++) {
+            for (var i = 0; i < steps.length && !found; i++) {
+              var q = alongLine(d.line, base, steps[i]);
+              if (!q) continue;
+              d.m.setLatLng(map.containerPointToLatLng(q));
+              r = ic.getBoundingClientRect();
+              found = inside(r) && !over(r, pads[pi]) && !underCtl(r);
+            }
           }
           if (!found) { d.m.setLatLng(d.at); r = home; }
         }
@@ -412,12 +427,18 @@
         gone = over(r) || (d.pri > PRI.cam && underCtl(r));
       }
       if (gone) { e.style.visibility = 'hidden'; d.hidden = true; } else { kept.push(r); d.hidden = false; }
-      // Whole route, once every group has had its turn: a group with no free spot joins the nearest shown group
-      // (a neighbouring section first); no camera is ever hidden there.
+      d.on = !gone && inside(r);
+      // A route end's name (an end town's, or the border marker's at that end) is placed with its marker, before
+      // the cameras, so they give way to it too.
+      d.labDone = false;
+      if ((d.pri === PRI.end || d.pri === PRI.border) && !gone && lab) { placeLabel(d, lab); d.labDone = true; }
+      // Whole route, once every group has had its turn: a group with no free spot on its own line joins the nearest
+      // group that is on screen (a neighbouring section first); with none on screen it keeps its own marker.
+      // No camera is ever hidden there, and none goes into a marker the user can't see.
       if (d.g && d === route[route.length - 1]) {
         route.forEach(function (h) {
           if (!h.hidden) return;
-          var to = route.filter(function (o) { return !o.hidden; }).sort(function (a, b) {
+          var to = route.filter(function (o) { return o.on; }).sort(function (a, b) {
             return Math.abs(a.idx - h.idx) - Math.abs(b.idx - h.idx) || a.idx - b.idx; })[0];
           if (to) { to.g.parts.push(h.g.own); to.g.parts.sort(function (a, b) { return S.secs.indexOf(a.sec) - S.secs.indexOf(b.sec); }); }
           else show(h, h.m.getElement().querySelector('i').getBoundingClientRect());
@@ -426,15 +447,17 @@
       }
     });
     // Labels: a label that would run past the map edge moves to the marker's other side, or yields.
-    live.forEach(function (d) {
-      var lab = d.m.getElement().querySelector('.rc-mlab');
-      if (!lab || d.hidden) return;
+    function placeLabel(d, lab) {
       if (d.left == null) d.left = lab.classList.contains('rc-left');
       lab.classList.toggle('rc-left', d.left);
       var r = lab.getBoundingClientRect();
       if (!r.width) return;
       if (!inside(r)) { lab.classList.toggle('rc-left', !d.left); r = lab.getBoundingClientRect(); }
       if (!inside(r) || over(r) || underCtl(r)) lab.style.visibility = 'hidden'; else kept.push(r);
+    }
+    live.forEach(function (d) {
+      var lab = d.m.getElement().querySelector('.rc-mlab');
+      if (lab && !d.hidden && !d.labDone) placeLabel(d, lab);
     });
   }
   var dq = null;
@@ -557,7 +580,14 @@
       sheet.hidden = false;
       document.body.classList.add('rc-sheet-open');
       var mc = document.getElementById('rc-mapc');
-      if (mc && m) window.scrollTo(0, mc.getBoundingClientRect().top + window.scrollY - 72);   // the whole map stays above the sheet
+      if (mc && m) {
+        // The whole map stays above the sheet. scrollIntoView moves whichever element scrolls (the window in the hub,
+        // the body on the app's own port); the sheet then takes the room under the map.
+        mc.style.scrollMarginTop = '72px';
+        mc.scrollIntoView({ block: 'start', behavior: 'instant' });
+        mc.style.scrollMarginTop = '';
+        sheet.style.maxHeight = Math.max(200, Math.floor(window.innerHeight - mc.getBoundingClientRect().bottom - 8)) + 'px';
+      } else sheet.style.maxHeight = '';
       PREV = { m: m, sheet: true, sec: sec, cams: cams, opts: opts, back: m ? null : document.activeElement };
     } else {
       var pop = L.popup({ closeButton: false, closeOnClick: false, autoPan: true, autoPanPaddingTopLeft: [72, 72],
