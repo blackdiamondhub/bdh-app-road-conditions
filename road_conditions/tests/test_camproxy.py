@@ -221,6 +221,74 @@ class CacheTests(TestCase):
         self.assertEqual(len(list((camproxy.cache_dir()).glob("*.img"))), 2)
 
 
+class ImageCopiesTests(TestCase):
+    """Each camera request holds the image about once, however it is answered.
+
+    The memory gate (96 MB) died under overlapping camera downloads while each
+    one held the image two or three times: the chunk list and its join, plus the
+    cached file read before the download even started. The bound is on Python
+    allocations while serving, measured with tracemalloc.
+    """
+
+    SIZE = 1536 * 1024
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        p = mock.patch.dict("os.environ", {"BDH_DATA_DIR": self.tmp.name})
+        p.start()
+        self.addCleanup(p.stop)
+        self.cam = {"id": "drivebc:1", "provider": "drivebc", "image_url": GOOD,
+                    "image_time": "2026-12-05T20:35:00+00:00"}
+
+    def big(self, fill=b"\x00"):
+        head = jpeg(640, 480)
+        return head + fill * (self.SIZE - len(head))
+
+    def peak_of(self, fn):
+        import tracemalloc
+        tracemalloc.start()
+        try:
+            tracemalloc.reset_peak()
+            base = tracemalloc.get_traced_memory()[0]
+            got = fn()
+            peak = tracemalloc.get_traced_memory()[1] - base
+        finally:
+            tracemalloc.stop()
+        return got, peak
+
+    def test_a_download_holds_the_image_once(self):
+        img = self.big()
+        (body, _), peak = self.peak_of(lambda: camproxy.download(GOOD, resolve=PUBLIC, opener=opener(FakeResp(img))))
+        self.assertEqual(body, img)
+        self.assertLess(peak, 1.5 * self.SIZE, f"download peaked at {peak / self.SIZE:.2f}x the image")
+
+    def test_a_refresh_does_not_hold_the_cached_image_too(self):
+        camproxy.image(self.cam, CAPTURED, resolve=PUBLIC, opener=opener(FakeResp(self.big())))
+        later = CAPTURED + camproxy.REFRESH_AFTER + timedelta(seconds=1)
+        new = self.big(b"\x01")
+        got, peak = self.peak_of(lambda: camproxy.image(self.cam, later, resolve=PUBLIC, opener=opener(FakeResp(new))))
+        self.assertEqual(got[0], new)
+        self.assertLess(peak, 1.5 * self.SIZE, f"refresh peaked at {peak / self.SIZE:.2f}x the image")
+
+    def test_a_failed_refresh_reads_the_cached_image_once(self):
+        img = self.big()
+        camproxy.image(self.cam, CAPTURED, resolve=PUBLIC, opener=opener(FakeResp(img)))
+        later = CAPTURED + camproxy.REFRESH_AFTER + timedelta(seconds=1)
+        got, peak = self.peak_of(lambda: camproxy.image(
+            self.cam, later, resolve=PUBLIC, opener=opener(FakeResp(b"", status=503))))
+        self.assertEqual(got[0], img)
+        self.assertLess(peak, 1.5 * self.SIZE)
+
+    def test_a_cached_file_that_vanished_is_downloaded_again(self):
+        camproxy.image(self.cam, CAPTURED, resolve=PUBLIC, opener=opener(FakeResp(jpeg(10, 10))))
+        for f in camproxy.cache_dir().glob("*.img"):
+            f.unlink()
+        fresh = jpeg(20, 20)
+        got = camproxy.image(self.cam, CAPTURED + timedelta(seconds=5), resolve=PUBLIC, opener=opener(FakeResp(fresh)))
+        self.assertEqual(got[0], fresh)
+
+
 class StrictHeaderTests(TestCase):
     """Dimension headers must be complete and self-consistent; a truncated one is not "size unknown"."""
 

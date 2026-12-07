@@ -24,7 +24,7 @@ from django.db import close_old_connections
 from . import state, store
 from .models import ProviderCheck
 from .providers import FEEDS, FetchContext, Http, ProviderError
-from .providers.base import backoff
+from .providers.base import backoff, parse_turn
 
 log = logging.getLogger(__name__)
 
@@ -225,7 +225,15 @@ def _run(key):
 
 
 def run_feed(key, http, now=None):
-    """Read one feed and store it. Returns True when a snapshot was stored."""
+    """Read one feed and store it. Returns True when a snapshot was stored.
+
+    The read runs in a parse turn: downloads overlap, but only one feed at a time holds its
+    downloaded body, parsed records and packed snapshot (see ``providers.base.parse_turn``)."""
+    with parse_turn():
+        return _read_and_store(key, http, now)
+
+
+def _read_and_store(key, http, now):
     f = FEEDS[key]
     rev, bbox = store.corridor()                  # one committed row: revision and bbox together
     started = now or datetime.now(timezone.utc)

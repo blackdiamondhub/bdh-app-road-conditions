@@ -314,19 +314,35 @@ def _snapshot(key):
         hit = _snap_cache.get(key)
     if hit and hit[0] == row[0] and hit[1] == row[1]:
         return hit
-    full = FeedSnapshot.objects.filter(key=key).values_list("checked_at", "corridor_rev", "payload").first()
-    if full is None:
-        return None
-    try:
-        data = _unpack(full[2])
-    except (ValueError, zlib.error):
-        log.error("snapshot %s unreadable", key)
-        return None
-    with _snap_lock:
-        cur = _snap_cache.get(key)
-        if not cur or (cur[1], cur[0]) <= (full[1], full[0]):
-            _snap_cache[key] = (full[0], full[1], data)
-    return full[0], full[1], data
+    # One unpack per feed at a time: after a restart every request misses at
+    # once, and each unpack of the events feed costs about 8 MB of heap.
+    with _load_lock(key):
+        with _snap_lock:
+            hit = _snap_cache.get(key)
+        if hit and (hit[1], hit[0]) >= (row[1], row[0]):
+            return hit
+        full = FeedSnapshot.objects.filter(key=key).values_list("checked_at", "corridor_rev", "payload").first()
+        if full is None:
+            return None
+        try:
+            data = _unpack(full[2])
+        except (ValueError, zlib.error):
+            log.error("snapshot %s unreadable", key)
+            return None
+        with _snap_lock:
+            cur = _snap_cache.get(key)
+            if not cur or (cur[1], cur[0]) <= (full[1], full[0]):
+                _snap_cache[key] = (full[0], full[1], data)
+        return full[0], full[1], data
+
+
+_load_guard = threading.Lock()
+_load_locks: dict = {}
+
+
+def _load_lock(key):
+    with _load_guard:
+        return _load_locks.setdefault(key, threading.Lock())
 
 
 _secret_cache = {"at": 0.0, "value": None}
@@ -385,7 +401,8 @@ def load_feeds():
 
 # ── the pipeline ──
 
-_match_cache: dict = {}
+_match_cache: dict = {}     # trip pk → (key, matched): the latest version only
+_match_lock = threading.Lock()
 
 
 def _version(meta):
@@ -393,15 +410,26 @@ def _version(meta):
 
 
 def matched(trip, data, meta):
-    key = (trip.pk, trip.revision, _version(meta))
-    hit = _match_cache.get(key)
-    if hit is None:
+    """The trip's matched sections for these feeds, computed once per feed version.
+
+    The cache holds one entry per trip, the latest version: feeds finish at
+    different times, so every poll round makes several versions and none is
+    asked for again once a newer one exists. Keeping old ones (up to 17 before)
+    held that many copies of the matched records. A miss is computed under one
+    lock, so requests arriving together don't each build the same match.
+    """
+    key = (trip.revision, _version(meta))
+    got = _match_cache.get(trip.pk)
+    if got is not None and got[0] == key:
+        return got[1]
+    with _match_lock:
+        got = _match_cache.get(trip.pk)
+        if got is not None and got[0] == key:
+            return got[1]
         secs = trip.sections
         roads = {k for s in secs for sp in s["spans"] for k in sp[2]}
         hit = match.match_trip(roads, secs, line_of(trip), data)
-        if len(_match_cache) > 16:
-            _match_cache.clear()
-        _match_cache[key] = hit
+        _match_cache[trip.pk] = (key, hit)
     return hit
 
 

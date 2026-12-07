@@ -6,16 +6,23 @@ poller for a refresh in the background.
 """
 from __future__ import annotations
 
+import threading
 from datetime import datetime, timezone
 
+from django.core.handlers.asgi import ASGIRequest
 from django.http import Http404, HttpResponse
-from django.shortcuts import render
+from django.template.loader import render_to_string
 from django.views.decorators.http import require_GET
 
 from . import camproxy, present, store, worker
 from .providers.base import CAM_ID
 
 NIGHT_FROM, NIGHT_TO = 18, 6
+# Pages rendered at once. A render (state, estimate, map and its timed steps, template) peaks at
+# about 2 MB of Python objects; 16 at once measured +33 MB, a third of the 96 MB limit. Others wait
+# their turn (a render takes well under a second) instead of adding up.
+RENDERS = 4
+_render_gate = threading.BoundedSemaphore(RENDERS)
 
 
 def _now():
@@ -60,15 +67,45 @@ def _context(request):
     raise store.TripGone()
 
 
+class SentResponse(HttpResponse):
+    """A response that lets go of its body once the ASGI server has sent it.
+
+    Django's ASGI handler leaves each finished request in a reference cycle (the cancelled
+    disconnect listener's ``RequestAborted`` traceback holds the ``handle`` frame, which holds
+    the response) until the cyclic GC next runs, which a quiet process may not do for a long
+    time. With large camera stills that measured 30+ dead responses held at once. The handler
+    closes the response after the last byte, so ``close()`` drops the body there. The sync test
+    client also closes before a test reads ``content``, so only ASGI requests opt in.
+    """
+
+    release_on_close = False
+
+    def close(self):
+        super().close()
+        if self.release_on_close:
+            self._container = []
+
+
+def _sent(request, body, **kwargs):
+    resp = SentResponse(body, **kwargs)
+    resp.release_on_close = isinstance(request, ASGIRequest)
+    return resp
+
+
+def _page(request, template):
+    with _render_gate:
+        return _sent(request, render_to_string(template, _context(request), request))
+
+
 @require_GET
 def index(request):
-    return render(request, "road_conditions/page.html", _context(request))
+    return _page(request, "road_conditions/page.html")
 
 
 @require_GET
 def fragment(request):
     """The page body only; ``road.js`` swaps it in every 60 s (10 s on a cold start)."""
-    resp = render(request, "road_conditions/_body.html", _context(request))
+    resp = _page(request, "road_conditions/_body.html")
     resp["Cache-Control"] = "no-store"
     return resp
 
@@ -86,7 +123,7 @@ def camera(request, cam_id):
     if got is None:
         raise Http404("No image")
     body, ctype, when = got
-    resp = HttpResponse(body, content_type="image/png" if ctype == "image/png" else "image/jpeg")
+    resp = _sent(request, body, content_type="image/png" if ctype == "image/png" else "image/jpeg")
     resp["X-Image-Time"] = when.isoformat() if when else "unknown"
     resp["X-Content-Type-Options"] = "nosniff"
     resp["Cache-Control"] = "max-age=60"
