@@ -10,3 +10,5 @@ jobs:
     uses: blackdiamondhub/bdh-sdk/.github/workflows/app-ci.yml@v0
     with:
       app_id: road_conditions
+      # temporary pin until BlackDiamondHub#549 is fixed; remove then
+      hub_ref: 1b9d18fb9ece597f98b2ea3e67ae1ea883272caf
