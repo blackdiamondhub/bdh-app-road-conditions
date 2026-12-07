@@ -259,6 +259,9 @@ body.theme-night .rc-list { --hub-scroll-hint-bg: #07080c; }
   box-shadow: 0 14px 36px rgba(0,0,0,.6); padding: 0; }
 .rc-mapc .rc-pop .leaflet-popup-content { margin: 0; width: auto !important; font: 16px Arial, sans-serif; line-height: 1.3; }
 .rc-mapc .rc-pop .leaflet-popup-tip { background: rgba(16,20,28,.95); border: 1px solid #444; box-shadow: none; }
+/* A whole-route group's card sits beside its marker (map.js sideCard), with no tip. */
+.rc-mapc .rc-pop.rc-pop-side { margin-bottom: 0; }
+.rc-mapc .rc-pop.rc-pop-side .leaflet-popup-tip-container { display: none; }
 .rc-pv { width: 380px; padding: 12px 14px 14px; box-sizing: border-box; }
 .rc-pv.rc-many { width: 404px; }
 .rc-pv-h { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 10px; }

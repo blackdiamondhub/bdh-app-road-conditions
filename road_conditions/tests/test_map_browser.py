@@ -288,6 +288,46 @@ return {total: total, cams: cams, hidden: hidden, labels: labels, under: underAl
             self.assertEqual([c for c in m["cams"] if not c["inside"]], [], f"{where}: camera cut at the map edge")
             self.assertEqual([c for c in m["hidden"] if c["under"]], [], f"{where}: camera hidden under a map button")
 
+    CARD_CLEAR = r"""
+var map = window.rcMap.map, ids = arguments[0], rows = arguments[1], mb = map.getContainer().getBoundingClientRect();
+var occ = [], cards = Array.prototype.filter.call(map.getContainer().querySelectorAll('.leaflet-popup.rc-pop'),
+  function (p) { return p.style.opacity !== '0'; });
+if (cards.length) occ.push({q: 'card', r: cards[cards.length - 1].querySelector('.leaflet-popup-content-wrapper').getBoundingClientRect()});
+['.rc-legend', '.leaflet-control-zoom', '.rc-mbtn', '.leaflet-control-attribution'].forEach(function (q) {
+  var e = map.getContainer().querySelector(q), r = e && e.getBoundingClientRect();
+  if (r && r.width && r.height) occ.push({q: q, r: r});
+});
+function free(x, y) {
+  if (x < mb.left || x > mb.right || y < mb.top || y > mb.bottom) return false;
+  return !occ.some(function (o) { return x >= o.r.left && x <= o.r.right && y >= o.r.top && y <= o.r.bottom; });
+}
+var k = document.querySelector('.rc-camw[data-cams="' + ids + '"] i').getBoundingClientRect();
+var mark = free(k.left + 1, k.top + 1) && free(k.right - 1, k.top + 1) && free(k.left + 1, k.bottom - 1) && free(k.right - 1, k.bottom - 1);
+var secs = JSON.parse(document.getElementById('rc-state').textContent).secs, lines = {};
+rows.forEach(function (rw) {
+  var s = secs.filter(function (s) { return String(s.row) === rw; })[0], n = 0, ok = 0;
+  for (var i = 1; i < s.line.length; i++) {
+    var a = map.latLngToContainerPoint(s.line[i - 1]), b = map.latLngToContainerPoint(s.line[i]);
+    var steps = Math.max(1, Math.ceil(a.distanceTo(b) / 4));
+    for (var j = 0; j < steps; j++) {
+      var x = a.x + (b.x - a.x) * j / steps, y = a.y + (b.y - a.y) * j / steps;
+      n++; if (free(mb.left + x, mb.top + y)) ok++;
+    }
+  }
+  lines[rw] = n ? ok / n : 0;
+});
+return {mark: mark, lines: lines, occ: occ.map(function (o) { return o.q; })};
+"""
+
+    def assert_card_clear(self, ids, rows, where):
+        """With a group's card open, its marker and most of each of its lit lines are in view, clear of the card,
+        the legend and the map buttons."""
+        r = self.driver.execute_script(self.CARD_CLEAR, ids, rows)
+        self.assertIn("card", r["occ"], f"{where}: no card open")
+        self.assertTrue(r["mark"], f"{where}: tapped marker under the card, legend or a button {r}")
+        for rw, f in r["lines"].items():
+            self.assertGreaterEqual(f, 0.6, f"{where}: lit section {rw} mostly hidden ({f:.0%} in view) {r}")
+
     def test_cameras_on_the_whole_route_and_a_section_at_every_size(self):
         # Whole route: one group per section on its own road, counts adding up to every camera, nothing
         # cut at the map edge or under a button; a tap opens that section's card and selects nothing.
@@ -321,6 +361,17 @@ return {total: total, cams: cams, hidden: hidden, labels: labels, under: underAl
             # On the whole-route fit there's nothing to go back to.
             self.assertFalse(self.whole_btn(), f"{where}: Whole route shown on the whole route")
             v0 = self.view()
+
+            # Wall and desktop: every group's card opens clear of its marker and lit lines, and the map shifts
+            # so those stay clear of the card, the legend and the buttons.
+            if w >= 1440:
+                for c in m["cams"]:
+                    d.find_element("css selector", f'.rc-camw[data-cams="{c["ids"]}"]').click()
+                    self.pop(f"{where}: the card for {c['rows']}")
+                    self.assert_card_clear(c["ids"], c["rows"], f"{where} group {c['rows']}")
+                    if len(c["rows"]) == 1 and c["count"] > 1:
+                        self.shot(f"groupone-{w}-{c['rows'][0]}")
+                    self.whole_route_back(v0, f"{where} group {c['rows']}")
 
             # Tap the biggest group: the card names its section(s) and shows every camera; the selection stays.
             big = max(m["cams"], key=lambda c: c["count"])

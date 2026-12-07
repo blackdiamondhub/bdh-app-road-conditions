@@ -409,6 +409,7 @@
     return out;
   }
   function declutter() {
+    if (PREV) return;   // nothing moves or regroups under an open card; closing it lays the map out again
     var kept = [], ctl = controls(), box = host.getBoundingClientRect();
     function over(r, pad) { pad = pad == null ? 4 : pad; return kept.some(function (k) { return hit(r, k, pad); }); }
     function underCtl(r) { return ctl.some(function (k) { return hit(r, k, 0); }); }
@@ -630,16 +631,63 @@
       } else sheet.style.maxHeight = '';
       PREV = { m: m, sheet: true, sec: sec, cams: cams, opts: opts, back: m ? null : document.activeElement };
     } else {
-      var pop = L.popup({ closeButton: false, closeOnClick: false, autoPan: true, autoPanPaddingTopLeft: [72, 72],
-        autoPanPaddingBottomRight: [24, 60], maxWidth: 440, minWidth: 0, className: 'rc-pop', offset: [0, -20] })
+      var rows = opts && opts.parts ? opts.parts.map(function (p) { return String(p.sec.row); }) : null;
+      var pop = L.popup({ closeButton: false, closeOnClick: false, autoPan: !rows, autoPanPaddingTopLeft: [72, 72],
+        autoPanPaddingBottomRight: [24, 60], maxWidth: 440, minWidth: 0, className: rows ? 'rc-pop rc-pop-side' : 'rc-pop',
+        offset: [0, -20] })
         .setLatLng(m.getLatLng()).setContent(node).openOn(map);
       L.DomEvent.disableClickPropagation(pop.getElement());
       L.DomEvent.disableScrollPropagation(pop.getElement());
       PREV = { m: m, pop: pop, sec: sec, cams: cams, opts: opts };
+      if (rows) { style(); sideCard(pop, m, rows); }
     }
     style();
   }
-  function closePreview() {
+  // A whole-route group's card opens beside its marker, level with it or reaching up or down, on whichever side
+  // leaves the most of the lines it lights in view. The map then shifts (no zoom) so the marker and card, and as much
+  // of those lines as fits, are clear of the map buttons, the legend and the attribution bar.
+  function sideCard(pop, m, rows) {
+    var wr = pop.getElement().querySelector('.leaflet-popup-content-wrapper'), grid = wr.querySelector('.rc-pv-grid');
+    var hb = host.getBoundingClientRect(), H = hb.height, W = hb.width, top = 8, bot = H - 8, occ = [], pts = [], lb = null;
+    function rel(r) { return { l: r.left - hb.left, t: r.top - hb.top, r: r.right - hb.left, b: r.bottom - hb.top }; }
+    function join(a, b) { return { l: Math.min(a.l, b.l), t: Math.min(a.t, b.t), r: Math.max(a.r, b.r), b: Math.max(a.b, b.b) }; }
+    function inR(p, r) { return p.x >= r.l && p.x <= r.r && p.y >= r.t && p.y <= r.b; }
+    var lg = host.querySelector('.rc-legend'), oc = controls();
+    if (lg && lg.offsetWidth) oc.push(lg.getBoundingClientRect());
+    oc.forEach(function (r) { r = rel(r); occ.push(r); if (r.t < H / 2) top = Math.max(top, r.b + 8); else bot = Math.min(bot, r.t - 8); });
+    // A card taller than the free height scrolls its pictures inside, like the phone sheet.
+    if (grid && wr.offsetHeight > bot - top) grid.style.maxHeight = Math.max(160, grid.offsetHeight - (wr.offsetHeight - (bot - top))) + 'px';
+    var w = wr.offsetWidth, h = wr.offsetHeight;
+    S.secs.forEach(function (s) {   // the lit lines, every few pixels
+      if (rows.indexOf(String(s.row)) < 0) return;
+      for (var i = 1; i < s.line.length; i++) {
+        var a = map.latLngToContainerPoint(s.line[i - 1]), b = map.latLngToContainerPoint(s.line[i]), n = Math.max(1, Math.ceil(a.distanceTo(b) / 8));
+        for (var j = 0; j <= n; j++) pts.push(L.point(a.x + (b.x - a.x) * j / n, a.y + (b.y - a.y) * j / n));
+      }
+    });
+    pts.forEach(function (p) { lb = lb ? join(lb, { l: p.x, t: p.y, r: p.x, b: p.y }) : { l: p.x, t: p.y, r: p.x, b: p.y }; });
+    // The shift that keeps the marker and card inside [a0, a1], as close as it can get to fitting the lines too.
+    function shift(a0, a1, k0, k1, w0, w1) {
+      var lo = a0 - k0, hi = a1 - k1, need = w1 - w0 <= a1 - a0 ? (w0 < a0 ? a0 - w0 : w1 > a1 ? a1 - w1 : 0) : (a0 + a1 - w0 - w1) / 2;
+      return lo > hi ? lo : Math.max(lo, Math.min(hi, need));
+    }
+    var mp = map.latLngToContainerPoint(m.getLatLng()), ic = rel(m.getElement().querySelector('i').getBoundingClientRect()), best = null;
+    [1, -1].forEach(function (sd) {
+      [h / 2, h - 24, 24].forEach(function (oy) {   // level with the marker, reaching down, reaching up
+        var c = { l: mp.x + (sd > 0 ? 30 : -30 - w), t: mp.y + oy - h }; c.r = c.l + w; c.b = c.t + h;
+        var K = join(c, ic), A = lb ? join(K, lb) : K;
+        var dx = shift(8, W - 8, K.l, K.r, A.l, A.r), dy = shift(top, bot, K.t, K.b, A.t, A.b), hid = 0;
+        pts.forEach(function (p) {
+          var q = L.point(p.x + dx, p.y + dy);
+          if (q.x < 0 || q.x > W || q.y < 0 || q.y > H || inR(p, c) || occ.some(function (r) { return inR(q, r); })) hid++;
+        });
+        if (!best || hid < best.hid) best = { hid: hid, x: sd * (30 + w / 2), y: oy, dx: dx, dy: dy };
+      });
+    });
+    pop.options.offset = L.point(best.x, best.y);
+    pop.update();
+    if (Math.abs(best.dx) >= 1 || Math.abs(best.dy) >= 1) map.panBy([-Math.round(best.dx), -Math.round(best.dy)], { animate: false });
+  }  function closePreview() {
     if (!PREV) return;
     var p = PREV;
     PREV = null;
@@ -649,6 +697,7 @@
     else { sheet.hidden = true; sheet.textContent = ''; document.body.classList.remove('rc-sheet-open'); }
     document.body.classList.remove('rc-preview-open');
     style();
+    later();
   }
   function onPreviewTap(e) {
     var b = e.target.closest('[data-pv]');
