@@ -12,7 +12,7 @@ import re
 from datetime import timedelta
 from unittest import mock
 
-from road_conditions import present, store
+from road_conditions import present, state, store
 
 from . import helpers as H
 from . import variants as V
@@ -154,7 +154,7 @@ class ClosureSurvivesUnrelatedLapsesTests(_Steps):
         data, meta, _ = V.build("closed")
         _event(data).update(intervals=[[(NOW - timedelta(hours=1)).isoformat(), None]], alt_intervals=[])
         for s in data["drivebc.stations"]["records"]:
-            s["reported_at"] = (NOW - timedelta(minutes=50)).isoformat()
+            s["reported_at"] = (NOW - state.DRIVEBC_STATION_STALE + timedelta(minutes=10)).isoformat()
         html = self.render(data, meta)
         first = self.first(html)
         self.assertEqual(first["banner"], "closed")
@@ -353,8 +353,7 @@ class BoundaryTests(_Steps):
         # (a moment later) is never applied on a page whose refresh is failing.
         from road_conditions import state
 
-        for limit in (state.EVENTS_STALE, state.STATION_STALE, state.PASS_STALE, state.BORDER_STALE,
-                      state.HEF_STALE):
+        for limit in (state.EVENTS_STALE, state.FEED_LIVE, *state.REPORT_STALE.values()):
             end = state.lapse(NOW, limit)
             self.assertTrue(state.fresh(NOW, end - state.TICK, limit))
             self.assertFalse(state.fresh(NOW, end, limit))

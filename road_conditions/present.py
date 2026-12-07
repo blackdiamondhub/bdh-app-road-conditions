@@ -15,7 +15,6 @@ from . import text as T
 from .match import chord_bearing, pick_cameras
 from .providers import REGIONS
 from .providers.base import CAM_ID, parse_iso
-from .state import HEF_STALE, STATION_STALE, fresh, station_ok
 
 CHIP = {"open": ("open", "Open"), "caution": ("caution", "Caution"), "closed": ("closed", "Closed"),
         "nodata": ("nodata", "No data"), "stale": ("unknown", "Stale"), "unknown": ("unknown", "Unknown"),
@@ -84,7 +83,7 @@ def _facts(sec, m, row, fmt, now):
         return {"kind": "station", "air": fmt.temp(st.get("air_c")) if st.get("air_c") is not None else None,
                 "road": fmt.temp(st.get("road_c")) if st.get("road_c") is not None else None,
                 "name": st["name"], "surface": (st.get("surface") or "").strip().rstrip(".").capitalize(),
-                "stale": not station_ok(st, now),
+                "stale": not row.get("station_ok"),
                 "time": fmt.time(st.get("reported_at"))}
     if m.get("surfaces"):
         return {"kind": "surface", "surface": m["surfaces"][0]["text"]}
@@ -179,11 +178,10 @@ def rows(trip, st, fmt, now, direction, est=None, cams_of=None):
     return out
 
 
-def _hef_lines(forecasts, now):
+def _hef_lines(forecasts):
+    """The first current forecast's periods (``forecasts``: the row's ``forecasts_current``)."""
     out = []
     for h in forecasts:
-        if not fresh(h.get("issued_at"), now, HEF_STALE):
-            continue
         for f in (h.get("forecasts") or [])[:2]:
             out.append({"label": f["label"], "text": f["summary"]})
         break
@@ -214,7 +212,7 @@ def _pass_view(sec, r, m, fmt, now, direction):
                     road=fmt.temp(reading.get("road_c")) if reading.get("road_c") is not None else None,
                     surface=(reading.get("surface") or "").strip().rstrip(".").capitalize(),
                     source="DriveBC")
-    card["forecast"] = _hef_lines(m.get("forecasts") or [], now)
+    card["forecast"] = _hef_lines(r.get("forecasts_current") or [])
     # The collapsed row's summary: name, elevation, the road reading, and the restriction your way.
     if card["kind"] and card["fresh"]:
         bits = [p["name"] + (f" {card['elev']}" if card.get("elev") else "")]

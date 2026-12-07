@@ -108,12 +108,13 @@ def _pass_refresh(data, meta, t, scope):
 
 
 def _wsdot_pass(test):
-    """A WSDOT closure of Snoqualmie Pass eastbound on the Pullman trip, its report 85 min old, so
-    it lapses at +5 min while the WSDOT alerts feed (+30 min) and everything else stay current."""
+    """A WSDOT closure of Snoqualmie Pass eastbound on the Pullman trip, its report 5 min short of the
+    report-age limit, so it lapses at +5 min while the WSDOT alerts feed (+30 min) and everything else
+    stay current."""
     trip = _pullman_trip()
     data, meta, _ = V.build("open")
     rep = next(x for x in data["wsdot.passes"]["records"] if SNOQUALMIE in x["name"])
-    at = NOW - timedelta(minutes=85)
+    at = NOW - state.PASS_STALE + timedelta(minutes=5)
     rep.update(reported_at=at.isoformat(),
                restrictions=[{"direction": "Eastbound", "text": "Pass closed due to collision.", "level": "closed"},
                              {"direction": "Westbound", "text": NO_RESTRICTIONS, "level": "none"}])
@@ -122,9 +123,27 @@ def _wsdot_pass(test):
             "unrelated": "wsdot.weather", "refresh": _pass_refresh, "whole_feed": False}
 
 
+def _wsdot_pass_feed(test):
+    """The same pass closure with a fresh report (10 min old), but the passes feed last read 25 min
+    ago: the feed's liveness lapses at +5 min, and with it the report's word."""
+    sc = _wsdot_pass(test)
+    rep = next(x for x in sc["data"]["wsdot.passes"]["records"] if SNOQUALMIE in x["name"])
+    rep.update(reported_at=(NOW - timedelta(minutes=10)).isoformat())
+    read = NOW - timedelta(minutes=25)
+    sc["meta"]["wsdot.passes"]["checked_at"] = read
+    sc["lapse"] = state.lapse(read, state.feed_live_limit("wsdot.passes"))
+
+    def refresh(data, meta, t, scope):
+        _pass_refresh(data, meta, t, scope)
+        meta["wsdot.passes"]["checked_at"] = t
+        return True
+    sc["refresh"] = refresh
+    return sc
+
+
 # feed → (closure source, scenario)
 SCENARIOS = {"drivebc.events": ("events", _drivebc_events), "wsdot.alerts": ("events", _wsdot_alerts),
-             "wsdot.passes": ("wsdot_pass", _wsdot_pass)}
+             "wsdot.passes": ("wsdot_pass", _wsdot_pass), "wsdot.passes feed": ("wsdot_pass", _wsdot_pass_feed)}
 
 
 class ClosureSourceTableTests(_Steps):

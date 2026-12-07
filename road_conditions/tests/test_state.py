@@ -78,11 +78,11 @@ class StateRuleTests(unittest.TestCase):
     def test_stale_station_never_drives_caution(self):
         data, meta, _ = V.build("caution")
         s = next(x for x in data["drivebc.stations"]["records"] if x["name"] == "Coquihalla Summit")
-        s["reported_at"] = (NOW - timedelta(minutes=61)).isoformat()
+        s["reported_at"] = (NOW - state.DRIVEBC_STATION_STALE - timedelta(minutes=1)).isoformat()
         st = run(H.sumas, data, meta)
         self.assertEqual(st["state"], "unknown")
         self.assertEqual(st["word"], "Not updating")
-        self.assertIn("Coquihalla Summit conditions haven’t updated since 12:39 PM", st["reason"])
+        self.assertIn("Coquihalla Summit conditions haven’t updated since ", st["reason"])
 
     def test_stale_events_are_never_open(self):
         for minutes, expected in ((30, "open"), (31, "unknown")):
@@ -159,7 +159,7 @@ class StateRuleTests(unittest.TestCase):
     def test_stale_pass_report_is_unknown(self):
         data, meta, _ = V.build("pass_chains")
         p = next(x for x in data["wsdot.passes"]["records"] if "Snoqualmie" in x["name"])
-        p["reported_at"] = (NOW - timedelta(minutes=91)).isoformat()
+        p["reported_at"] = (NOW - state.PASS_STALE - timedelta(minutes=1)).isoformat()
         st = run(H.pullman, data, meta, "fwd", WA)
         self.assertEqual(st["state"], "unknown")
 
@@ -195,20 +195,21 @@ class FreshnessTests(unittest.TestCase):
                             for x in data[key]["records"] if x["id"] == st["id"])
         self.fail("no station matched to a non-pass section")
 
-    def test_section_station_limit_is_60_minutes(self):
-        for minutes, expected in ((60, "open"), (61, "unknown")):
+    def test_section_station_limit_is_its_report_limit(self):
+        limit = state.DRIVEBC_STATION_STALE
+        for age, expected in ((limit, "open"), (limit + timedelta(minutes=1), "unknown")):
             data, meta, _ = V.build("open")
-            self._matched_station(data)["reported_at"] = (NOW - timedelta(minutes=minutes)).isoformat()
+            self._matched_station(data)["reported_at"] = (NOW - age).isoformat()
             st = run(H.sumas, data, meta)
-            self.assertEqual(st["state"], expected, minutes)
+            self.assertEqual(st["state"], expected, age)
         self.assertEqual(st["word"], "Not updating")
         self.assertIn("weather station hasn’t updated since", st["reason"])
 
-    def test_two_hour_old_section_stations_are_never_open(self):
+    def test_section_stations_past_their_limit_are_never_open(self):
         data, meta, _ = V.build("open")
         for key in ("drivebc.stations", "wsdot.weather"):
             for s in data[key]["records"]:
-                s["reported_at"] = (NOW - timedelta(hours=2)).isoformat()
+                s["reported_at"] = (NOW - state.REPORT_STALE[key] - timedelta(minutes=1)).isoformat()
         for trip_fn, fmt in ((H.sumas, BC), (H.pullman, WA)):
             for d in ("fwd", "rev"):
                 self.assertEqual(run(trip_fn, data, meta, d, fmt)["state"], "unknown", (trip_fn.__name__, d))
@@ -343,13 +344,13 @@ class BorderTests(unittest.TestCase):
         self.assertEqual(us["last_minutes"], 0)
         self.assertEqual(st["state"], "open")  # the border never changes the road state
 
-    def test_border_limit_is_60_minutes(self):
+    def test_border_limit_is_its_report_limit(self):
         data, meta, _ = V.build("open")
         r = next(x for x in data["border.cbp"]["records"] if x["crossing"] == "sumas")
-        for minutes, fresh in ((60, True), (61, False)):
-            r["reported_at"] = (NOW - timedelta(minutes=minutes)).isoformat()
+        for age, fresh in ((state.CBP_STALE, True), (state.CBP_STALE + timedelta(minutes=1), False)):
+            r["reported_at"] = (NOW - age).isoformat()
             us = next(w for w in run(H.sumas, data, meta)["border"]["waits"] if w["into"] == "US")
-            self.assertEqual(us["fresh"], fresh, minutes)
+            self.assertEqual(us["fresh"], fresh, age)
 
 
 class TextTests(unittest.TestCase):
