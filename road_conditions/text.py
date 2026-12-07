@@ -182,8 +182,11 @@ def place_phrase(rng, sec, direction, fmt, line_event):
     return f"{fmt.dist(d_end)} before {b}" if d_end < d_start else f"{fmt.dist(d_start)} past {a}"
 
 
-def event_text(ev, sec, direction, fmt, now):
-    """The one-line headline for an event row, built from structured fields only."""
+def event_text(ev, sec, direction, fmt, now, next_update=True):
+    """The one-line headline for an event row, built from structured fields only.
+
+    ``next_update=False`` leaves out the agency's "Next update" time: that is row housekeeping,
+    never banner wording (rule 50)."""
     rng = ev["range"]
     line_event = rng[1] - rng[0] >= 1000
     place = place_phrase(rng, sec, direction, fmt, line_event)
@@ -196,7 +199,7 @@ def event_text(ev, sec, direction, fmt, now):
     else:
         text = f"{cause} {place}"
     nxt = parse_iso(ev.get("next_update")) if ev.get("next_update") else None
-    if nxt and nxt > now:
+    if next_update and nxt and nxt > now:
         text += f". Next update {fmt.day_time(nxt, now)}"
     return text
 

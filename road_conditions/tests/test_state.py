@@ -28,19 +28,20 @@ def variant(name, trip_fn=H.sumas, direction="fwd", fmt=BC, **kw):
 class RecordedTests(unittest.TestCase):
     def test_recorded_sumas_is_open_with_the_slippery_note(self):
         st = variant("open")
-        self.assertEqual((st["state"], st["word"]), ("open", "Open"))
-        self.assertRegex(st["reason"], r"^Open\. Slippery sections on the Coquihalla near (Kamloops|Merritt)\.$")
+        self.assertEqual((st["state"], st["word"]), ("open", "Open all the way"))
+        # Rule 50: the sub-line never repeats the headline.
+        self.assertRegex(st["reason"], r"^Watch for: slippery sections on the Coquihalla near (Kamloops|Merritt)\.$")
         self.assertEqual([r["state"] for r in st["rows"]], ["open"] * 6)
 
     def test_rows_follow_the_direction(self):
         fwd, rev = variant("open"), variant("open", direction="rev")
         self.assertEqual([r["idx"] for r in fwd["rows"]], [0, 1, 2, 3, 4, 5])
         self.assertEqual([r["idx"] for r in rev["rows"]], [5, 4, 3, 2, 1, 0])
-        self.assertRegex(rev["reason"], r"^Open\. Line painting on Hwy 1 near \w+\.$")
+        self.assertRegex(rev["reason"], r"^Watch for: line painting on Hwy 1 near \w+\.$")
 
     def test_pullman_rev_lists_the_other_direction_muted(self):
         st = variant("open", H.pullman, "rev", WA)
-        self.assertEqual(st["reason"], "No closures or warnings from Pullman to Mercer Island.")
+        self.assertEqual(st["reason"], "No closures or warnings on your route.")
         muted = [ln for r in st["rows"] for ln in r["lines"] if ln["other"]]
         self.assertTrue(muted)
         self.assertTrue(all(ln["text"].startswith("Other direction: ") for ln in muted))
@@ -51,8 +52,11 @@ class StateRuleTests(unittest.TestCase):
         for d in ("fwd", "rev"):
             st = variant("closed", direction=d)
             self.assertEqual(st["state"], "closed")
-            self.assertTrue(st["reason"].startswith("The Coquihalla is closed both ways"), st["reason"])
-            self.assertIn("Next update 3:00 PM", st["reason"])
+            # Where first, then what; "Next update" stays in the row (rule 50).
+            self.assertRegex(st["reason"], r"^Hwy 5 Coquihalla, \w+ → \w+: closed both ways ")
+            self.assertNotIn("Next update", st["reason"])
+            row = next(r for r in st["rows"] if r["state"] == "closed")
+            self.assertTrue(any("Next update 3:00 PM" in ln["text"] for ln in row["lines"]))
 
     def test_closed_other_direction_does_not_close_the_banner(self):
         data, meta, _ = V.build("closed")
@@ -68,7 +72,7 @@ class StateRuleTests(unittest.TestCase):
     def test_caution_from_a_freezing_summit(self):
         st = variant("caution")
         self.assertEqual(st["state"], "caution")
-        self.assertEqual(st["reason"], "Road −2°C and snowy at Coquihalla Summit.")
+        self.assertRegex(st["reason"], r"^Hwy 5 Coquihalla, \w+ → \w+: road −2°C and snowy at Coquihalla Summit\.$")
         self.assertEqual(st["rows"][3]["state"], "caution")
 
     def test_stale_station_never_drives_caution(self):
@@ -138,7 +142,7 @@ class StateRuleTests(unittest.TestCase):
         fwd = variant("pass_chains", H.pullman, "fwd", WA)
         rev = variant("pass_chains", H.pullman, "rev", WA)
         self.assertEqual(fwd["state"], "caution")
-        self.assertEqual(fwd["reason"], "Traction tires advised over Snoqualmie Pass.")
+        self.assertRegex(fwd["reason"], r"^I-90, [\w ]+ → [\w ]+: traction tires advised over Snoqualmie Pass\.$")
         self.assertEqual(rev["state"], "open")
 
     def test_wsdot_winter_road_is_caution(self):
@@ -150,7 +154,7 @@ class StateRuleTests(unittest.TestCase):
             p.update(road_condition=surface, road_winter=wsdot.winter_surface(surface))
             st = run(H.pullman, data, meta, "fwd", WA)
             self.assertEqual(st["state"], "caution", surface)
-            self.assertEqual(st["reason"], "Snow or ice on the road at Snoqualmie Pass.")
+            self.assertRegex(st["reason"], r"^I-90, [\w ]+ → [\w ]+: snow or ice on the road at Snoqualmie Pass\.$")
 
     def test_stale_pass_report_is_unknown(self):
         data, meta, _ = V.build("pass_chains")

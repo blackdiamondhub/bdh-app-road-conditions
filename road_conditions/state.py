@@ -347,13 +347,15 @@ def _pass(sec, p, m, direction, now, fmt, lines):
 
 
 def _banner(trip, sections, rows, causes, unplaced, direction, now, fmt, starting):
+    # Rule 50: the headline is the status phrase and the sub-line never repeats it; where first, then
+    # what; "Next update" stays in the row.
     if causes["closed"]:
         sec, line = causes["closed"][0]
-        return "closed", "Closed", _sentence(_place_line(sec, line))
+        return "closed", "Closed", _sentence(_what(sec, line, direction, fmt, now))
     if causes["caution"]:
         sec, line = causes["caution"][0]
         extra = len(causes["caution"]) - 1
-        text = _place_line(sec, line)
+        text = _what(sec, line, direction, fmt, now)
         return "caution", "Caution", _sentence(text) + (f" {extra} more on this trip." if extra else "")
     if all(r["state"] == "checking" for r in rows) or (starting and any(r["state"] == "checking" for r in rows)):
         return "checking", "Checking roads…", ""
@@ -401,7 +403,6 @@ def _banner(trip, sections, rows, causes, unplaced, direction, now, fmt, startin
         return "unknown", "Unknown", f"No recent reading from {T.where(unk[0]['section'])}."
     if any(r["state"] == "checking" for r in rows):
         return "checking", "Checking roads…", ""
-    a, b = (trip["origin"], trip["dest"]) if direction == "fwd" else (trip["dest"], trip["origin"])
     if causes["info"]:
         sec, line = causes["info"][0]
         a, b = T.ends(sec, direction)
@@ -409,17 +410,25 @@ def _banner(trip, sections, rows, causes, unplaced, direction, now, fmt, startin
         rng = (line.get("event") or {}).get("range") or (line["at"], line["at"])
         mid = (max(rng[0], sec["start"]) + min(rng[1], sec["end"])) / 2
         near = a if abs(mid - start) <= abs(mid - (sec["end"] + sec["start"] - start)) else b
-        return "open", "Open", f"Open. {line['cause'] or 'Road report'} on {T.where(sec)} near {near}."
-    return "open", "Open", f"No closures or warnings from {a} to {b}."
+        return "open", "Open all the way", f"Watch for: {_lower_first(line['cause'] or 'road report')} on {T.where(sec)} near {near}."
+    return "open", "Open all the way", "No closures or warnings on your route."
 
 
-def _place_line(sec, line):
-    text = line["text"]
-    if line.get("has_place"):
-        return text
-    if text.startswith("Closed"):
-        return f"{T.where(sec)} is closed{text[len('Closed'):]}"
-    return f"{text} on {T.where(sec)}"
+def _what(sec, line, direction, fmt, now):
+    """"Hwy 5 Coquihalla, Merritt → Hope: slippery sections for 26 km, …": the road and place, then the line."""
+    ev = line.get("event")
+    text = T.event_text(ev, sec, direction, fmt, now, next_update=False) if ev else line["text"]
+    a, b = T.ends(sec, direction)
+    return f"{sec.get('label') or T.where(sec)}, {a} → {b}: {_lower_first(text)}"
+
+
+def _lower_first(text):
+    """Lower-case an ordinary first word ("Slippery" → "slippery"), never a name or code ("I-90", "US")."""
+    word, _, rest = text.partition(" ")
+    if len(word) > 1 and word[0].isupper() and word[1:].isalpha() and word[1:].islower():
+        word = word.lower()
+    return f"{word} {rest}" if rest else word
+
 
 
 def _sentence(text):
