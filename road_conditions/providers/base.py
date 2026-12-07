@@ -84,6 +84,7 @@ class Feed:
     fetch: object
     needs_key: str | None = None
     corridor: bool = True
+    keeps_previous: bool = False       # fetch reads ``ctx.previous``, the last stored snapshot
 
 
 @dataclass
@@ -93,6 +94,7 @@ class FetchContext:
     http: "Http" = None
     now: datetime = None
     page_delay: float = 0.0            # seconds between paged requests (the feed check sets 1 s)
+    previous: tuple | None = None      # (checked_at, data) of the last stored read, for ``keeps_previous`` feeds
     def __post_init__(self):
         if self.http is None:
             self.http = Http()
@@ -103,9 +105,9 @@ class FetchContext:
 FEEDS: dict[str, Feed] = {}
 
 
-def feed(key, provider, label, interval_s, stale_s, needs_key=None, corridor=True):
+def feed(key, provider, label, interval_s, stale_s, needs_key=None, corridor=True, keeps_previous=False):
     def register(fn):
-        FEEDS[key] = Feed(key, provider, label, interval_s, stale_s, fn, needs_key, corridor)
+        FEEDS[key] = Feed(key, provider, label, interval_s, stale_s, fn, needs_key, corridor, keeps_previous)
         return fn
     return register
 

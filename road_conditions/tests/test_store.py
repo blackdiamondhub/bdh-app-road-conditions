@@ -123,7 +123,8 @@ class _FakeFeed:
     def __enter__(self):
         self.old = FEEDS[self.key]
         o = self.old
-        FEEDS[self.key] = Feed(o.key, o.provider, o.label, o.interval_s, o.stale_s, self.fetch, o.needs_key, o.corridor)
+        FEEDS[self.key] = Feed(o.key, o.provider, o.label, o.interval_s, o.stale_s, self.fetch, o.needs_key,
+                               o.corridor, o.keeps_previous)
         return self
 
     def __exit__(self, *exc):
@@ -186,6 +187,20 @@ class RaceTests(TestCase):
         _, meta, outdated = store.load_feeds()
         self.assertNotIn("border.cbp", outdated)
         self.assertIsNotNone(meta["border.cbp"]["checked_at"])
+
+    def test_feeds_that_keep_their_previous_read_are_given_it(self):
+        seen = []
+
+        def fetch(ctx):
+            seen.append(ctx.previous)
+            return {"records": [{"id": "cbp:sumas", "n": len(seen)}]}
+
+        with _FakeFeed("border.cbp", fetch):
+            worker.run_feed("border.cbp", http=None, now=CAPTURED)
+            worker.run_feed("border.cbp", http=None, now=CAPTURED + timedelta(minutes=5))
+        self.assertIsNone(seen[0])
+        self.assertEqual(seen[1][0], CAPTURED)
+        self.assertEqual(seen[1][1]["records"][0]["n"], 1)
 
     def test_matched_cache_follows_trip_revision(self):
         data, meta, _ = store.load_feeds()
