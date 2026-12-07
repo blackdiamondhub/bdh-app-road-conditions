@@ -281,8 +281,27 @@
       g.m = m;
       var e = m.getElement();
       if (e) e.dataset.cams = g.cams.map(function (c) { return c.id; }).join(' ');
-      decl.push({ m: m, pri: PRI.cam, at: g.at });
+      decl.push({ m: m, pri: PRI.cam, at: g.at, line: Ly.sec.line });
     });
+  }
+
+  // The point ``dist`` px along a line from where it passes nearest ``base`` (container points), or null past its ends.
+  function alongLine(line, base, dist) {
+    var pts = line.map(function (ll) { return map.latLngToContainerPoint(ll); }), lens = [], run = 0, at = 0, best = Infinity;
+    for (var i = 0; i < pts.length - 1; i++) {
+      var a = pts[i], ab = pts[i + 1].subtract(a), l2 = ab.x * ab.x + ab.y * ab.y, len = Math.sqrt(l2);
+      var t = l2 ? Math.max(0, Math.min(1, ((base.x - a.x) * ab.x + (base.y - a.y) * ab.y) / l2)) : 0;
+      var dd = a.add(ab.multiplyBy(t)).distanceTo(base);
+      if (dd < best) { best = dd; at = run + t * len; }
+      lens.push(len); run += len;
+    }
+    var s = at + dist;
+    if (s < 0 || s > run) return null;
+    for (i = 0; i < lens.length; i++) {
+      if (s <= lens[i]) return pts[i].add(pts[i + 1].subtract(pts[i]).multiplyBy(lens[i] ? s / lens[i] : 0));
+      s -= lens[i];
+    }
+    return null;
   }
 
   // ---- declutter: icons by priority, then labels; whatever would overlap waits for a zoom ----
@@ -296,15 +315,20 @@
       var e = d.m.getElement();
       e.style.visibility = '';
       var lab = e.querySelector('.rc-mlab'); if (lab) lab.style.visibility = '';
-      var ic = e.querySelector('i, .rc-mdot'), r = ic.getBoundingClientRect();
-      if (d.pri === PRI.cam && over(r)) {   // a camera next to a busier marker steps aside rather than vanishing
-        var base = map.latLngToContainerPoint(d.at);
-        var steps = [[46, 0], [-46, 0], [0, 46], [0, -46], [40, 40], [-40, -40]];
+      var ic = e.querySelector('i, .rc-mdot');
+      if (d.pri === PRI.cam) d.m.setLatLng(d.at);   // start from the camera's own place every time
+      var r = ic.getBoundingClientRect();
+      if (d.pri === PRI.cam && over(r)) {
+        // A camera next to a busier marker steps aside rather than vanishing, but along its own road, never off it.
+        var base = map.latLngToContainerPoint(d.at), steps = [46, -46, 92, -92];
         for (var i = 0; i < steps.length; i++) {
-          d.m.setLatLng(map.containerPointToLatLng(base.add(steps[i])));
+          var q = alongLine(d.line, base, steps[i]);
+          if (!q) continue;
+          d.m.setLatLng(map.containerPointToLatLng(q));
           r = ic.getBoundingClientRect();
           if (!over(r)) break;
         }
+        if (over(r)) d.m.setLatLng(d.at);
       }
       if (over(r)) { e.style.visibility = 'hidden'; d.hidden = true; } else { kept.push(r); d.hidden = false; }
     });

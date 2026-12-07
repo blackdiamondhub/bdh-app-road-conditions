@@ -180,6 +180,42 @@ class MapTests(_B):
         target.click()
         self.until(lambda drv: self.css("#rc-viewer").is_displayed(), "the viewer")
 
+    def test_a_camera_that_steps_aside_stays_on_its_road(self):
+        # A camera marker that would overlap a busier marker (the pass, an event) moves along its own
+        # section's line, never to a spot off the road; otherwise it sits at its camera.
+        d = self.driver
+        self.open_page()
+        self.map_ready()
+        check = (
+            "var row = String(arguments[0]), map = window.rcMap.map;"
+            "var sec = JSON.parse(document.getElementById('rc-state').textContent).secs.filter(function (s) { return String(s.row) === row; })[0];"
+            "var at = {}; sec.cams.forEach(function (c) { at[c.id] = c.at; });"
+            "var pts = sec.line.map(function (ll) { return map.latLngToContainerPoint(ll); });"
+            "function toLine(p) { var best = Infinity; for (var i = 0; i < pts.length - 1; i++) {"
+            "  var a = pts[i], b = pts[i + 1], dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;"
+            "  var t = l2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2)) : 0;"
+            "  best = Math.min(best, Math.hypot(a.x + t * dx - p.x, a.y + t * dy - p.y)); } return best; }"
+            "var mr = document.getElementById('rc-map').getBoundingClientRect();"
+            "return Array.prototype.filter.call(document.querySelectorAll('.rc-camw'), function (e) { return e.style.visibility !== 'hidden'; })"
+            ".map(function (e) { var r = e.querySelector('i, .rc-mdot').getBoundingClientRect();"
+            "  var p = L.point(r.left + r.width / 2 - mr.left, r.top + r.height / 2 - mr.top);"
+            "  var own = map.latLngToContainerPoint(at[e.dataset.cams.split(' ')[0]]);"
+            "  return {cams: e.dataset.cams, own: Math.round(own.distanceTo(p)), line: Math.round(toLine(p))}; });")
+        rows = d.execute_script(
+            "return JSON.parse(document.getElementById('rc-state').textContent).secs"
+            ".filter(function (s) { return s.cams.length; }).map(function (s) { return String(s.row); });")
+        stepped = 0
+        for row in rows:
+            self.css(f'.rc-seg[data-rc-row="{row}"] .rc-what').click()
+            self.until(lambda drv: self.sel() == [row, row], f"row {row} selected")
+            for z in (8, 9, 10, 11, 12):
+                d.execute_script("window.rcMap.map.setZoom(arguments[0], { animate: false });"
+                                 "return new Promise(function (r) { setTimeout(r, 60); });", z)
+                for m in d.execute_script(check, row):
+                    self.assertTrue(m["own"] <= 2 or m["line"] <= 3, f"row {row} zoom {z}: camera marker off its road: {m}")
+                    stepped += m["own"] > 2
+        self.assertGreater(stepped, 0, "no camera stepped aside on any section at any zoom (the test checked nothing)")
+
     def test_cluster_card_lists_its_cameras(self):
         d = self.driver
         self.open_page()
