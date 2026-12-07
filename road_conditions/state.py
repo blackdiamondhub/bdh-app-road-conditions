@@ -19,9 +19,10 @@ EVENTS_STALE = timedelta(minutes=30)
 STATION_STALE = timedelta(minutes=60)
 PASS_STALE = timedelta(minutes=90)
 BORDER_STALE = timedelta(minutes=60)
-# The DriveBC HEF limit is the largest observed gap between issues + 1 h.
-# TODO(hef): provisional 13 h until the 24 h capture on builder.mi finishes.
-HEF_STALE = timedelta(hours=13)
+# The DriveBC HEF limit is the largest observed gap between issues + 1 h. Captured every 30 min
+# 12-05 12:50 to 12-07 00:20 PT: issues at about 04:00, 10:00 and 15:00 (plus corrections); the
+# largest gap is the overnight one, 15:00 to 04:00 = 13 h.
+HEF_STALE = timedelta(hours=14)
 CHECKING_FOR = timedelta(seconds=60)
 # A source time this far ahead of the hub clock is accepted (clock skew); further is not fresh.
 FUTURE_SLACK = timedelta(minutes=5)

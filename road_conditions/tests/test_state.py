@@ -164,15 +164,14 @@ class StateRuleTests(unittest.TestCase):
         self.assertEqual(st["state"], "unknown")
 
     def test_hef_snowfall_warning_respects_its_limit(self):
-        for hours, expected in ((12, "caution"), (14, "open")):
+        for hours, expected in ((13, "caution"), (15, "open")):
             data, meta, _ = V.build("open")
             h = next(x for x in data["drivebc.hef"]["records"] if x["id"] == "drivebc:s0000847")
             h.update(warnings=["Snowfall warning in effect"], issued_at=(NOW - timedelta(hours=hours)).isoformat())
             self.assertEqual(run(H.sumas, data, meta)["state"], expected, hours)
 
     def test_hef_limit(self):
-        # TODO(hef): pin to the measured issue interval + 1 h when the builder.mi capture finishes.
-        self.assertEqual(state.HEF_STALE, timedelta(hours=13))
+        self.assertEqual(state.HEF_STALE, timedelta(hours=14))
 
     def test_unplaced_event_is_unknown(self):
         data, meta, _ = V.build("open")
