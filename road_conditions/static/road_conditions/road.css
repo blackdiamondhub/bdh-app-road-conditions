@@ -84,8 +84,8 @@ body.theme-night .rc-list { --hub-scroll-hint-bg: #07080c; }
 .rc-seg.caution::before { background: repeating-linear-gradient(180deg, #e08a1e 0 16px, transparent 16px 22px); }
 .rc-seg.closed::before { background: repeating-linear-gradient(180deg, #e04545 0 5px, transparent 5px 10px); }
 .rc-seg.rc-stop::before { background: var(--acc); opacity: .5; }
-.rc-seg.rc-sel { border-color: var(--sel); box-shadow: 0 0 0 2px var(--sel), 0 10px 30px rgba(0,0,0,.4); }
-.rc-list.has-sel .rc-seg:not(.rc-sel) { opacity: .72; }
+.rc-seg.rc-sel, .rc-seg.rc-lit { border-color: var(--sel); box-shadow: 0 0 0 2px var(--sel), 0 10px 30px rgba(0,0,0,.4); }
+.rc-list.has-sel .rc-seg:not(.rc-sel), .rc-list.has-lit .rc-seg:not(.rc-lit) { opacity: .72; }
 .rc-what { all: unset; box-sizing: border-box; display: grid; grid-template-columns: 132px minmax(0, 1fr) auto 48px; gap: 4px 14px; align-items: center;
   width: 100%; min-height: 88px; padding: 10px 12px 10px 22px; cursor: pointer; color: inherit; }
 .rc-what:focus-visible { outline: 3px solid var(--acc); outline-offset: -3px; border-radius: 16px; }

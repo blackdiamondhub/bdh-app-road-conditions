@@ -257,6 +257,16 @@ return {total: total, cams: cams, hidden: hidden, labels: labels, under: underAl
             "return JSON.parse(document.getElementById('rc-state').textContent).secs.map(function (s) { return String(s.row); })"
             ".filter(function (r) { return / rc-line-sel( |$)/.test(' ' + window.rcMap.lineClass(r)); });"))
 
+    def marked_rows(self):
+        """List rows given the selected-row look for an open group: [rows], [expanded], first row's place in the list."""
+        return self.driver.execute_script(
+            "var rs = document.querySelectorAll('.rc-seg.rc-lit'), l = document.getElementById('rc-list').getBoundingClientRect();"
+            "var f = rs.length && rs[0].getBoundingClientRect();"
+            "return {rows: Array.prototype.map.call(rs, function (r) { return r.dataset.rcRow; }).sort(),"
+            " expanded: Array.prototype.filter.call(rs, function (r) { var b = r.querySelector('.rc-what');"
+            "   return r.classList.contains('rc-sel') || (b && b.getAttribute('aria-expanded') === 'true'); }).length,"
+            " inView: !!f && f.top >= l.top - 1 && f.bottom <= l.bottom + 1};")
+
     def assert_none_under_buttons(self, where):
         m = self.map_check()
         self.assertEqual([c for c in m["cams"] if c["under"]], [], f"{where}: camera marker under a map button")
@@ -363,15 +373,31 @@ return {mark: mark, lines: lines, occ: occ.map(function (o) { return o.q; })};
             v0 = self.view()
 
             # Wall and desktop: every group's card opens clear of its marker and lit lines, and the map shifts
-            # so those stay clear of the card, the legend and the buttons.
-            if w >= 1440:
+            # so those stay clear of the card, the legend and the buttons. Wall, desktop and phone: while a group
+            # is open its list rows get the selected-row look (not expanded); beside the map the list scrolls to
+            # the first of them; closing clears them.
+            if w >= 1440 or w == 390:
                 for c in m["cams"]:
+                    # Start from the far end of the list, so a group near its top has to be brought into view.
+                    d.execute_script("var l = document.getElementById('rc-list'); l.scrollTop = l.scrollHeight;")
                     d.find_element("css selector", f'.rc-camw[data-cams="{c["ids"]}"]').click()
-                    self.pop(f"{where}: the card for {c['rows']}")
-                    self.assert_card_clear(c["ids"], c["rows"], f"{where} group {c['rows']}")
+                    if w == 390:
+                        self.until(lambda drv: drv.execute_script("return window.rcMap.previewForm();") == "sheet",
+                                   f"{where}: the sheet for {c['rows']}")
+                    else:
+                        self.pop(f"{where}: the card for {c['rows']}")
+                    k = self.marked_rows()
+                    self.assertEqual(k["rows"], sorted(c["rows"]), f"{where}: list rows marked for group {c['rows']}")
+                    self.assertEqual(k["expanded"], 0, f"{where}: a group's row expanded or selected {c['rows']}")
+                    if w >= 1440:
+                        self.assertTrue(k["inView"], f"{where}: first marked row out of view in the list {c['rows']}")
+                        self.assert_card_clear(c["ids"], c["rows"], f"{where} group {c['rows']}")
                     if len(c["rows"]) == 1 and c["count"] > 1:
                         self.shot(f"groupone-{w}-{c['rows'][0]}")
+                    if w == 1920 and len(c["rows"]) > 1 or w == 390 and c["count"] == max(x["count"] for x in m["cams"]):
+                        self.shot(f"group-rows-{w}")
                     self.whole_route_back(v0, f"{where} group {c['rows']}")
+                    self.assertEqual(self.marked_rows()["rows"], [], f"{where}: rows still marked after Whole route")
 
             # Tap the biggest group: the card names its section(s) and shows every camera; the selection stays.
             big = max(m["cams"], key=lambda c: c["count"])
@@ -407,6 +433,7 @@ return {mark: mark, lines: lines, occ: occ.map(function (o) { return o.q; })};
             card.find_element("css selector", ".rc-pv-x").click()
             self.until(lambda drv: not drv.execute_script("return window.rcMap.previewOpen();"), f"{where}: the card to close")
             self.assertEqual(self.lit_rows(), [], f"{where}: highlight left after the card closed")
+            self.assertEqual(self.marked_rows()["rows"], [], f"{where}: list rows still marked after the card closed")
             # The card may have panned the map to fit; then the way back is there, and takes the map home.
             if self.view_off(v0) >= 1:
                 self.whole_route_back(v0, f"{where} after the card")
