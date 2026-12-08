@@ -308,7 +308,19 @@
       Ly.markers.forEach(function (m) { var e = m.getElement(); if (e) e.firstChild.classList.toggle('rc-dim', dim); });
       if (on) { Ly.halo.bringToFront(); Ly.casing.bringToFront(); Ly.line.bringToFront(); Ly.hit.bringToFront(); }
     });
+    // An open group's sections get the selected-row look in the list too (not expanded; the selection stays).
+    var rows = sel == null ? hl : [], lst = document.getElementById('rc-list');
+    document.querySelectorAll('.rc-seg[data-rc-row]').forEach(function (r) { r.classList.toggle('rc-lit', rows.indexOf(r.dataset.rcRow) >= 0); });
+    if (lst) lst.classList.toggle('has-lit', rows.length > 0);
     wholeBtn();
+  }
+  // List beside the map: bring the group's first row into view inside the list (a phone's list is under the map: no
+  // scroll there, the sheet is what they look at).
+  function showLitRow() {
+    var lst = document.getElementById('rc-list'), r = document.querySelector('.rc-seg.rc-lit');
+    if (!lst || !r || phone() || lst.getBoundingClientRect().right > host.getBoundingClientRect().left) return;
+    var lb = lst.getBoundingClientRect(), rb = r.getBoundingClientRect();
+    if (rb.top < lb.top || rb.bottom > lb.bottom) lst.scrollTop += rb.top - lb.top - 8;
   }
 
   // ---- cameras ----
@@ -639,7 +651,7 @@
       L.DomEvent.disableClickPropagation(pop.getElement());
       L.DomEvent.disableScrollPropagation(pop.getElement());
       PREV = { m: m, pop: pop, sec: sec, cams: cams, opts: opts };
-      if (rows) { style(); sideCard(pop, m, rows); }
+      if (rows) { style(); sideCard(pop, m, rows); showLitRow(); }
     }
     style();
   }
