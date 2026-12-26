@@ -359,15 +359,20 @@ def _temp_unit(s):
     """``"F"`` when the station says its temperatures are Fahrenheit, else ``"C"``.
 
     The API sends no unit today and its readings are °C (module docstring), so °C is assumed. Should
-    it start naming a unit (any field whose name contains "unit"), that unit is honoured."""
+    it start naming a temperature unit in one of ``UNIT_FIELDS`` (exact names, any case), that unit
+    is honoured. Other fields that merely contain "unit" (a wind speed unit, say) are ignored."""
     for k, v in s.items():
-        if "unit" in str(k).lower() and isinstance(v, str):
+        if str(k).lower() in UNIT_FIELDS and isinstance(v, str):
             word = v.strip().lower().lstrip("°º ")
             if word in ("f", "fahrenheit", "degf", "deg f"):
                 return "F"
             if word in ("c", "celsius", "degc", "deg c"):
                 return "C"
     return "C"
+
+
+# The field names a temperature unit may arrive in (compared lower-case).
+UNIT_FIELDS = frozenset({"temperatureunit", "temperatureunits", "tempunit", "units", "unit"})
 
 
 def _celsius(value, unit):

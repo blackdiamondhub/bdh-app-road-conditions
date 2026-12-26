@@ -69,6 +69,8 @@ CLOSURE_SOURCES = {
     "road_report": ROAD_REPORT_STALE,  # a 511 Alberta winter road report (its condition can be Closed)
 }
 CLOSURE_NOTE = "Checking for closures"
+# A section whose winter road report is missing or has lapsed (a closure source without evidence).
+NO_RECENT_REPORT = "No recent road report"
 DIRECTIONS = ("fwd", "rev")
 
 
@@ -433,11 +435,13 @@ def _road_reports(sec, m, direction, now, fmt, feeds, key="ab511.winterroads"):
     no_report = any(r.get("kind") == "no_report" for r in reports)
     note = None
     if not live:
-        evidence, note = set(), "Road reports unavailable"
+        # Missing evidence (never read, down, or read for an older corridor): nothing is being checked
+        # right now, so the note doesn't say "Checking for closures" (lead ruling).
+        evidence, note = set(), NO_RECENT_REPORT
     elif no_report:
         evidence, note = set(), "No winter road report"
     elif said and not all(current(r.get("reported_at"), key, feeds, now) for r in said):
-        evidence = set()
+        evidence, note = set(), NO_RECENT_REPORT    # a matched report has lapsed
     else:
         evidence = covers("both")
     facts = None
@@ -586,7 +590,7 @@ def _banner(trip, sections, rows, causes, unplaced, direction, now, fmt, startin
         r = nodata[0]
         if r.get("no_key"):
             name = REGION_NAMES.get(r["section"]["region"], r["section"]["region"])
-            return "unknown", "Unknown", f"No road data for the {name} part of this trip: it isn’t set up on this hub."
+            return "unknown", "Unknown", f"{name} road reports aren’t set up on this hub."
         return "unknown", "Unknown", f"No road data for {T.where(r['section'])}: {r['note'] or 'no provider'}."
     if unplaced:
         region = sections[0]["region"]
@@ -603,9 +607,9 @@ def _banner(trip, sections, rows, causes, unplaced, direction, now, fmt, startin
         if st:
             when = parse_iso(st.get("reported_at")) if st.get("reported_at") else None
             if when is not None and when <= now + FUTURE_SLACK:
-                return "unknown", "Not updating", (f"The {st['name']} weather station hasn’t updated since "
+                return "unknown", "Not updating", (f"The {T.station_label(st['name'], False)} hasn’t updated since "
                                                    f"{fmt.time(when)}.")
-            return "unknown", "Unknown", f"No usable reading from the {st['name']} weather station."
+            return "unknown", "Unknown", f"No usable reading from the {T.station_label(st['name'], False)}."
         return "unknown", "Unknown", f"No recent reading from {T.where(unk[0]['section'])}."
     if any(r["state"] == "checking" for r in rows):
         return "checking", "Checking roads…", ""
@@ -642,7 +646,7 @@ def _gap_tail(sections, rows):
     out = ""
     for g, no_key in _gap_regions(sections, rows):
         if no_key:
-            out += f" No road data for the {REGION_NAMES[g]} part of this trip: it isn’t set up on this hub."
+            out += f" {REGION_NAMES[g]} road reports aren’t set up on this hub."
         else:
             out += f" {_reports_word(sections, g)} aren’t available right now."
     return out

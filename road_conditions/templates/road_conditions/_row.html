@@ -13,7 +13,7 @@
             {% if r.cams|length > 3 %}{% with m=r.cams|length|add:"-2" %}<button type="button" class="rc-thumbs-more rc-more2" data-more-of="{{ r.idx }}" data-from="2" aria-label="{{ m }} more cameras">+{{ m }}<small>more</small></button>{% endwith %}{% endif %}
     </div>
     {% else %}
-    <div class="rc-nocam">{% include "road_conditions/_icon.html" with name="cam" %}<span>{% if r.state == "nodata" %}No cameras{% else %}No cameras on this section{% endif %}</span></div>
+    <div class="rc-nocam">{% include "road_conditions/_icon.html" with name="cam" %}<span>{% if r.cams_hidden %}No cameras{% else %}No cameras on this section{% endif %}</span></div>
     {% endif %}
     <div class="rc-x-acts"><button type="button" data-showmap="{{ r.idx }}">{% include "road_conditions/_icon.html" with name="map" %}Show on map</button></div>
   </div>

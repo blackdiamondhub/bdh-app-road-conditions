@@ -444,6 +444,12 @@ def forget_secret_cache():
 # A replaced key starts afresh. Every read of a keyed feed notes the key's generation before it
 # fetches; a read that finishes after the key was replaced is dropped, so neither its snapshot nor
 # its refusal outlives the old key. One lock orders "replace" against "store a keyed read".
+#
+# Single-worker assumption: the generation counter and the lock live in this process's memory. That
+# holds because the SDK runtime serves the app with uvicorn, ``workers=1``, and the poller runs in
+# that same process. With several workers or a separate poller process, a key saved in one would
+# not bump the counter in another, and a read in flight there could store the old key's result; the
+# generation would then have to move into the database (a row bumped in the same transaction).
 _key_gen: dict = {}               # secret name → generation
 _key_lock = threading.Lock()
 

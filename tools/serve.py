@@ -165,8 +165,8 @@ _BORDER_CANMORE = (-116.6, 50.9, -115.3, 51.5)
 
 def _ab_detail(data):
     """Bare winter road reports on BC/AB border → Canmore, the first with fair visibility and
-    secondary conditions, and its weather stations below zero under a long name: the row then shows
-    the station line, "511 Alberta road report: …" and the "Details from 511 Alberta" box at once."""
+    secondary conditions, and a weather station below zero named as 511 Alberta stations are: the row
+    then shows the station line, "511 Alberta road report: …" and the "Details from 511 Alberta" box."""
     from datetime import timedelta
 
     from road_conditions.tests import helpers as H
@@ -187,16 +187,18 @@ def _ab_detail(data):
         if first:
             r.update(visibility="fair", secondary=["Drifting snow", "Frost"])
             first = False
-    # The recorded feed has no station on this stretch: add one on the route itself, below zero,
-    # under a long name, so the station line shows its true minus signs and wraps.
+    # The recorded feed has no station on this stretch: add one on the route itself, below zero, so
+    # the station line shows its true minus signs.
     route = segments.route_from_osrm(H.load("osrm_airdrie.json"))
     on_road = [(lat, lon) for lat, lon in segments.decode_polyline(route["polyline"]) if inside(lon, lat)]
     stations = data.setdefault("ab511.stations", {}).setdefault("records", [])
     if on_road:
+        from road_conditions.providers.ab511 import station_name
+
         lat, lon = on_road[len(on_road) // 2]
         stations.append({
             "id": "ab511:shot-1", "provider": "ab511",
-            "name": "near Improvement District No. 9 (Banff National Park)",
+            "name": station_name(lat, lon),      # the real name for that point (towns.name_at)
             "lat": lat, "lon": lon, "elevation": None,
             "air_c": -8.4, "road_c": -11.2, "surface": None, "snow_cm": None,
             "reported_at": (H.CAPTURED - timedelta(minutes=12)).isoformat(), "forecast": []})

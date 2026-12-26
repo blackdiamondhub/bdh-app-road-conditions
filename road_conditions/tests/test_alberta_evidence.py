@@ -12,7 +12,9 @@ state and voice, in both directions:
    (report age or feed liveness) drives nothing.
 3. A refusal is provider-wide: any one keyed feed refusing makes the provider's rows Unknown, the
    key "rejected" in Settings, and voice says the region isn't reporting. Replacing the key forgets
-   every read and refusal made with the old one, including a read still in flight.
+   every read and refusal made with the old one, including a read still in flight. A refused key
+   hides the provider's cameras like no key, and the credit names a provider only while its data is
+   on the page.
 4. One estimate treatment for every section without usable reports (missing key, refused key,
    lapsed report): no number, "Some sections have no road reports", nothing promised.
 5. A current caution elsewhere may lead the banner, but it says which region isn't reporting.
@@ -98,6 +100,25 @@ class _Trip(_Steps):
                 mock.patch("road_conditions.views._now", return_value=t):
             return self.client.get(f"/?trip={self.trip.pk}&dir={direction}").content.decode()
 
+    def view(self, data=None, meta=None, direction="fwd", t=NOW):
+        """The page's view data (``present.page``): rows, map and footer."""
+        from road_conditions import present
+
+        store._match_cache.clear()
+        with self._patched(data or self.data, meta or self.meta, (), t):
+            return present.page(store.get_trip(self.trip.pk), store.trips(), direction, t)
+
+    def cams_shown(self, data=None, meta=None, direction="fwd", region=None):
+        """``{row idx: camera ids}`` on the row strips and the map, for ``region``'s rows; and the
+        camera ids in the page HTML."""
+        p = self.view(data, meta, direction)
+        idx = {s["idx"] for s in self.trip.sections if s["region"] == region}
+        strips = {v["idx"]: [c["id"] for c in v["cams"]] for v in p["rows"] if v["idx"] in idx}
+        markers = {int(s["row"]): [c["id"] for c in s["cams"]] for s in (p["map"] or {}).get("secs", [])
+                   if int(s["row"]) in idx}
+        html = self.page(data, meta, direction)
+        return p, strips, markers, html
+
     def say(self, data=None, meta=None, direction="fwd", t=NOW, outdated=()):
         store._match_cache.clear()
         with self._patched(data or self.data, meta or self.meta, outdated, t):
@@ -149,7 +170,7 @@ class MissingWinterRoadEvidenceTests(_Trip):
                 ab = self.rows(st)
                 self.assertTrue(ab)
                 for r in ab:
-                    self.assert_gap(st, r["idx"], "Road reports unavailable")
+                    self.assert_gap(st, r["idx"], state.NO_RECENT_REPORT)
                 _, said = self.assert_withheld(st, data, meta, direction)
                 self.assertIn(estimate.SPOKEN_CHECKING, said["say"])
                 self.assertNotIn("open all the way", said["say"].lower())
@@ -173,7 +194,7 @@ class MissingWinterRoadEvidenceTests(_Trip):
             with self.subTest(direction=direction):
                 st = self.st(data, meta, direction, outdated=outdated)
                 for r in self.rows(st):
-                    self.assert_gap(st, r["idx"], "Road reports unavailable")
+                    self.assert_gap(st, r["idx"], state.NO_RECENT_REPORT)
                 self.assert_withheld(st, data, meta, direction, outdated=outdated)
 
     def test_no_report_next_to_a_valid_report(self):
@@ -189,6 +210,27 @@ class MissingWinterRoadEvidenceTests(_Trip):
                 others = [r for r in self.rows(st) if r["idx"] != idx and r["idx"] in reps]
                 self.assertTrue(others and all(r["closure_sources"]["road_report"] for r in others))
                 self.assert_withheld(st, data, None, direction)
+
+    def test_missing_or_lapsed_evidence_says_no_recent_road_report(self):
+        """The row note for a stretch with no current winter road report promises nothing: "No recent
+        road report", never "Checking for closures" (on the state and on the page)."""
+        reps = self.ab_reports()
+        lapsed = copy.deepcopy(self.data)
+        for ids in reps.values():
+            for rid in ids:
+                self.report(rid, lapsed)["reported_at"] = (NOW - state.ROAD_REPORT_STALE - timedelta(hours=1)).isoformat()
+        missing = dict(copy.deepcopy(self.meta), **{WR: dict(self.meta[WR], checked_at=None)})
+        for name, (data, meta) in {"lapsed": (lapsed, None), "missing": (self.data, missing)}.items():
+            for direction in ("fwd", "rev"):
+                with self.subTest(case=name, direction=direction):
+                    st = self.st(data, meta, direction)
+                    for idx in reps:
+                        self.assert_gap(st, idx, state.NO_RECENT_REPORT)
+                    self.assertFalse(any(r["note"] == state.CLOSURE_NOTE for r in st["rows"]))
+                    html = re.sub(r'<template class="rc-(?:step|part)"[\s\S]*?</template>', "",
+                                  self.page(data, meta, direction))   # the page as shown now
+                    self.assertIn(state.NO_RECENT_REPORT, html)
+                    self.assertNotIn(state.CLOSURE_NOTE, html)
 
 
 # ── 2. a current Closed / Travel Not Recommended speaks while events are down or stale ──
@@ -261,6 +303,7 @@ class CurrentWarningWithoutEventsTests(_Trip):
                     st = self.st(data, meta, direction)
                     row = self.row(st, self.idx)
                     self.assertNotEqual(row["state"], "caution")
+                    self.assertEqual(row["note"], state.NO_RECENT_REPORT)
                     self.assertFalse(row["closure_current"])
                     self.assertNotIn("travel not recommended", st["reason"].lower())
                     self.assertIsNotNone(st["estimate"]["rows"][self.idx])
@@ -297,6 +340,32 @@ class _Refusal:
                     said = self.say(None, meta, direction)
                     for word in ("key", "code", "511", "WSDOT", "Settings"):
                         self.assertNotIn(word, said["say"])
+
+    def test_a_refused_key_hides_cameras_like_no_key(self):
+        """No thumbnails, counts or map markers for the provider's cameras, whatever its last camera
+        read held: a refused key looks like no key (lead ruling). Each feed refusing alone, both ways."""
+        no_key = copy.deepcopy(self.meta)
+        for k in self.feeds:
+            no_key[k] = dict(no_key[k], configured=False, checked_at=None)
+        for direction in ("fwd", "rev"):
+            _, strips, markers, html = self.cams_shown(None, None, direction, self.region)
+            ids = {c for v in strips.values() for c in v}
+            self.assertTrue(ids, "the recorded feeds should give this region cameras")
+            self.assertEqual({c for v in markers.values() for c in v}, ids)
+            cases = {"no key": no_key, **{f"{feed} refused": self.refused(feed) for feed in self.feeds}}
+            for name, meta in cases.items():
+                with self.subTest(case=name, direction=direction):
+                    p, strips, markers, html = self.cams_shown(None, meta, direction, self.region)
+                    self.assertTrue(strips)
+                    self.assertEqual({k: v for k, v in strips.items() if v}, {})
+                    self.assertEqual({k: v for k, v in markers.items() if v}, {})
+                    self.assertTrue(all(v["cams_hidden"] for v in p["rows"] if v["idx"] in strips))
+                    for cam in ids:
+                        self.assertNotIn(cam, html)          # no thumbnail, map marker or proxy URL
+                    for idx in strips:
+                        row = re.search(rf'<article class="rc-seg[^"]*" id="rc-row-{idx}"[\s\S]*?</article>', html)
+                        self.assertNotIn('class="rc-camn"', row.group(0))    # no camera count
+                        self.assertIn("No cameras<", row.group(0))
 
     def test_settings_uses_the_same_rule_and_replacement_forgets_it(self):
         fm = text.Fmt(False, ZoneInfo("America/Vancouver"))
@@ -368,6 +437,37 @@ class AlbertaRefusalTests(_Refusal, _Trip):
         said = self.say(None, self.refused(AB_FEEDS[-1]))["say"]
         self.assertIn("The Alberta part isn't reporting.", said)
 
+    def test_the_credit_names_511_alberta_only_while_its_data_is_shown(self):
+        AB, BC = REGIONS["AB"]["credit"], REGIONS["BC"]["credit"]
+        no_key = copy.deepcopy(self.meta)
+        for k in AB_FEEDS:
+            no_key[k] = dict(no_key[k], configured=False, checked_at=None)
+        refused = copy.deepcopy(self.meta)
+        for k in AB_FEEDS:
+            refused[k] = dict(refused[k], error=KEY_REJECTED)
+        no_stations = copy.deepcopy(self.data)
+        no_stations["ab511.stations"] = {"records": []}
+        ab_idx = {s["idx"] for s in self.trip.sections if s["region"] == "AB"}
+        for direction in ("fwd", "rev"):
+            with self.subTest(case="working", direction=direction):
+                credit = self.view(None, None, direction)["footer"]["sources"]
+                self.assertIn(AB, credit)
+                self.assertIn(BC, credit)
+                self.assertLess(credit.index(BC), credit.index(AB))    # the trip's region order
+            for name, data, meta in (("no key", None, no_key), ("refused", no_stations, refused),
+                                     ("no key, no stations", no_stations, no_key)):
+                with self.subTest(case=name, direction=direction):
+                    credit = self.view(data, meta, direction)["footer"]["sources"]
+                    self.assertNotIn("511 Alberta", credit)
+                    self.assertIn(BC, credit)
+                    html = self.page(data, meta, direction)
+                    self.assertNotIn(AB, html)
+            with self.subTest(case="refused, a last station reading still shown", direction=direction):
+                p = self.view(None, refused, direction)
+                shown = [v for v in p["rows"] if v["idx"] in ab_idx and (v["facts"] or {}).get("kind") == "station"]
+                self.assertTrue(shown, "the recorded feeds should put a station on an Alberta row")
+                self.assertIn(AB, p["footer"]["sources"])       # its data is on screen, so it is credited
+
 
 class WashingtonRefusalTests(_Refusal, _Trip):
     key, feeds, region = WA_KEY, WA_FEEDS, "WA"
@@ -406,7 +506,7 @@ class EstimateTreatmentTests(_Trip):
 
 class CautionLeadsWhileAlbertaIsSilentTests(_Trip):
     TAIL_DOWN = "Alberta road reports aren’t available right now."
-    TAIL_NO_KEY = "No road data for the Alberta part of this trip: it isn’t set up on this hub."
+    TAIL_NO_KEY = "Alberta road reports aren’t set up on this hub."
 
     def check(self, data, meta, tail, spoken, states):
         for direction in ("fwd", "rev"):
@@ -436,6 +536,26 @@ class CautionLeadsWhileAlbertaIsSilentTests(_Trip):
         for k in AB_FEEDS:
             meta[k] = dict(meta[k], configured=False, checked_at=None)
         self.check(self.data, meta, self.TAIL_NO_KEY, "There's no road data for the Alberta part.", ("nodata",))
+
+    def test_no_key_on_a_quiet_trip_is_the_whole_banner(self):
+        """With nothing to caution about in BC, the same words are the whole Unknown banner; the
+        all-sections wording stays for a trip with no data at all."""
+        meta = copy.deepcopy(self.meta)
+        for k in AB_FEEDS:
+            meta[k] = dict(meta[k], configured=False, checked_at=None)
+        data = copy.deepcopy(self.data)
+        for k in ("drivebc.events", "drivebc.hef"):
+            data[k] = dict(data[k], records=[])
+        for direction in ("fwd", "rev"):
+            with self.subTest(direction=direction):
+                st = self.st(data, meta, direction)
+                self.assertFalse([r["idx"] for r in self.rows(st, "BC") if r["state"] != "open"])
+                self.assertEqual((st["state"], st["reason"]), ("unknown", self.TAIL_NO_KEY))
+                self.assertIn(self.TAIL_NO_KEY, _banner_html(self.page(data, meta, direction)))
+        # Every section without data: the all-sections banner is unchanged.
+        st = state._banner(None, [{"region": "AB"}], [{"state": "nodata", "section": {"region": "AB"}, "no_key": True}],
+                           {"closed": [], "caution": [], "info": []}, [], "fwd", NOW, None, False)
+        self.assertEqual(st, ("unknown", "No road data", "Road reports and cameras for Alberta aren’t set up on this hub."))
 
     def test_a_lapsed_travel_not_recommended_never_drives_the_banner(self):
         data = copy.deepcopy(self.data)
@@ -483,6 +603,69 @@ class StationUnitTests(SimpleTestCase):
         (st,) = ab511.parse_stations([dict(base, TemperatureUnit="F", AirTemperature="10")], None)["records"]
         self.assertAlmostEqual(st["air_c"], -12.222222, places=5)    # not rounded at parse time
         self.assertEqual((self.METRIC.temp(st["air_c"]), self.IMPERIAL.temp(st["air_c"])), ("−12°C", "10°F"))
+
+    def test_only_known_unit_fields_are_honoured(self):
+        base = {"Id": 1, "Latitude": 51.1, "Longitude": -115.4, "LastUpdated": 1798302750,
+                "AirTemperature": "-8.5", "PavementTemperature": "-11"}
+        # Fields that merely contain "unit", or name another quantity's unit: °C as sent.
+        for extra in ({"WindSpeedUnit": "F"}, {"VisibilityUnits": "Fahrenheit"}, {"CommunityUnit": "F"},
+                      {"MaintenanceUnitName": "F"}, {"Unitless": "F"}):
+            with self.subTest(extra=extra):
+                (st,) = ab511.parse_stations([dict(base, **extra)], None)["records"]
+                self.assertEqual((st["air_c"], st["road_c"]), (-8.5, -11.0))
+        for name in sorted(ab511.UNIT_FIELDS) + ["TEMPERATUREUNIT", "TemperatureUnit"]:
+            with self.subTest(field=name):
+                (st,) = ab511.parse_stations([dict(base, **{name: "F", "AirTemperature": "14"})], None)["records"]
+                self.assertEqual(st["air_c"], -10.0)
+
+
+class StationLabelTests(SimpleTestCase):
+    """"{Town} weather station" within towns.NEAR of a town, "Weather station near {Town}" further
+    out; the line never starts with a lowercase "near"."""
+
+    def render(self, name):
+        from django.template.loader import render_to_string
+
+        r = {"state": "open", "lines": [], "facts": {"kind": "station", "name": name, "label": text.station_label(name),
+                                                      "air": "−8°C", "road": "−11°C", "stale": True, "time": "11:48 AM"}}
+        html = render_to_string("road_conditions/_rowinfo.html", {"r": r})
+        return re.sub(r"<[^>]+>|\s+", " ", re.search(r'<div class="rc-stn">[\s\S]*?</div>', html).group(0)).split()
+
+    def test_both_forms(self):
+        from road_conditions import towns
+
+        self.assertEqual(text.station_label("Lake Louise"), "Lake Louise weather station")
+        self.assertEqual(text.station_label("near Canmore"), "Weather station near Canmore")
+        self.assertEqual(text.station_label("near Canmore", False), "weather station near Canmore")
+        self.assertEqual(text.station_label("Weather station"), "Weather station")
+        self.assertEqual(text.station_label(""), "Weather station")
+        self.assertEqual(text.station_label("Coquihalla Summit"), "Coquihalla Summit weather station")
+        # Real names for real points on the Airdrie route: one in a town, one between towns.
+        route = segments.route_from_osrm(H.load("osrm_airdrie.json"))
+        pts = segments.decode_polyline(route["polyline"])
+        near_pt = next(p for p in pts if towns.nearest(*p)[1] > towns.NEAR)
+        in_pt = next(p for p in pts if towns.nearest(*p)[1] < towns.NEAR / 3)
+        far, close = ab511.station_name(*near_pt), ab511.station_name(*in_pt)
+        town = towns.nearest(*near_pt)[0]
+        self.assertEqual(far, f"near {town}")
+        self.assertEqual(text.station_label(far), f"Weather station near {town}")
+        self.assertEqual(text.station_label(close), f"{towns.nearest(*in_pt)[0]} weather station")
+        for name, label in ((far, f"Weather station near {town}"), (close, f"{close} weather station")):
+            with self.subTest(name=name):
+                line = " ".join(self.render(name))
+                self.assertTrue(line.startswith(label + ": air −8°C, road −11°C"), line)
+                self.assertFalse(line.lower().startswith("near"), line)
+
+    def test_the_report_time_never_splits(self):
+        from django.template.loader import render_to_string
+
+        for stale in (False, True):
+            r = {"state": "open", "lines": [], "report": {"kind": "report", "provider": "511 Alberta",
+                                                         "words": "bare and dry", "time": "11:48 AM", "stale": stale}}
+            html = render_to_string("road_conditions/_rowinfo.html", {"r": r})
+            self.assertRegex(html, r'<span class="[^"]*\brc-nw\b[^"]*">(?:(?!</span>)[\s\S])*11:48 AM\s*</span>')
+        css = (Path(__file__).parents[1] / "static" / "road_conditions" / "road.css").read_text(encoding="utf-8")
+        self.assertRegex(css, r"\.rc-nw\s*\{\s*white-space:\s*nowrap")
 
 
 # ── 7. stored trips are re-cut for the current regions ──

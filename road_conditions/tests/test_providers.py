@@ -301,10 +301,15 @@ class WsdotTests(unittest.TestCase):
 
         self.assertTrue(wsdot.validate_code(FakeHttp(200, b'[{"MountainPassId": 11}]'), "x"))
         self.assertFalse(wsdot.validate_code(FakeHttp(200, b"[]"), "x"))
-        self.assertFalse(wsdot.validate_code(FakeHttp(401), "x"))
         self.assertFalse(wsdot.validate_code(FakeHttp(200, b"<html>bad</html>"), "x"))
-        with self.assertRaises(ProviderError):
-            wsdot.validate_code(FakeHttp(502), "x")
+        # Only 401/403 are a verdict on the code; any other status (a bare 400 included) is "no answer".
+        for status in (401, 403):
+            with self.subTest(status=status):
+                self.assertFalse(wsdot.validate_code(FakeHttp(status), "x"))
+        for status in (400, 404, 429, 500, 502):
+            with self.subTest(status=status), self.assertRaises(ProviderError):
+                wsdot.validate_code(FakeHttp(status), "x")
+        self.assertEqual(wsdot.REFUSED, wsdot.POLL_REFUSED)   # save and poll agree
 
 
 class BorderTests(unittest.TestCase):

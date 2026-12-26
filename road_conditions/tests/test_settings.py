@@ -466,7 +466,9 @@ class WsdotCodeTests(_Base):
         REFUSED = "Not saved: WSDOT didn't accept this code. The saved code is still in use."
         NO_ANSWER = "Not saved: WSDOT didn't answer. Try again in a minute. The saved code is still in use."
         cases = {
-            "refused": (FakeResp(400, b"Bad Request"), 400, REFUSED),
+            "refused": (FakeResp(401, b"Unauthenticated"), 400, REFUSED),
+            "forbidden": (FakeResp(403, b"Forbidden"), 400, REFUSED),
+            "bare 400": (FakeResp(400, b"Bad Request"), 502, NO_ANSWER),
             "empty list": (FakeResp(200, b"[]"), 400, REFUSED),
             "bad json": (FakeResp(200, b"<html>" + SENTINEL.encode()), 400, REFUSED),
             "server error": (FakeResp(503, SENTINEL.encode()), 502, NO_ANSWER),

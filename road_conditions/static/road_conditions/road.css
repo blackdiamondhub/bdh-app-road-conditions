@@ -129,6 +129,7 @@ body.theme-night .rc-list { --hub-scroll-hint-bg: #07080c; }
 .rc-stn { font-size: 18px; color: var(--mut); margin-top: 10px; display: flex; gap: 8px; align-items: flex-start; line-height: 1.35; }
 .rc-stn svg { width: 18px; height: 18px; color: var(--acc); flex: none; margin-top: 3px; }
 .rc-stn-old { color: #e8eef5; white-space: nowrap; }
+.rc-nw { white-space: nowrap; }   /* a report time never splits ("11:48 / AM") */
 .rc-stn-old svg { display: inline-block; vertical-align: -3px; width: 16px; height: 16px; margin-right: 3px; color: #e8eef5; }
 .rc-details { font-size: 18px; line-height: 1.4; color: var(--mut); margin-top: 6px; overflow-wrap: anywhere; }
 .rc-details .rc-from { color: var(--dim); font-weight: 600; }

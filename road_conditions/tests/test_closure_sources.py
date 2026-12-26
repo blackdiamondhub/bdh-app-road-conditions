@@ -13,7 +13,8 @@ added to ``CLOSURE_SOURCES`` without a row fails ``test_every_closure_source_is_
 
 For each row, with only that row's evidence lapsing (everything else current):
 - before the lapse: Closed, no drive time;
-- after it (fresh render, the frozen page's steps, voice): Unknown, no number, "Checking for closures";
+- after it (fresh render, the frozen page's steps, voice): Unknown, no number, "Checking for closures"
+  (or "No recent road report" for a lapsed winter road report);
 - an unrelated fresh update (another feed for the same section) changes nothing;
 - the direction-mismatch row: a report covering only the other direction leaves mine without a
   drive time while the other direction counts it; a source whose reports carry no direction (a
@@ -213,7 +214,8 @@ class ClosureSourceTableTests(_Steps):
         self.assertFalse(st["estimate"]["ok"], msg)
         self.assertIsNone(st["estimate"]["minutes"], msg)
         self.assertEqual(st["estimate"]["why"], estimate.WHY_CHECKING, msg)
-        self.assertTrue(any(r["note"] == state.CLOSURE_NOTE or r["state"] == "stale" for r in st["rows"]), msg)
+        self.assertTrue(any(r["note"] in (state.CLOSURE_NOTE, state.NO_RECENT_REPORT) or r["state"] == "stale"
+                            for r in st["rows"]), msg)
 
     def _a_time(self, st, msg):
         self.assertTrue(all(r["closure_current"] for r in st["rows"]), msg)

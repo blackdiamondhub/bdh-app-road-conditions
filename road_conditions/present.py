@@ -83,7 +83,8 @@ def _facts(sec, m, row, fmt, now):
     if st:
         return {"kind": "station", "air": fmt.temp(st.get("air_c")) if st.get("air_c") is not None else None,
                 "road": fmt.temp(st.get("road_c")) if st.get("road_c") is not None else None,
-                "name": st["name"], "surface": (st.get("surface") or "").strip().rstrip(".").capitalize(),
+                "name": st["name"], "label": T.station_label(st["name"]),
+                "surface": (st.get("surface") or "").strip().rstrip(".").capitalize(),
                 "stale": not row.get("station_ok"),
                 "time": fmt.time(st.get("reported_at"))}
     if m.get("surfaces"):
@@ -110,6 +111,9 @@ def _key_line(view, pass_line):
     lines = view["lines"]
     if view["down"] and not lines:
         return {"kind": "unknown", "text": "Road reports unavailable"}
+    if view["state"] == "unknown" and view.get("note") and not lines:
+        # An Unknown row never says "No warnings": it says why it is Unknown.
+        return {"kind": "unknown", "text": view["note"]}
     worst = next((ln for ln in lines if ln["kind"] == "closed"), None) or \
         next((ln for ln in lines if ln["kind"] == "caution"), None)
     if worst:
@@ -143,10 +147,15 @@ def rows(trip, st, fmt, now, direction, est=None, cams_of=None):
         banner_as_of = fmt.time(st["as_of"]) if st.get("as_of") else ""
         a, b = (sec["from"], sec["to"]) if direction == "fwd" else (sec["to"], sec["from"])
         mine = [ln for ln in r["lines"]]
+        # No key and a refused key look the same to a guest: the provider's cameras aren't shown
+        # (no thumbnails, no count, no map markers), whatever its last camera read held (lead ruling).
+        hide_cams = r["state"] == "nodata" or bool(r.get("rejected"))
         cams = []
-        if cams_of is not None:
-            cams = cams_of.get(sec["idx"]) or [] if r["state"] != "nodata" else []
-        elif r["state"] != "nodata":
+        if hide_cams:
+            pass
+        elif cams_of is not None:
+            cams = cams_of.get(sec["idx"]) or []
+        else:
             cams = [_camera_view(c, sec, fmt, now, direction)
                     for c in pick_cameras(m["cameras"], _bearing(line, sec, direction))
                     if CAM_ID.fullmatch(str(c.get("id") or ""))]       # cached feeds from before the check
@@ -170,6 +179,7 @@ def rows(trip, st, fmt, now, direction, est=None, cams_of=None):
             "facts": _facts(sec, m, r, fmt, now),
             "report": _report_facts(r),
             "cams": cams, "cams_more4": max(0, len(cams) - THUMBS_WIDE), "cams_more3": max(0, len(cams) - THUMBS_MID),
+            "cams_hidden": hide_cams,
             "provider": cfg.get("provider", ""),
             "no_cams_note": (r.get("note") if r["state"] == "nodata" else "No cameras on this section"),
         }
@@ -282,10 +292,26 @@ def estimate_view(st, now):
     return _est_words(est)
 
 
-def footer(trip, fmt, now):
+def shown_regions(st_rows, views):
+    """The regions whose provider's data the page shows (credit only what is on screen).
+
+    A row with no data (no key, no provider) shows nothing of its provider's. A refused key shows no
+    road reports or cameras; only a last station reading may still be on its row."""
+    out = set()
+    for r, v in zip(st_rows, views):
+        if r["state"] == "nodata":
+            continue
+        if r.get("rejected") and (v.get("facts") or {}).get("kind") != "station":
+            continue
+        out.add(r["section"]["region"])
+    return out
+
+
+def footer(trip, fmt, now, shown=None):
+    """The credit line: each region's provider in route order, ``shown`` (default all) only."""
     regions = []
     for s in trip.sections:
-        if s["region"] in SOURCES and s["region"] not in regions:
+        if s["region"] in SOURCES and s["region"] not in regions and (shown is None or s["region"] in shown):
             regions.append(s["region"])
     parts = [SOURCES[g] for g in regions]
     if trip.crossing:
@@ -523,7 +549,8 @@ def page(trip, all_trips, direction, now, st=None, fmt=None):
         # What the banner says if a step can't be applied (road.js holds the page, as the server does).
         "held_reason": store.HELD_REASON, "held_note": store.HELD_NOTE,
         "rows": rv, "border": bc,
-        "footer": footer(trip, fmt, now), "direction": direction, "trip_id": trip.pk, "trip": trip,
+        "footer": footer(trip, fmt, now, shown_regions(st["rows"], rv)), "direction": direction, "trip_id": trip.pk,
+        "trip": trip,
         "checking": st["state"] == "checking",
     }
 

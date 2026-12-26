@@ -16,12 +16,11 @@ CAMERAS = BASE + "/HighwayCameras/HighwayCamerasREST.svc/GetCamerasAsJson"
 WEATHER = BASE + "/WeatherInformation/WeatherInformationREST.svc/GetCurrentWeatherInformationAsJson"
 IMAGE_HOSTS = ("images.wsdot.wa.gov",)
 KEY = "wsdot_access_code"
-# WSDOT's answers to a code it won't take, at save time (the check sends nothing else that could be
-# wrong, so a 400 there is about the code).
-REFUSED = ("HTTP 400", "HTTP 401", "HTTP 403")
-# While polling, only an authorisation answer is a verdict on the code: a bare 400 can be about the
-# request itself and reads as "not answering" (lead ruling).
-POLL_REFUSED = ("HTTP 401", "HTTP 403")
+# Only an authorisation answer is a verdict on the code, at save time and while polling (WSDOT
+# answers a wrong code with 401, checked 2026-12-27). A bare 400 can be about the request itself and
+# reads as "didn't answer" / "not answering" (lead ruling).
+REFUSED = ("HTTP 401", "HTTP 403")
+POLL_REFUSED = REFUSED
 
 
 def _get(ctx, feed_key, url):
