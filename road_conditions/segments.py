@@ -24,6 +24,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from .geo import Line, decode_polyline, encode_polyline, point_in_polygon
+from .providers import BORDERS, END_OF_COVERAGE, REGIONS, border_name
 from .providers.base import road_key
 
 DATA = Path(__file__).resolve().parent / "data"
@@ -116,7 +117,7 @@ def label_of(ref, name, region):
     if keys:
         first = (ref or "").split(";")[0].strip().upper()
         k = keys[0]
-        if region == "WA" or first.startswith(("I ", "I-", "SR", "US")):
+        if (REGIONS.get(region) or {}).get("country") == "US" or first.startswith(("I ", "I-", "SR", "US")):
             if first.startswith(("I ", "I-")):
                 return f"I-{k}"
             if first.startswith("US"):
@@ -187,8 +188,9 @@ def build_sections(route, origin_name, dest_name, crossing=None, namer=None):
     cuts = {0.0: origin_name, line.length: dest_name}
     for run in runs[1:]:
         cuts.setdefault(run["start"], label_of(run["ref"], run["name"], region_at(*line.point_at(run["start"]))))
-    for c, reg in _region_breaks(line)[1:]:
-        cuts.setdefault(c, "BC/WA border" if reg in ("BC", "WA") else "End of coverage")
+    breaks = _region_breaks(line)
+    for (_, before), (c, reg) in zip(breaks, breaks[1:]):
+        cuts.setdefault(c, border_name(before, reg))
     if crossing:
         hit = line.project(crossing["lat"], crossing["lon"], CROSSING_REACH)
         if hit is None:
@@ -199,7 +201,7 @@ def build_sections(route, origin_name, dest_name, crossing=None, namer=None):
     pieces = [[a, b, cuts[a], cuts[b]] for a, b in zip(points, points[1:]) if b - a > 1]
     pieces = _merge_short(pieces, line)
     pieces = _split_long(pieces, line)
-    keep = {"BC/WA border", "End of coverage"}
+    keep = {*BORDERS.values(), END_OF_COVERAGE}
     names = {}
     for p in pieces:
         for c, idx in ((p[0], 2), (p[1], 3)):

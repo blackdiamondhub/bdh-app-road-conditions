@@ -776,7 +776,7 @@ return {mark: mark, lines: lines, occ: occ.map(function (o) { return o.q; })};
         for c in data["drivebc.webcams"]["records"]:
             c["name"] = HOSTILE
         p = _m.patch.multiple("road_conditions.store", load_feeds=_m.Mock(return_value=(data, meta, [])),
-                              wsdot_code=_m.Mock(return_value="x"))
+                              provider_key=_m.Mock(return_value="x"))
         p.start()
         self.addCleanup(p.stop)
         store._match_cache.clear()

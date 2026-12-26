@@ -35,11 +35,11 @@ DRAFT_TTL = timedelta(minutes=30)
 END_REACH = 2000          # m: a crossing this close to an end is that end
 SOURCES = (
     ("drivebc", "DriveBC · British Columbia",
-     "Roads, cameras, weather stations and summit forecasts. No key needed.", ("drivebc.",)),
+     "Roads, cameras, weather stations and summit forecasts. No key needed.", ("drivebc.",), None),
     ("wsdot", "WSDOT · Washington",
      "Highway alerts, cameras and mountain passes. Needs a free access code from wsdot.wa.gov/traffic/api.",
-     ("wsdot.",)),
-    ("border", "Border waits · CBP and CBSA", "Crossings that publish waits. No key needed.", ("border.",)),
+     ("wsdot.",), "Not set up. Washington sections show “No data for this section”."),
+    ("border", "Border waits · CBP and CBSA", "Crossings that publish waits. No key needed.", ("border.",), None),
 )
 STALE_MSG = "This trip changed since you opened it. Reload to see the changes."
 
@@ -69,14 +69,14 @@ def _int(value):
 
 # ── the page ──
 
-def _source_rows(fm, have_code):
+def _source_rows(fm, keys):
     checks = list(ProviderCheck.objects.all())
     rows = []
-    for key, title, about, prefixes in SOURCES:
+    for key, title, about, prefixes, unset_note in SOURCES:
         mine = [c for c in checks if c.key.startswith(prefixes) and c.checked_at]
         status = None
-        if key == "wsdot" and not have_code:
-            status = ("amb", "Not set up. Washington sections show “No data for this section”.")
+        if unset_note and not all(store.key_ok(FEEDS[k].needs_key, keys) for k in FEEDS if k.startswith(prefixes)):
+            status = ("amb", unset_note)
         elif not mine:
             status = ("dim", "Not checked yet.")
         else:
@@ -103,7 +103,7 @@ def settings_page(request):
     if request.method != "GET":
         return JsonResponse({"error": "GET only"}, status=405)
     fm = store.fmt()
-    have_code = bool(store.wsdot_code(refresh=True))
+    keys = store.keys_set(refresh=True)
     all_trips = store.trips()
     picked = request.GET.get("trip", "")
     editing = None
@@ -119,12 +119,12 @@ def settings_page(request):
     ctx = {
         "active": store.APP_ID, "trips": rows, "editing": editing, "fm": fm,
         "can_add": len(all_trips) < MAX_TRIPS, "only_one": len(all_trips) <= 1,
-        "crossings": border.crossings(), "sources": _source_rows(fm, have_code), "have_code": have_code,
+        "crossings": border.crossings(), "sources": _source_rows(fm, keys), "have_code": store.WSDOT_SECRET in keys,
         "name_max": NAME_MAX,
     }
     if editing not in (None, "new"):
         ctx["trip"] = editing
-        ctx["preview"] = _preview_view(editing.route, editing.sections, fm, have_code)
+        ctx["preview"] = _preview_view(editing.route, editing.sections, fm, keys)
         ctx["drive"] = _drive_view(editing)
         ctx["trip_json"] = {"id": editing.pk, "revision": editing.revision, "name": editing.name,
                             "origin": {"label": editing.origin_label, "lat": editing.origin_lat,
@@ -182,11 +182,11 @@ def _roads(sections):
     return out[0] if out else ""
 
 
-def _preview_view(route, sections, fm, have_code):
+def _preview_view(route, sections, fm, keys):
     secs = []
     for s in sections:
         cfg = REGIONS.get(s.get("region"))
-        ok = bool(cfg) and (not cfg.get("needs_key") or have_code)
+        ok = bool(cfg) and store.key_ok(cfg.get("needs_key"), keys)
         what = f"{s['from']} → {s['to']}"
         if s.get("pass"):
             what += f" · {s['pass']['name']}"
@@ -196,11 +196,13 @@ def _preview_view(route, sections, fm, have_code):
     summary = f"{fm.dist(route.get('distance') or 0)} via {_roads(sections)} · {n} section{'s' if n != 1 else ''}"
     missing = [s for s in secs if s["no_data"]]
     note = None
-    if missing and not have_code and any(s.get("region") == "WA" for s in sections):
-        note = ("No road data for the Washington sections yet: they need a WSDOT access code (Data sources, "
-                "below).")
+    unset = next((cfg for cfg in (REGIONS.get(s.get("region")) for s in sections)
+                  if cfg and not store.key_ok(cfg.get("needs_key"), keys)), None)
+    if missing and unset:
+        note = (f"No road data for the {unset['name']} sections yet: they need a {unset['key_label']} "
+                "(Data sources, below).")
         if len(missing) == n:
-            note = note.replace("the Washington sections", "any section of this trip")
+            note = note.replace(f"the {unset['name']} sections", "any section of this trip")
     elif missing:
         note = "Some sections are outside the areas this app covers and show “No data for this section”."
     return {"summary": summary, "sections": secs, "note": note}
@@ -317,7 +319,7 @@ def preview(request):
     RouteDraft.objects.create(token=token, trip_id=trip_id, base_revision=base, inputs_hash=_hash(inputs),
                               inputs=inputs, route=route, sections=sections, created_at=now)
     fm = store.fmt()
-    return JsonResponse({"token": token, **_preview_view(route, sections, fm, bool(store.wsdot_code()))})
+    return JsonResponse({"token": token, **_preview_view(route, sections, fm, store.keys_set())})
 
 
 @require_POST

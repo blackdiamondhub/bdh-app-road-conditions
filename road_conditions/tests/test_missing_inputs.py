@@ -187,7 +187,7 @@ class KnownChangeDomTests(_Base):
         ev.update(intervals=[[start.isoformat(), None]], alt_intervals=[], interval_error=False)
         store._match_cache.clear()
         with mock.patch.multiple("road_conditions.store", load_feeds=mock.Mock(return_value=(data, meta, [])),
-                                 wsdot_code=mock.Mock(return_value="x")):
+                                 provider_key=mock.Mock(return_value="x")):
             html = self.client.get("/").content.decode()
         banner = html[html.index('<section class="rc-banner'):]
         banner = banner[:banner.index(">")]

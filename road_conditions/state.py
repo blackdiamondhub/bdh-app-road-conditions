@@ -11,7 +11,7 @@ from datetime import timedelta
 
 from . import text as T
 from .match import applies, certain_way
-from .providers import FEEDS, REGIONS
+from .providers import FEEDS, REGIONS, station_feed_of
 from .providers.base import parse_iso
 from .providers.drivebc import is_active, starts_later
 
@@ -88,8 +88,8 @@ def covers(*ways):
 WINTER_SURFACES = ("wet", "snow", "snowy", "slush", "slushy", "ice", "icy", "frost", "frosty")
 RANK = {"open": 0, "unknown": 1, "caution": 2, "closed": 3}
 LINE_RANK = {"closed": 3, "caution": 2, "info": 1}
-SITES = {"BC": "DriveBC.ca", "WA": "wsdot.com"}
-REGION_NAMES = {"BC": "British Columbia", "WA": "Washington"}
+SITES = {region: cfg["site"] for region, cfg in REGIONS.items()}
+REGION_NAMES = {region: cfg["name"] for region, cfg in REGIONS.items()}
 
 
 def _age(value, now):
@@ -141,7 +141,7 @@ def good_until(value, key, feeds):
 
 
 def station_feed(st):
-    return "wsdot.weather" if (st or {}).get("provider") == "wsdot" else "drivebc.stations"
+    return station_feed_of((st or {}).get("provider"))
 
 
 def station_ok(st, now, feeds):
@@ -425,13 +425,13 @@ def _banner(trip, sections, rows, causes, unplaced, direction, now, fmt, startin
     if stale:
         r = stale[0]
         region = r["section"]["region"]
-        who = "Road reports" if region == "BC" else "Washington road reports"
+        who = (REGIONS.get(region) or {}).get("reports", "Road reports")
         return "unknown", "Not updating", (f"{who} haven’t updated since {fmt.time(r['as_of'])}. "
                                            f"Check {SITES.get(region, 'the provider')} before you leave.")
     down = [r for r in rows if r.get("down")]
     if down:
         region = down[0]["section"]["region"]
-        who = "Road reports" if region == "BC" else "Washington road reports"
+        who = (REGIONS.get(region) or {}).get("reports", "Road reports")
         return "unknown", "Unknown", (f"{who} aren’t available right now. "
                                       f"Check {SITES.get(region, 'the provider')} before you leave.")
     if nodata:
@@ -495,7 +495,7 @@ def _sentence(text):
 def border_into(sections, crossing_at_end, direction, home_region):
     """"US" or "CA": the country you enter at the crossing when travelling ``direction``."""
     heading_to_crossing = (direction == "fwd") == crossing_at_end
-    home_is_ca = home_region == "BC"
+    home_is_ca = (REGIONS.get(home_region) or {}).get("country") == "CA"
     leaving_home = heading_to_crossing
     return ("US" if home_is_ca else "CA") if leaving_home else ("CA" if home_is_ca else "US")
 

@@ -28,7 +28,7 @@ def _load(name):
     data, meta, wsdot = variants.build(name)
     return mock.patch.multiple(
         "road_conditions.store", load_feeds=mock.Mock(return_value=(data, meta, [])),
-        wsdot_code=mock.Mock(return_value="x" if wsdot else ""))
+        provider_key=mock.Mock(return_value="x" if wsdot else ""))
 
 
 class _Base(TestCase):
@@ -64,7 +64,7 @@ class PageTests(_Base):
         data, meta, _ = variants.build("open")
         meta["drivebc.events"]["checked_at"] = None
         with mock.patch.multiple("road_conditions.store", load_feeds=mock.Mock(return_value=(data, meta, [])),
-                                 wsdot_code=mock.Mock(return_value="")):
+                                 provider_key=mock.Mock(return_value="")):
             html = self.client.get("/").content.decode()
         self.assertIn('data-rc-state="unknown"', html)
         self.assertIn("Road reports unavailable", html)
@@ -363,7 +363,7 @@ class CameraViewTests(_Base):
         for c in data["drivebc.webcams"]["records"]:
             c["id"] = "drivebc:../../settings/" + str(c["id"]).split(":")[-1]
         with mock.patch.multiple("road_conditions.store", load_feeds=mock.Mock(return_value=(data, meta, [])),
-                                 wsdot_code=mock.Mock(return_value="x")):
+                                 provider_key=mock.Mock(return_value="x")):
             page = present.page(store.trips()[0], store.trips(), "fwd", H.CAPTURED)
         self.assertFalse([c for r in page["rows"] for c in r["cams"]])
         self.assertFalse([c for s in page["map"]["secs"] for c in s["cams"]])
