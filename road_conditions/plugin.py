@@ -26,8 +26,8 @@ spec = PluginSpec(
     api_version=2,
     # Reads only the hub's location and units (open to every app) and its own vault.
     permissions=(),
-    # DriveBC, Open511, WSDOT, CBP, CBSA, OSRM and Photon.
+    # DriveBC, Open511, 511 Alberta, WSDOT, CBP, CBSA, OSRM and Photon.
     network=NETWORK_OUTBOUND,
     lifecycle=LIFECYCLE_ON_DEMAND,
-    memory_mb=96,
+    memory_mb=128,
 )

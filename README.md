@@ -48,10 +48,10 @@ Road events and closures keep their own rule: 30 minutes from the last read.
 | CBSA (Canada-bound) | Every 20 min (age under 35 min) | 1 h |
 | DriveBC high-elevation forecasts | About 04:00, 10:00 and 15:00; longest gap 13 h overnight | 14 h |
 | 511 Alberta weather stations | Every 10-20 min (median age 13 min, max 33 min) | 1 h |
-| 511 Alberta winter road conditions | Updated by hand per stretch; median age 4.9 h, 95th percentile 7.8 h (a few stretches sit for days) | 48 h |
+| 511 Alberta winter road conditions | Updated by hand per stretch; median age 4.9 h, 95th percentile 7.8 h (a few stretches sit for days) | 24 h |
 
 A 511 Alberta winter road report is closure evidence like an events read: "Closed" closes the
-section, "Travel Not Recommended" leads the row and hides the drive time, and a report past 48 h
+section, "Travel Not Recommended" leads the row and hides the drive time, and a report past 24 h
 makes its section Unknown. "No Report" says nothing either way and never counts as Open.
 
 Status words are built from structured fields, in the hub's units and time zone. Agency free text
@@ -96,7 +96,7 @@ Assistant → Apps the assistant can use**. Tick it after installing.
 
 ## Container (hub API 2)
 
-`lifecycle: on_demand`, `network: outbound`, `memory_mb: 96`. No broker permissions beyond its own
+`lifecycle: on_demand`, `network: outbound`, `memory_mb: 128`. No broker permissions beyond its own
 settings, its vault secret and the hub's location and units. Data lives in the app's SQLite at
 `/data` (trips, routes, the last good copy of each feed, the camera still cache).
 

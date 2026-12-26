@@ -25,8 +25,7 @@ from django.db.models import F
 from . import durations, estimate, match, segments, state, text
 from .geo import Line, decode_polyline, haversine
 from .models import Corridor, FeedSnapshot, ProviderCheck, RouteDraft, Trip
-from .providers import FEEDS, REGIONS, border, key_names
-from .providers.base import KEY_REJECTED
+from .providers import FEEDS, REGIONS, border, key_names, key_refused
 
 log = logging.getLogger(__name__)
 
@@ -169,6 +168,8 @@ def commit_trip(trip_id, base_revision, fields, draft_token=None, max_trips=None
             fields = dict(fields, backfill_key=None, backfill_gen=F("backfill_gen") + 1, route_key=durations.route_key(
                 (fields["origin_lat"], fields["origin_lon"]), (fields["dest_lat"], fields["dest_lon"]),
                 fields["route"]["polyline"]))
+        if "sections" in fields:
+            fields = dict(fields, sections_key=segments.sections_key())
         if trip_id is None:
             if max_trips is not None and Trip.objects.count() >= max_trips:
                 raise TooMany()
@@ -274,6 +275,55 @@ def _changed():
 
     _match_cache.clear()
     worker.refresh_now(corridor_only=True)
+
+
+# ── re-cutting stored trips when the section rules or data change ──
+
+def _bundled_sections(trip):
+    """The seed's hand-checked sections if ``trip`` is still the bundled seed route, else None."""
+    seed = segments.seed()
+    if trip.route_source != "bundled" or trip.route.get("polyline") != seed["route"]["polyline"]:
+        return None
+    return seed["sections"]
+
+
+def upgrade_sections():
+    """Re-cut every trip whose sections were saved under other section rules or data.
+
+    Runs once when the worker starts. The stored route is kept (no routing
+    call, no drive-time change); only the sections are cut again, so a trip
+    saved before a region existed (Sun Peaks → Airdrie under 0.2) gains that
+    region's sections and its border. Each write is guarded by the revision
+    and the old key, and bumps the revision, so a Settings page open across
+    the upgrade gets "changed by someone else" instead of saving old sections
+    back. A trip that can't be cut (its crossing no longer on the route) keeps
+    its sections and is tried again on the next start. Returns the trip ids re-cut.
+    """
+    key = segments.sections_key()
+    done = []
+    for trip in Trip.objects.exclude(sections_key=key):
+        try:
+            secs = _bundled_sections(trip)
+            if secs is None:
+                secs = segments.build_sections(trip.route, trip.origin_label, trip.dest_label,
+                                               crossing(trip.crossing))
+        except Exception as exc:  # noqa: BLE001 - one bad stored route mustn't stop the worker
+            log.warning("trip %s keeps its sections: re-cut failed (%s)", trip.pk, type(exc).__name__)
+            continue
+        if not secs:
+            log.warning("trip %s keeps its sections: re-cut made none", trip.pk)
+            continue
+        changed = secs != trip.sections
+        fields = {"sections_key": key}
+        if changed:
+            fields.update(sections=secs, revision=F("revision") + 1)
+        n = Trip.objects.filter(pk=trip.pk, revision=trip.revision, sections_key=trip.sections_key).update(**fields)
+        if n and changed:
+            done.append(trip.pk)
+            log.info("trip %s re-cut into %d sections for the current regions", trip.pk, len(secs))
+    if done:
+        _match_cache.clear()
+    return done
 
 
 # ── snapshots ──
@@ -389,6 +439,47 @@ def key_ok(needs_key, keys):
 
 def forget_secret_cache():
     _secret_cache.clear()
+
+
+# A replaced key starts afresh. Every read of a keyed feed notes the key's generation before it
+# fetches; a read that finishes after the key was replaced is dropped, so neither its snapshot nor
+# its refusal outlives the old key. One lock orders "replace" against "store a keyed read".
+_key_gen: dict = {}               # secret name → generation
+_key_lock = threading.Lock()
+
+
+def key_generation(name):
+    return _key_gen.get(name, 0)
+
+
+def store_keyed_read(name, gen, write):
+    """Run ``write()`` (store a read made with generation ``gen`` of key ``name``) unless the key
+    was replaced since; True when it ran."""
+    if not name:
+        write()
+        return True
+    with _key_lock:
+        if _key_gen.get(name, 0) != gen:
+            return False
+        write()
+        return True
+
+
+def forget_key_reads(name):
+    """The key ``name`` was replaced: drop every snapshot and check its feeds made with the old key,
+    so a refusal or a snapshot of the old key can't speak for the new one. Its feeds read "not read
+    yet" until the new key's first reads."""
+    feeds = [k for k, f in FEEDS.items() if f.needs_key == name]
+    with _key_lock:
+        _key_gen[name] = _key_gen.get(name, 0) + 1
+        with transaction.atomic():
+            FeedSnapshot.objects.filter(key__in=feeds).delete()
+            ProviderCheck.objects.filter(key__in=feeds).update(checked_at=None, ok=False, error="", failures=0,
+                                                               next_at=None)
+        with _snap_lock:
+            for k in feeds:
+                _snap_cache.pop(k, None)
+        _match_cache.clear()
 
 
 class Loaded(tuple):
@@ -604,8 +695,7 @@ def key_state(name, keys=None, checks=None):
     if name not in keys:
         return "missing"
     checks = ProviderCheck.objects.all() if checks is None else checks
-    feeds = {k for k, f in FEEDS.items() if f.needs_key == name}
-    if any(c.key in feeds and not c.ok and c.error == KEY_REJECTED for c in checks):
+    if key_refused(name, {c.key: c.error for c in checks if not c.ok}):
         return "rejected"
     return "ok"
 
@@ -646,5 +736,6 @@ def seed_fields():
         "origin_lon": seed["origin"]["lon"], "dest_label": seed["dest"]["name"],
         "dest_lat": seed["dest"]["lat"], "dest_lon": seed["dest"]["lon"], "crossing": seed["crossing"] or "",
         "shown_first": True, "position": 0, "route": route, "sections": seed["sections"],
+        "sections_key": segments.sections_key(),
         "route_source": "bundled", "built_at": now_utc(),
     }

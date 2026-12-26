@@ -153,7 +153,7 @@ def _airdrie_trip():
 
 def _ab_road_report(test):
     """A 511 Alberta winter road report saying Closed on the Airdrie trip's first Alberta stretch, its
-    report 5 min short of the 48 h limit, so it lapses at +5 min while every other report (an hour
+    report 5 min short of its limit (``state.ROAD_REPORT_STALE``), so it lapses at +5 min while every other report (an hour
     old), the Alberta events read and everything else stay current. Reports carry no direction."""
     from road_conditions import match
 

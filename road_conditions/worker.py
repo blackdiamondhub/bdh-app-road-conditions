@@ -134,6 +134,12 @@ def wait_for_schema(sleep=time.sleep, ready=None):
 
 def _loop():
     wait_for_schema()
+    try:
+        store.upgrade_sections()
+    except Exception as exc:  # noqa: BLE001 - a failed re-cut leaves the old sections; polling goes on
+        log.error("section upgrade failed (%s)", type(exc).__name__)
+    finally:
+        close_old_connections()
     last_sweep = 0.0
     while True:
         _wake.clear()
@@ -238,6 +244,7 @@ def _read_and_store(key, http, now):
     rev, bbox = store.corridor()                  # one committed row: revision and bbox together
     started = now or datetime.now(timezone.utc)
     secrets = {}
+    gen = store.key_generation(f.needs_key) if f.needs_key else 0   # before the key is read
     if f.needs_key:
         code = store.provider_key(f.needs_key)
         if not code:
@@ -249,16 +256,25 @@ def _read_and_store(key, http, now):
     try:
         data = f.fetch(ctx)
     except ProviderError as exc:
-        _failed(key, exc.reason, exc.retry_after)
+        if not store.store_keyed_read(f.needs_key, gen, lambda: _failed(key, exc.reason, exc.retry_after)):
+            log.info("%s: read made with a replaced key dropped", key)
         return False
     except Exception as exc:  # noqa: BLE001 - a parser bug is a failed read, never a crash
-        _failed(key, f"{type(exc).__name__} in the parser", None)
+        reason = f"{type(exc).__name__} in the parser"
+        store.store_keyed_read(f.needs_key, gen, lambda: _failed(key, reason, None))
         return False
-    stored = store.save_snapshot(key, data, started, rev, bbox if f.corridor else None)
-    ProviderCheck.objects.update_or_create(key=key, defaults={
-        "checked_at": started, "ok": True, "error": "", "failures": 0,
-        "next_at": started + timedelta(seconds=f.interval_s)})
-    return stored
+    out = []
+
+    def write():
+        out.append(store.save_snapshot(key, data, started, rev, bbox if f.corridor else None))
+        ProviderCheck.objects.update_or_create(key=key, defaults={
+            "checked_at": started, "ok": True, "error": "", "failures": 0,
+            "next_at": started + timedelta(seconds=f.interval_s)})
+
+    if not store.store_keyed_read(f.needs_key, gen, write):
+        log.info("%s: read made with a replaced key dropped", key)
+        return False
+    return out[0]
 
 
 def _failed(key, reason, retry_after):

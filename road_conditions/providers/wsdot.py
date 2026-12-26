@@ -16,8 +16,12 @@ CAMERAS = BASE + "/HighwayCameras/HighwayCamerasREST.svc/GetCamerasAsJson"
 WEATHER = BASE + "/WeatherInformation/WeatherInformationREST.svc/GetCurrentWeatherInformationAsJson"
 IMAGE_HOSTS = ("images.wsdot.wa.gov",)
 KEY = "wsdot_access_code"
-# WSDOT's answers to a code it won't take.
+# WSDOT's answers to a code it won't take, at save time (the check sends nothing else that could be
+# wrong, so a 400 there is about the code).
 REFUSED = ("HTTP 400", "HTTP 401", "HTTP 403")
+# While polling, only an authorisation answer is a verdict on the code: a bare 400 can be about the
+# request itself and reads as "not answering" (lead ruling).
+POLL_REFUSED = ("HTTP 401", "HTTP 403")
 
 
 def _get(ctx, feed_key, url):
@@ -27,7 +31,7 @@ def _get(ctx, feed_key, url):
     try:
         body = ctx.http.json(feed_key, url, {"AccessCode": code})
     except ProviderError as exc:
-        if exc.reason in REFUSED:   # the saved code turned down: Settings says so, not "not answering"
+        if exc.reason in POLL_REFUSED:   # the saved code turned down: Settings says so, not "not answering"
             raise ProviderError(feed_key, KEY_REJECTED) from None
         raise
     if not isinstance(body, list):

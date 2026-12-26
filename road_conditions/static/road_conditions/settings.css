@@ -72,6 +72,9 @@ a.rcs-btn:hover { color: inherit; }
 .rcs-src .rcs-code-form, .rcs-src .rcs-saved { gap: 8px; }
 .rcs-src .rcs-code .rcs-in { width: 280px; }
 .rcs-src .rcs-mask { width: 280px !important; }
+/* One width for "Save key", "Checking…" and "Replace", so the field doesn't move as the label changes
+ * and the 511 Alberta and WSDOT boxes line up. */
+.rcs-src .rcs-code .rcs-btn { flex: none; min-width: 132px; white-space: nowrap; }
 @container (max-width: 700px) {
   .rcs-src { flex-wrap: wrap; }
   .rcs-src .ctl.rcs-code { width: 100%; justify-content: flex-start; }

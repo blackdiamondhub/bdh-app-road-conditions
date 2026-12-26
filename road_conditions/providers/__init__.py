@@ -69,6 +69,15 @@ def key_names():
     return sorted({f.needs_key for f in FEEDS.values() if f.needs_key})
 
 
+def key_refused(name, errors):
+    """The one refusal rule, for Settings, the page and voice: the provider turned the key ``name``
+    down when *any* feed needing it reported a refusal on its latest read. ``errors``: feed key →
+    the latest read's error ("" or None when the read was good)."""
+    from .base import KEY_REJECTED
+
+    return bool(name) and any(errors.get(k) == KEY_REJECTED for k, f in FEEDS.items() if f.needs_key == name)
+
+
 def border_name(before, after):
     """The cut where the route goes from region ``before`` into ``after`` (either may be None):
     two covered regions meet at their named border, and leaving or entering coverage altogether

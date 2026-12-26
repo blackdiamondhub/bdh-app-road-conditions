@@ -55,7 +55,7 @@ body.rc-page .content-wrapper { padding: 0; }
 .rc-banner .rc-asof { font-size: 16px; opacity: .9; margin-top: 4px; }
 .rc-banner .rc-asof b { font-weight: 700; }
 .rc-banner .rc-zone { font-weight: 400; opacity: .85; }
-.rc-admin { font-size: 17px; margin: 8px 0 0; color: var(--muted, #555); }
+.rc-admin { font-size: 17px; margin: 8px 0 0; color: var(--dim); }
 .rc-est { text-align: right; padding-left: 26px; border-left: 2px solid rgba(255,255,255,.3); min-width: 0; }
 .rc-est .rc-el { font-size: 14px; letter-spacing: .14em; text-transform: uppercase; opacity: .85; font-weight: 700; }
 .rc-est .rc-ev2 { font-size: 40px; font-weight: 700; line-height: 1.1; white-space: nowrap; }
@@ -126,8 +126,8 @@ body.theme-night .rc-list { --hub-scroll-hint-bg: #07080c; }
 .rc-ev.none { color: var(--dim); } .rc-ev.unknown { color: var(--mut); }
 .rc-ev.rc-ev-stale { opacity: .85; }
 .rc-ev.rc-stale-line { color: #e8eef5; font-size: 17px; }
-.rc-stn { font-size: 18px; color: var(--mut); margin-top: 10px; display: flex; gap: 8px; align-items: center; }
-.rc-stn svg { width: 18px; height: 18px; color: var(--acc); flex: none; }
+.rc-stn { font-size: 18px; color: var(--mut); margin-top: 10px; display: flex; gap: 8px; align-items: flex-start; line-height: 1.35; }
+.rc-stn svg { width: 18px; height: 18px; color: var(--acc); flex: none; margin-top: 3px; }
 .rc-stn-old { color: #e8eef5; white-space: nowrap; }
 .rc-stn-old svg { display: inline-block; vertical-align: -3px; width: 16px; height: 16px; margin-right: 3px; color: #e8eef5; }
 .rc-details { font-size: 18px; line-height: 1.4; color: var(--mut); margin-top: 6px; overflow-wrap: anywhere; }
@@ -417,7 +417,7 @@ body.rc-sheet-open { padding-bottom: 380px; }
   .rc-tm { font-size: 15px; } .rc-tm b { font-size: 17px; } .rc-tm .rc-dl, .rc-tm .rc-no { font-size: 13px; }
   .rc-chev svg { width: 24px; height: 24px; }
   .rc-exp { padding: 2px 12px 14px 18px; }
-  .rc-ev { font-size: 17px; } .rc-stn { font-size: 15px; flex-wrap: wrap; } .rc-details { font-size: 16px; }
+  .rc-ev { font-size: 17px; } .rc-stn { font-size: 15px; } .rc-stn svg { margin-top: 1px; } .rc-details { font-size: 16px; }
   .rc-pass { padding: 10px 12px; } .rc-pass h3 { font-size: 18px; }
   .rc-nums { gap: 8px 18px; } .rc-num .rc-v { font-size: 26px; } .rc-num .rc-v.txt { font-size: 19px; line-height: 26px; }
   .rc-restr { grid-template-columns: 1fr; gap: 0; font-size: 16px; } .rc-restr .rc-mine { font-size: 18px; margin-bottom: 4px; }

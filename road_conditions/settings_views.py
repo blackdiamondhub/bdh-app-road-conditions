@@ -26,8 +26,7 @@ from django.views.decorators.http import require_GET, require_POST
 from . import durations, estimate, routing, segments, store, text
 from .geo import haversine
 from .models import FeedSnapshot, ProviderCheck, RouteDraft, Trip
-from .providers import FEEDS, REGIONS, Http, ProviderError, ab511, border, wsdot
-from .providers.base import KEY_REJECTED
+from .providers import FEEDS, REGIONS, Http, ProviderError, ab511, border, key_refused, wsdot
 
 log = logging.getLogger(__name__)
 
@@ -116,7 +115,7 @@ def source_status(feeds, checks, snaps, fm, now, cfg=None, keys=(), trips=()):
     mine = [checks[k] for k in feeds if k in checks and checks[k].checked_at]
     bad = sorted((c for c in mine if not c.ok), key=lambda c: c.checked_at, reverse=True)
     if cfg and cfg.get("needs_key"):
-        if any(c.error == KEY_REJECTED for c in bad):
+        if key_refused(cfg["needs_key"], {c.key: c.error for c in bad}):
             return dict(out, cls="err", icon="✕", rejected=True,
                         text=f"{cfg['provider']} doesn't accept the saved {_short(cfg)} · {read}",
                         text2=f"{cfg['name']} sections show “Unknown” until it's replaced.")
@@ -569,9 +568,10 @@ def _save_key(source, value):
         log.error("vault write failed (%s)", type(exc).__name__)
         return _err(f"Not saved: the hub's vault didn't answer. Try again. {kept}", 502, tone="info")
     store.forget_secret_cache()
-    # The new key's feeds start afresh: no backoff left from the old key, "not read yet" until read.
+    # The new key's feeds start afresh: no snapshot, refusal or backoff left from the old key, "not
+    # read yet" until read.
+    store.forget_key_reads(name)
     feeds = [k for k, f in FEEDS.items() if f.needs_key == name]
-    ProviderCheck.objects.filter(key__in=feeds).update(checked_at=None, ok=False, error="", failures=0, next_at=None)
     from . import worker
 
     worker.refresh_now(feeds)

@@ -105,8 +105,10 @@ class VoiceTests(VoiceRuleMixin, unittest.TestCase):
     def test_no_wsdot(self):
         a = say("no_wsdot", H.pullman, "fwd", WA)
         self.check_rules(a)
+        # No key: no road reports for any section, so no drive time either (lead ruling: one treatment
+        # for missing, refused and lapsed road data).
         self.assertEqual(a["say"], "I don't have road reports for the way to Pullman. "
-                                   "About four hours and forty minutes of driving.")
+                                   + estimate.SPOKEN_CHECKING)
 
     def test_caution_never_calls_an_unreporting_section_open(self):
         def mutate(data, meta):

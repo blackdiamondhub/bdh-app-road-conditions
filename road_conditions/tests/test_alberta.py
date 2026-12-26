@@ -165,8 +165,11 @@ class ValidateKeyTests(unittest.TestCase):
         # HTTP error would show "Not answering" instead.
         from road_conditions.providers import FEEDS, FetchContext, wsdot
 
+        # A refusal while polling is 401/403 for every keyed provider; 511 Alberta also answers an
+        # unknown key with 400 "Invalid Key" (recorded). A bare 400 from WSDOT isn't a verdict on the
+        # code (lead ruling): it stays "HTTP 400", so one bad request can't mark the code refused.
         cases = {"ab511_key": ((400, b'"Invalid Key"'), (401, b""), (403, b"")),
-                 "wsdot_access_code": ((400, b""), (401, b""), (403, b""))}
+                 "wsdot_access_code": ((401, b""), (403, b""))}
         keyed = {f.needs_key for f in FEEDS.values() if f.needs_key}
         self.assertEqual(keyed, set(cases))
         for key_feed, f in ((k, f) for k, f in FEEDS.items() if f.needs_key):
@@ -178,6 +181,12 @@ class ValidateKeyTests(unittest.TestCase):
                         f.fetch(ctx)
                     self.assertEqual(cm.exception.reason, KEY_REJECTED)
                     self.assertNotIn(KEYLIKE, str(cm.exception))
+        for key_feed, f in ((k, f) for k, f in FEEDS.items() if f.needs_key == wsdot.KEY):
+            with self.subTest(feed=key_feed, status="bare 400"):
+                ctx = FetchContext(secrets={wsdot.KEY: KEYLIKE}, http=Http(session=_Session(_Resp(400, b""))))
+                with self.assertRaises(ProviderError) as cm:
+                    f.fetch(ctx)
+                self.assertEqual(cm.exception.reason, "HTTP 400")
         ctx = FetchContext(secrets={wsdot.KEY: KEYLIKE}, http=Http(session=_Session(_Resp(500, b""))))
         with self.assertRaises(ProviderError) as cm:
             FEEDS["wsdot.alerts"].fetch(ctx)
@@ -277,7 +286,7 @@ class RoadReportLineTests(unittest.TestCase):
                 self.assertEqual(self.lines_for(row, rep["id"]), [])
 
     def test_no_report_never_implies_open(self):
-        trip, _, secs, line = _trip()
+        trip, route, secs, line = _trip()
         data, meta, _ = V.build("open")
         _bare(data)
         m = match.match_trip(H.roads(secs), secs, line, data)
@@ -287,7 +296,12 @@ class RoadReportLineTests(unittest.TestCase):
         st = state.evaluate(trip, secs, m, meta, "fwd", NOW, BC)
         row = next(r for r in st["rows"] if r["idx"] == sec["idx"])
         self.assertEqual(row["road_report"], {"kind": "no_report"})
-        self.assertNotIn("road_report", row["closure_sources"])
+        # No Report is no evidence: the stretch is Unknown, never Open, and the trip has no number.
+        self.assertIs(row["closure_sources"]["road_report"], False)
+        self.assertEqual((row["state"], row["note"]), ("unknown", "No winter road report"))
+        e = estimate.for_trip(trip, route, secs, st, NOW)
+        self.assertIsNone(e["minutes"])
+        self.assertEqual(e["why"], estimate.WHY_CHECKING)
 
     def test_other_condition_is_info(self):
         st, row, rep, _ = self.run_with("other")

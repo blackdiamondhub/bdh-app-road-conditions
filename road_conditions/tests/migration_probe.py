@@ -9,8 +9,8 @@ Steps:
   old     migrate to 0002 (the 0.1.x schema) and write 0.1.x-shaped rows
   latest  migrate everything (an upgrade)
   back    migrate back to 0002 (a rollback)
-  start   migrate everything, then do what the worker does on start: check the
-          schema and read one feed (stubbed) into a snapshot
+  start   migrate everything, then do what the worker does on start: re-cut trips saved
+          under older section rules, check the schema and read one feed (stubbed) into a snapshot
 """
 from __future__ import annotations
 
@@ -66,6 +66,23 @@ def _cached_trip(apps):
         key=routing._key("osrm", routing.route_url([o, d])), created_at=T0, body=body)
 
 
+def _airdrie_0_2_trip(apps):
+    """Sun Peaks → Airdrie as 0.2.0b7 saved it: the OSRM route, and the sections 0.2.0b7's
+    build_sections cut from it (fixture made by running v0.2.0b7's code), BC then "End of coverage"."""
+    import gzip
+    from pathlib import Path
+
+    from road_conditions import segments
+
+    fix = Path(__file__).parent / "fixtures"
+    route = segments.route_from_osrm(json.load(gzip.open(fix / "osrm_airdrie.json.gz")))
+    sections = json.loads((fix / "airdrie_sections_0_2_0b7.json").read_text(encoding="utf-8"))
+    apps.get_model("road_conditions", "Trip").objects.create(
+        name="Airdrie", origin_label="Sun Peaks", origin_lat=50.88, origin_lon=-119.89, dest_label="Airdrie",
+        dest_lat=51.29, dest_lon=-114.01, crossing="", shown_first=False, position=3, revision=4,
+        route=_untimed(route), sections=sections, route_source="osrm", built_at=T0)
+
+
 def _old():
     from django.core.management import call_command
     from django.db import connection
@@ -79,6 +96,7 @@ def _old():
     seed.route = _untimed(seed.route)
     seed.save()
     _cached_trip(apps)
+    _airdrie_0_2_trip(apps)
     Trip.objects.create(
         name="Custom", origin_label="A", origin_lat=47.57, origin_lon=-122.22, dest_label="B", dest_lat=46.73,
         dest_lon=-117.18, crossing="", shown_first=False, position=1, revision=3,
@@ -111,6 +129,9 @@ def _start():
     from road_conditions.providers.base import Feed
 
     assert worker.schema_ready()
+    from road_conditions import store
+
+    store.upgrade_sections()     # what worker._loop does first
     o = FEEDS["border.cbp"]
     FEEDS["border.cbp"] = Feed(o.key, o.provider, o.label, o.interval_s, o.stale_s,
                                lambda ctx: {"records": [{"port": "Sumas", "minutes": 5}]}, o.needs_key, o.corridor)

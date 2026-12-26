@@ -525,8 +525,14 @@ class AbKeyTests(_Base):
         return resp, session, "\n".join(logs.output)
 
     def test_accepted_key_is_stored_and_its_feeds_start_afresh(self):
+        from road_conditions.models import FeedSnapshot
+
         ProviderCheck.objects.create(key="ab511.events", checked_at=H.CAPTURED, ok=False, error=KEY_REJECTED,
                                      failures=3)
+        ProviderCheck.objects.create(key="ab511.cameras", checked_at=H.CAPTURED, ok=True, error="", failures=0)
+        # Last good reads made with the old key: they must not speak for the new one.
+        for k in ("ab511.winterroads", "ab511.cameras", "drivebc.events"):
+            store.save_snapshot(k, {"records": [{"id": k}]}, H.CAPTURED, store.corridor()[0], None)
         stations = H.raw("ab511_stations.json")
         with mock.patch("road_conditions.worker.refresh_now") as refresh:
             resp, session, logs = self.save_key(FakeResp(200, stations))
@@ -534,9 +540,12 @@ class AbKeyTests(_Base):
         self.assertEqual(resp.json(), {"ok": True})
         self.assertEqual(self.vault[AB_SECRET], SENTINEL)
         self.assertIn("weatherstations", session.urls[0])
-        check = ProviderCheck.objects.get(key="ab511.events")
-        self.assertIsNone(check.checked_at)
-        self.assertEqual((check.failures, check.error), (0, ""))
+        for k in ("ab511.events", "ab511.cameras"):
+            check = ProviderCheck.objects.get(key=k)
+            self.assertIsNone(check.checked_at)
+            self.assertEqual((check.ok, check.failures, check.error), (False, 0, ""))
+        self.assertEqual(sorted(FeedSnapshot.objects.values_list("key", flat=True)), ["drivebc.events"])
+        self.assertEqual(store.key_state("ab511_key"), "ok")
         refresh.assert_called_once()
         self.assertTrue(all(k.startswith("ab511.") for k in refresh.call_args[0][0]))
         self.assertNotIn(SENTINEL, resp.content.decode())

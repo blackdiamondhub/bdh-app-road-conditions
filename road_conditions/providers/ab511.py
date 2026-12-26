@@ -355,6 +355,28 @@ def station_name(lat, lon):
     return name_at(lat, lon) or "Weather station"
 
 
+def _temp_unit(s):
+    """``"F"`` when the station says its temperatures are Fahrenheit, else ``"C"``.
+
+    The API sends no unit today and its readings are °C (module docstring), so °C is assumed. Should
+    it start naming a unit (any field whose name contains "unit"), that unit is honoured."""
+    for k, v in s.items():
+        if "unit" in str(k).lower() and isinstance(v, str):
+            word = v.strip().lower().lstrip("°º ")
+            if word in ("f", "fahrenheit", "degf", "deg f"):
+                return "F"
+            if word in ("c", "celsius", "degc", "deg c"):
+                return "C"
+    return "C"
+
+
+def _celsius(value, unit):
+    """Degrees Celsius, converted from Fahrenheit without rounding (the page rounds via fmt.temp)."""
+    if value is None or unit != "F":
+        return value
+    return (value - 32) * 5 / 9
+
+
 def parse_stations(body, bbox):
     out = []
     for s in body:
@@ -366,14 +388,16 @@ def parse_stations(body, bbox):
         reported = unix(s.get("LastUpdated"))
         if reported is None:
             raise ProviderError("ab511.stations", "corridor station without LastUpdated")
+        unit = _temp_unit(s)
         out.append({
             "id": f"ab511:{s['Id']}",
             "provider": PROVIDER,
             "name": station_name(lat, lon),
             "lat": lat, "lon": lon, "elevation": None,
-            # Celsius, not the Fahrenheit the docs claim (see the module docstring); never converted.
-            "air_c": number(s.get("AirTemperature")),
-            "road_c": number(s.get("PavementTemperature")),
+            # Celsius as sent (not the Fahrenheit the docs claim; see the module docstring), unless the
+            # station names another unit.
+            "air_c": _celsius(number(s.get("AirTemperature")), unit),
+            "road_c": _celsius(number(s.get("PavementTemperature")), unit),
             "surface": None, "snow_cm": None,
             "reported_at": iso(reported),
             "forecast": [],

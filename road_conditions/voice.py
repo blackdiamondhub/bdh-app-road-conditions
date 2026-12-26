@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 from . import estimate as E
+from . import state as S
 from . import text as T
 from .providers import BORDERS_SPOKEN, REGIONS
 from .providers.base import parse_iso
@@ -166,7 +167,7 @@ def _gap_sentence(rows, dest):
     gaps are all in one, name the region (UX 9): "There's no road data for the Alberta part." when
     the hub has no key for it, "The Alberta part isn't reporting." when its reports are down or stale.
     Never keys, providers or Settings."""
-    gaps = [r for r in rows if r["state"] not in ("open", "caution", "closed")]
+    gaps = [r for r in rows if S.gap(r)]
     regions = {r["section"].get("region") for r in rows}
     where = {r["section"].get("region") for r in gaps}
     if len(regions) > 1 and len(where) == 1:
@@ -230,7 +231,7 @@ def spoken(trip, st, fmt, now):
         caution = _caution_phrase(rows, direction, used)
         restricted = pass_s and any(w in pass_s for w in LEVEL_SPOKEN.values())
         # Sections without a current report: never call them open.
-        gaps = any(r["state"] not in ("open", "caution", "closed") for r in rows)
+        gaps = any(S.gap(r) for r in rows)
         gap_s = _gap_sentence(rows, dest) if gaps else None
         if restricted:
             out = [pass_s]

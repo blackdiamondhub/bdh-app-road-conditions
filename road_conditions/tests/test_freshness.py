@@ -156,7 +156,7 @@ class TwoClockTests(unittest.TestCase):
             trip_fn, fmt, rec, put, _ = TABLE[feed]
             at, read = NOW - timedelta(minutes=3), NOW - timedelta(minutes=2)
             if state.REPORT_STALE[feed] > timedelta(hours=20):
-                # Winter road reports keep for 48 h: put the lapse inside change_times' 24 h horizon.
+                # Winter road reports keep for 24 h: put the lapse inside change_times' 24 h horizon.
                 at = NOW - state.REPORT_STALE[feed] + timedelta(hours=1)
             put(rec(data), at)
             meta[feed]["checked_at"] = read

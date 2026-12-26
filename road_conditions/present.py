@@ -264,9 +264,9 @@ def border_card(trip, st, fmt, now):
 
 def _est_words(e):
     if not e["ok"]:
+        # No promise for "Some sections have no road reports": a missing key won't fix itself (lead ruling).
         return {"ok": False, "headline": estimate.headline(e), "why": e["why"] or "",
                 "note": {estimate.WHY_CLOSED: "Shown again when it reopens",
-                         estimate.WHY_CHECKING: "Shown again when road reports update",
                          estimate.WHY_NOT_RECOMMENDED: "Shown again when the advisory ends"}.get(e["why"], "")}
     parts = [{"text": f"{T.duration(p['min'])} {p['label']}", "bold": p["kind"] == "delay"} for p in e["parts"]]
     return {"ok": True, "headline": estimate.headline(e), "parts": parts,
