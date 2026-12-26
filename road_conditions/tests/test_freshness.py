@@ -72,6 +72,14 @@ def _pass_row(st):
     return _row_of(st, lambda r: r["pass_state"] and r["pass_state"]["kind"] == "wsdot")
 
 
+def _ab_rows(st):
+    return [r for r in st["rows"] if r["section"]["region"] == "AB"]
+
+
+def _ab_records(feed):
+    return lambda d: d[feed]["records"]       # every record: the Alberta sections use several
+
+
 def _summit_row(st):
     return _row_of(st, lambda r: r["pass_state"] and r["pass_state"]["kind"] == "station")
 
@@ -88,6 +96,11 @@ TABLE = {
     "border.cbsa": (H.sumas, BC, _cbsa, _set("reported_at"), lambda st: _wait(st, "CA")["fresh"]),
     "drivebc.hef": (H.sumas, BC, _hef, _set("issued_at"),
                     lambda st: any(r["forecasts_current"] for r in st["rows"])),
+    "ab511.stations": (H.airdrie, BC, _ab_records("ab511.stations"), _set("reported_at"),
+                       lambda st: any(r.get("station_ok") for r in _ab_rows(st))),
+    # A winter road report is closure evidence: while one lapses its section has no current evidence.
+    "ab511.winterroads": (H.airdrie, BC, _ab_records("ab511.winterroads"), _set("reported_at"),
+                          lambda st: all(r["closure_current"] for r in _ab_rows(st))),
 }
 
 
@@ -142,6 +155,9 @@ class TwoClockTests(unittest.TestCase):
             data, meta = copy.deepcopy(self.data), copy.deepcopy(self.meta)
             trip_fn, fmt, rec, put, _ = TABLE[feed]
             at, read = NOW - timedelta(minutes=3), NOW - timedelta(minutes=2)
+            if state.REPORT_STALE[feed] > timedelta(hours=20):
+                # Winter road reports keep for 48 h: put the lapse inside change_times' 24 h horizon.
+                at = NOW - state.REPORT_STALE[feed] + timedelta(hours=1)
             put(rec(data), at)
             meta[feed]["checked_at"] = read
             with self.subTest(feed=feed):

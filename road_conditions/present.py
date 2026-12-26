@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from . import camproxy, estimate, mapdata, store
 from . import text as T
 from .match import chord_bearing, pick_cameras
-from .providers import REGIONS, provider_name
+from .providers import REGIONS, provider_name, region_of_provider
 from .providers.base import CAM_ID, parse_iso
 
 CHIP = {"open": ("open", "Open"), "caution": ("caution", "Caution"), "closed": ("closed", "Closed"),
@@ -68,6 +68,8 @@ def _camera_view(cam, sec, fmt, now, direction):
     return {"id": cam["id"], "name": cam["name"], "stale": stale, "v": v,
             "time": fmt.time(when) if when else "", "src": f"cam/{cam['id']}?v={v}",
             "provider": provider_name(cam.get("provider")),
+            # Small stills (the provider's ``native_stills``): the viewer caps them at 2x their size.
+            "native": bool((REGIONS.get(region_of_provider(cam.get("provider"))) or {}).get("native_stills")),
             "sub": " · ".join(sub),
             # For the map preview: where it is, which way it looks, and the picture's time (epoch ms).
             "lat": cam.get("lat"), "lon": cam.get("lon"),
@@ -85,8 +87,17 @@ def _facts(sec, m, row, fmt, now):
                 "stale": not row.get("station_ok"),
                 "time": fmt.time(st.get("reported_at"))}
     if m.get("surfaces"):
-        return {"kind": "surface", "surface": m["surfaces"][0]["text"]}
+        cfg = REGIONS.get(sec["region"]) or {}
+        return {"kind": "surface", "surface": m["surfaces"][0]["text"], "provider": cfg.get("provider", "")}
     return {"kind": "none"}
+
+
+def _report_facts(row):
+    """The winter road report facts line ("511 Alberta road report: bare and dry · 7:40 AM"), or
+    "No winter road report"; None when the row's reports say something its lines already show."""
+    if row["state"] == "nodata":
+        return None
+    return row.get("road_report")
 
 
 def _key_line(view, pass_line):
@@ -122,7 +133,8 @@ def rows(trip, st, fmt, now, direction, est=None, cams_of=None):
         sec = r["section"]
         m = matched["sections"][sec["idx"]]
         chip = CHIP.get(r["state"], CHIP["unknown"])
-        not_updating = r["state"] == "stale" or (r["state"] == "unknown" and (
+        # A refused key reads Unknown on every row it covers (UX), whatever its stations last said.
+        not_updating = r["state"] == "stale" or (r["state"] == "unknown" and not r.get("rejected") and (
             r.get("station_stale") or (r.get("pass_state") and r["pass_state"]["reported_at"]
                                        and not r["pass_state"]["fresh"])))
         if not_updating:
@@ -156,6 +168,7 @@ def rows(trip, st, fmt, now, direction, est=None, cams_of=None):
             # The banner already says when reports stopped; a row repeats it only when its time differs.
             "stale_line": (r.get("stale") or r["state"] == "stale") and row_as_of != banner_as_of,
             "facts": _facts(sec, m, r, fmt, now),
+            "report": _report_facts(r),
             "cams": cams, "cams_more4": max(0, len(cams) - THUMBS_WIDE), "cams_more3": max(0, len(cams) - THUMBS_MID),
             "provider": cfg.get("provider", ""),
             "no_cams_note": (r.get("note") if r["state"] == "nodata" else "No cameras on this section"),
@@ -191,10 +204,9 @@ def _pass_view(sec, r, m, fmt, now, direction):
     """The pass block inside its section's row (UX 0.2: no side card)."""
     p, ps = sec["pass"], r["pass_state"]
     if r["state"] == "nodata":
-        needs_key = (REGIONS.get(sec["region"]) or {}).get("needs_key")
-        return {"name": p["name"], "nodata": True,
-                "note": ("No pass report. Washington conditions need a WSDOT access code; an admin can add it "
-                         "in Settings → Road Conditions.") if needs_key else "No pass report for this section."}
+        # Guests never see key wording; the admin line (``admin_line``) says what to do.
+        return {"name": p["name"], "nodata": True, "note": "No pass report for this section.",
+                "site": (REGIONS.get(sec["region"]) or {}).get("site", "")}
     card = {"name": p["name"], "nodata": False, "kind": ps["kind"] if ps else None,
             "fresh": bool(ps and ps["fresh"]), "time": fmt.time(ps["reported_at"]) if ps and ps["reported_at"] else ""}
     reading = ps["reading"] if ps else None
@@ -254,7 +266,8 @@ def _est_words(e):
     if not e["ok"]:
         return {"ok": False, "headline": estimate.headline(e), "why": e["why"] or "",
                 "note": {estimate.WHY_CLOSED: "Shown again when it reopens",
-                         estimate.WHY_CHECKING: "Shown again when road reports update"}.get(e["why"], "")}
+                         estimate.WHY_CHECKING: "Shown again when road reports update",
+                         estimate.WHY_NOT_RECOMMENDED: "Shown again when the advisory ends"}.get(e["why"], "")}
     parts = [{"text": f"{T.duration(p['min'])} {p['label']}", "bold": p["kind"] == "delay"} for p in e["parts"]]
     return {"ok": True, "headline": estimate.headline(e), "parts": parts,
             "note": " · ".join(e["notes"] + [e["basis"]])}
@@ -301,11 +314,23 @@ def banner(st, fmt, trip, needs_setup, now=None):
             "as_of": fmt.time(as_of) if as_of and cls != "checking" else "",
             "as_of_word": AS_OF,
             "zone": fmt.zone_short(now),
-            "admin": (f"An admin can add a {needs_setup[0]} access code in Settings → Road Conditions."
-                      if needs_setup and st["word"] == "No road data" else ""),
             "icon": "clock" if stale else {"open": "open", "caution": "caution", "closed": "closed"}.get(cls, "unknown"),
             "checking": cls == "checking",
             }
+
+
+def admin_line(trip):
+    """What an admin should do about this trip's keyed providers ("Add a 511 Alberta key in Settings →
+    Road Conditions."), or "". Shown to admins only (``views``): guests never see key wording, and
+    the cached steps never carry it."""
+    out = []
+    for cfg, state in store.key_problems(trip):
+        if state == "missing":
+            out.append(f"Add a {cfg['key_label']} in Settings → Road Conditions.")
+        else:
+            out.append(f"{cfg['provider']} doesn't accept the saved {cfg['key_word'].split()[-1]}. "
+                       "Replace it in Settings → Road Conditions.")
+    return " ".join(out)
 
 
 def _view_at(trip, st, fmt, now, direction, needs_setup, route, cams_of=None):

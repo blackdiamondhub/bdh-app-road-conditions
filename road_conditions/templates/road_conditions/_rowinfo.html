@@ -13,7 +13,12 @@
 {% if r.facts.kind == "station" and not r.facts_dup %}
 <div class="rc-stn">{% include "road_conditions/_icon.html" with name="therm" %}<span>{{ r.facts.name }} weather station: {% if r.facts.air %}air {{ r.facts.air }}{% endif %}{% if r.facts.air and r.facts.road %}, {% endif %}{% if r.facts.road %}road {{ r.facts.road }}{% endif %}{% if r.facts.surface %}, {{ r.facts.surface|lower }}{% endif %}{% if r.facts.stale %} <span class="rc-stn-old">({% include "road_conditions/_icon.html" with name="clock" %}{{ r.facts.time }})</span>{% endif %}</span></div>
 {% elif r.facts.kind == "surface" %}
-<div class="rc-stn">{% include "road_conditions/_icon.html" with name="road" %}<span>WSDOT road report: {{ r.facts.surface }}</span></div>
+<div class="rc-stn">{% include "road_conditions/_icon.html" with name="road" %}<span>{{ r.facts.provider }} road report: {{ r.facts.surface }}</span></div>
+{% endif %}
+{% if r.report.kind == "report" %}
+<div class="rc-stn">{% include "road_conditions/_icon.html" with name="road" %}<span>{{ r.report.provider }} road report: {{ r.report.words }} · {% if r.report.stale %}<span class="rc-stn-old">{% include "road_conditions/_icon.html" with name="clock" %}{{ r.report.time }}</span>{% else %}{{ r.report.time }}{% endif %}</span></div>
+{% elif r.report.kind == "no_report" %}
+<div class="rc-stn">{% include "road_conditions/_icon.html" with name="road" %}<span>No winter road report</span></div>
 {% endif %}
 {% if r.pass %}{% include "road_conditions/_passblock.html" with p=r.pass %}{% endif %}
 {# The agencies' own words: closed by default, at every width (rule 31). #}

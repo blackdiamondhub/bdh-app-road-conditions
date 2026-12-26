@@ -1,6 +1,9 @@
-# Hand-picked places missing from GeoNames cities1000 (UX, #3). Coordinates from GeoNames/BC Geographical Names; checked 2026-12-06.
+# Hand-picked places missing from GeoNames cities1000 (UX, #3). Coordinates from GeoNames/BC Geographical Names; checked 2026-12-06; Field, Kicking Horse Pass and Lake Louise from GeoNames CA, 2026-12-26.
 # name	lat	lon	population	region
 Vantage	46.9476	-119.9875	74	WA
 George	47.0790	-119.8553	501	WA
 Snoqualmie Pass	47.4237	-121.4134	311	WA
 Coquihalla Summit	49.5980	-121.0910	0	BC
+Field	51.4000	-116.4855	169	BC
+Kicking Horse Pass	51.4528	-116.2869	0	BC
+Lake Louise	51.4254	-116.1789	1000	AB

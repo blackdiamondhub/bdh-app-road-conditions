@@ -87,15 +87,16 @@ PUBLIC = resolver("142.34.1.10")
 class AllowlistTests(TestCase):
     def test_allowlist_is_exactly_the_fixture_hosts(self):
         data = feed_data()
-        hosts = {urlsplit(c["image_url"]).hostname for k in ("drivebc.webcams", "wsdot.cameras")
+        hosts = {urlsplit(c["image_url"]).hostname for k in ("drivebc.webcams", "wsdot.cameras", "ab511.cameras")
                  for c in data[k]["records"] if c.get("image_url")}
         self.assertEqual(hosts, set(camproxy.ALLOWED_HOSTS))
 
     def test_no_access_code_in_any_image_url(self):
         data = feed_data()
-        for k in ("drivebc.webcams", "wsdot.cameras"):
+        for k in ("drivebc.webcams", "wsdot.cameras", "ab511.cameras"):
             for c in data[k]["records"]:
                 self.assertNotIn("accesscode", (c.get("image_url") or "").lower())
+                self.assertNotIn("key=", (c.get("image_url") or "").lower())
 
     def test_url_checks(self):
         for bad in ("http://www.drivebc.ca/a.jpg", "https://evil.example/a.jpg", "https://user@www.drivebc.ca/a.jpg",

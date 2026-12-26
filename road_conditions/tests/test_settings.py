@@ -15,6 +15,7 @@ from django.test import RequestFactory, TestCase
 from road_conditions import routing, settings_views, store
 from road_conditions.models import ProviderCheck, RouteDraft, Trip
 from road_conditions.providers import ProviderError
+from road_conditions.providers.base import KEY_REJECTED
 
 from . import helpers as H
 
@@ -22,7 +23,8 @@ SENTINEL = "SENTINEL-c0de-9f2e"
 SUN_PEAKS = SimpleNamespace(latitude=50.88, longitude=-119.89, has_coordinates=True, timezone="America/Vancouver")
 MERCER = {"label": "Mercer Island", "lat": 47.5707, "lon": -122.2221}
 PULLMAN = {"label": "Pullman", "lat": 46.7313, "lon": -117.1796}
-MUTATIONS = ("/settings/preview", "/settings/save", "/settings/rebuild", "/settings/delete", "/settings/wsdot")
+MUTATIONS = ("/settings/preview", "/settings/save", "/settings/rebuild", "/settings/delete", "/settings/wsdot",
+             "/settings/key/ab511", "/settings/key/wsdot")
 
 
 class FakeResp:
@@ -116,6 +118,11 @@ class AccessTests(_Base):
                     rf.post(url, "{}", content_type="application/json")
                 req.user = _guest()
                 self.assertEqual(view(req).status_code, 403)
+        for source in ("ab511", "wsdot"):
+            with self.subTest(source):
+                req = rf.post(f"/settings/key/{source}", "{}", content_type="application/json")
+                req.user = _guest()
+                self.assertEqual(settings_views.provider_key(req, source).status_code, 403)
 
     def test_real_admin_identity_passes(self):
         req = RequestFactory().get("/settings/")
@@ -171,17 +178,26 @@ class PageTests(_Base):
         self.assertIn(self.sumas.name, html)
         self.assertIn("Shown first", html)
         self.assertIn("Border: Sumas / Abbotsford-Huntingdon", html)
-        self.assertIn("Not set up. Washington sections show", html)
-        self.assertIn('id="rcs-code"', html)
+        # No trip goes into Washington or Alberta yet: a muted line, and a key form per keyed provider.
+        self.assertIn("No access code yet. No trip goes into Washington.", html)
+        self.assertIn("No key yet. No trip goes into Alberta.", html)
+        self.assertIn('data-url="' + H.app_url("settings/key/ab511") + '"', html)
+        self.assertIn('data-url="' + H.app_url("settings/key/wsdot") + '"', html)
+        self.assertIn('aria-label="511 Alberta developer key"', html)
+        self.assertIn('placeholder="Developer key"', html)
+        order = [html.index(s) for s in ("DriveBC · British Columbia", "511 Alberta</b>", "WSDOT · Washington",
+                                          "Border waits")]
+        self.assertEqual(order, sorted(order))
         self.assertIn("Place search by Photon, routes by OSRM.", html)
 
     def test_saved_code_is_never_shown(self):
         self.vault[store.WSDOT_SECRET] = SENTINEL
         html = self.html()
         self.assertNotIn(SENTINEL, html)
-        self.assertIn('value="Saved"', html)
+        self.assertIn('value="••••••••"', html)
         self.assertIn("Replace", html)
-        self.assertNotIn("Not set up", html)
+        self.assertIn("Code saved · not read yet", html)
+        self.assertNotIn("No access code yet", html)
 
     def test_no_road_data_pill_for_a_washington_trip_without_code(self):
         self.add_pullman()
@@ -437,9 +453,9 @@ class WsdotCodeTests(_Base):
     def test_accepted_code_is_stored(self):
         resp, session, logs = self.save_code(FakeResp(200, json.dumps(H.load("wsdot_passes.json")).encode()))
         self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), {"ok": True})
         self.assertEqual(self.vault[store.WSDOT_SECRET], SENTINEL)
-        self.assertIn("Working · checked", resp.json()["status"])
-        self.assertTrue(ProviderCheck.objects.get(key="wsdot.code").ok)
+        self.assertFalse(ProviderCheck.objects.filter(key="wsdot.code").exists())
         self.assertIn("GetMountainPassConditionsAsJson", session.urls[0])
         self.assertNotIn(SENTINEL, resp.content.decode())
         self.assertNotIn(SENTINEL, logs)
@@ -447,15 +463,15 @@ class WsdotCodeTests(_Base):
 
     def test_failures_keep_the_old_code_and_leak_nothing(self):
         self.vault[store.WSDOT_SECRET] = "old-code"
+        REFUSED = "Not saved: WSDOT didn't accept this code. The saved code is still in use."
+        NO_ANSWER = "Not saved: WSDOT didn't answer. Try again in a minute. The saved code is still in use."
         cases = {
-            "refused": (FakeResp(400, b"Bad Request"), 400, "Not saved: WSDOT didn't accept this code."),
-            "empty list": (FakeResp(200, b"[]"), 400, "Not saved: WSDOT didn't accept this code."),
-            "bad json": (FakeResp(200, b"<html>" + SENTINEL.encode()), 400, "Not saved: WSDOT didn't accept this code."),
-            "server error": (FakeResp(503, SENTINEL.encode()), 502, "Not saved: WSDOT didn't answer. Try again."),
-            "timeout": (requests.Timeout(f"https://wsdot.wa.gov/?AccessCode={SENTINEL}"), 502,
-                        "Not saved: WSDOT didn't answer. Try again."),
-            "connection": (requests.ConnectionError(f"AccessCode={SENTINEL}"), 502,
-                           "Not saved: WSDOT didn't answer. Try again."),
+            "refused": (FakeResp(400, b"Bad Request"), 400, REFUSED),
+            "empty list": (FakeResp(200, b"[]"), 400, REFUSED),
+            "bad json": (FakeResp(200, b"<html>" + SENTINEL.encode()), 400, REFUSED),
+            "server error": (FakeResp(503, SENTINEL.encode()), 502, NO_ANSWER),
+            "timeout": (requests.Timeout(f"https://wsdot.wa.gov/?AccessCode={SENTINEL}"), 502, NO_ANSWER),
+            "connection": (requests.ConnectionError(f"AccessCode={SENTINEL}"), 502, NO_ANSWER),
         }
         for name, (answer, status, message) in cases.items():
             with self.subTest(name):
@@ -485,6 +501,175 @@ class WsdotCodeTests(_Base):
                 resp, session, _ = self.save_code(FakeResp(200, b"[1]"), code=code)
                 self.assertEqual(resp.status_code, 400)
                 self.assertEqual(session.urls, [])
+
+
+AB_SECRET = "ab511_key"
+
+
+class AbKeyTests(_Base):
+    """The 511 Alberta key: checked against the smallest feed, stored only when accepted, never echoed."""
+
+    def setUp(self):
+        super().setUp()
+        self.admin()
+        self.assertGreaterEqual(len(SENTINEL), 8)     # passes KEY_SHAPE: the provider decides
+
+    def save_key(self, answer, key=SENTINEL, source="ab511"):
+        from road_conditions.providers import Http
+
+        session = FakeSession(answer)
+        with mock.patch("road_conditions.settings_views.Http", return_value=Http(session=session)), \
+                self.assertLogs(level=logging.DEBUG) as logs:
+            logging.getLogger("road_conditions").debug("start")
+            resp = self.post(f"/settings/key/{source}", {"key": key})
+        return resp, session, "\n".join(logs.output)
+
+    def test_accepted_key_is_stored_and_its_feeds_start_afresh(self):
+        ProviderCheck.objects.create(key="ab511.events", checked_at=H.CAPTURED, ok=False, error=KEY_REJECTED,
+                                     failures=3)
+        stations = H.raw("ab511_stations.json")
+        with mock.patch("road_conditions.worker.refresh_now") as refresh:
+            resp, session, logs = self.save_key(FakeResp(200, stations))
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(resp.json(), {"ok": True})
+        self.assertEqual(self.vault[AB_SECRET], SENTINEL)
+        self.assertIn("weatherstations", session.urls[0])
+        check = ProviderCheck.objects.get(key="ab511.events")
+        self.assertIsNone(check.checked_at)
+        self.assertEqual((check.failures, check.error), (0, ""))
+        refresh.assert_called_once()
+        self.assertTrue(all(k.startswith("ab511.") for k in refresh.call_args[0][0]))
+        self.assertNotIn(SENTINEL, resp.content.decode())
+        self.assertNotIn(SENTINEL, logs)
+
+    def test_failures_say_what_happened_to_the_saved_key(self):
+        refused = "Not saved: 511 Alberta didn't accept this key. "
+        no_answer = "Not saved: 511 Alberta didn't answer. Try again in a minute. "
+        wait = "Not saved: 511 Alberta asked the hub to wait. Try again in a minute. "
+        cases = {
+            "invalid key": (FakeResp(400, b'"Invalid Key"'), 400, refused),
+            "forbidden": (FakeResp(403, b""), 400, refused),
+            "empty list": (FakeResp(200, b"[]"), 400, refused),
+            "html": (FakeResp(200, b"<html>" + SENTINEL.encode()), 400, refused),
+            "rate limited": (FakeResp(429, b"Too Many Requests"), 502, wait),
+            "server error": (FakeResp(500, SENTINEL.encode()), 502, no_answer),
+            "timeout": (requests.Timeout(f"https://511.alberta.ca/api/v2/get/weatherstations?key={SENTINEL}"), 502,
+                        no_answer),
+            "connection": (requests.ConnectionError(f"key={SENTINEL}"), 502, no_answer),
+        }
+        for saved, kept in (("", "No key is saved yet."), ("old-key-123", "The saved key is still in use.")):
+            for name, (answer, status, message) in cases.items():
+                with self.subTest(name, saved=bool(saved)):
+                    self.vault.clear()
+                    if saved:
+                        self.vault[AB_SECRET] = saved
+                    store.forget_secret_cache()
+                    resp, _, logs = self.save_key(answer)
+                    self.assertEqual(resp.status_code, status)
+                    self.assertEqual(resp.json()["error"], message + kept)
+                    self.assertEqual(self.vault.get(AB_SECRET, ""), saved)
+                    self.assertNotIn(SENTINEL, resp.content.decode())
+                    self.assertNotIn(SENTINEL, logs)
+
+    def test_a_key_of_the_wrong_shape_makes_no_call(self):
+        for key in ("", "   ", "two words", "short", "x" * 101, "ключ-ключ-ключ"):
+            with self.subTest(key=key):
+                resp, session, _ = self.save_key(FakeResp(200, b"[1]"), key=key)
+                self.assertEqual(resp.status_code, 400)
+                self.assertEqual(resp.json()["tone"], "neutral")
+                self.assertEqual(resp.json()["error"], "Not saved: that doesn't look like a key. "
+                                 "Paste the developer key from 511.alberta.ca.")
+                self.assertEqual(session.urls, [])
+
+    def test_unknown_source_is_404(self):
+        resp, session, _ = self.save_key(FakeResp(200, b"[1]"), source="drivebc")
+        self.assertEqual(resp.status_code, 404)
+        self.assertEqual(session.urls, [])
+
+
+class SourceStatusTests(TestCase):
+    """Each status line of a Data sources row, from the one helper every row uses (UX 7)."""
+
+    FEEDS = ["ab511.events", "ab511.winterroads", "ab511.cameras", "ab511.stations"]
+
+    def setUp(self):
+        from road_conditions.providers import REGIONS
+        from road_conditions.text import Fmt
+
+        self.cfg = dict(REGIONS["AB"], region="AB")
+        self.fm = Fmt(False, ZoneInfo("America/Vancouver"))
+        self.now = H.CAPTURED
+
+    def at(self, when):
+        """"9:25 AM" for minutes ago (or a datetime): the wording the rows use for times."""
+        dt = when if not isinstance(when, int) else self.now - timedelta(minutes=when)
+        return settings_views._when(self.fm, dt, self.now)
+
+    def status(self, checks=(), snaps=None, keys=("ab511_key",), trips=(), feeds=None):
+        return settings_views.source_status(feeds or self.FEEDS, {c.key: c for c in checks}, snaps or {}, self.fm,
+                                            self.now, self.cfg, set(keys), trips)
+
+    def check(self, key, minutes=0, ok=True, error=""):
+        return SimpleNamespace(key=key, checked_at=self.now - timedelta(minutes=minutes), ok=ok, error=error)
+
+    def trip(self, name, regions):
+        return SimpleNamespace(name=name, sections=[{"region": r} for r in regions])
+
+    def test_no_key_with_a_trip_into_alberta(self):
+        st = self.status(keys=(), trips=[self.trip("Airdrie", ["BC", "AB"]), self.trip("Sumas", ["BC", "WA"])])
+        self.assertEqual((st["cls"], st["icon"]), ("amb", "⚠"))
+        self.assertEqual(st["text"], "No key yet. Airdrie's Alberta sections show “No data for this section”.")
+        st = self.status(keys=(), trips=[self.trip("Airdrie", ["BC", "AB"]), self.trip("Banff", ["BC", "AB"])])
+        self.assertEqual(st["text"], "No key yet. 2 trips' Alberta sections show “No data for this section”.")
+
+    def test_no_key_and_no_trip_into_alberta(self):
+        st = self.status(keys=(), trips=[self.trip("Sumas", ["BC", "WA"])])
+        self.assertEqual((st["cls"], st["icon"], st["text"]), ("dim", "", "No key yet. No trip goes into Alberta."))
+
+    def test_saved_not_read_yet(self):
+        st = self.status(checks=[SimpleNamespace(key="ab511.events", checked_at=None, ok=False, error="")])
+        self.assertEqual((st["cls"], st["icon"], st["text"]), ("info", "ⓘ", "Key saved · not read yet"))
+
+    def test_working(self):
+        st = self.status(checks=[self.check(k, 5) for k in self.FEEDS], snaps={"ab511.events": self.now})
+        self.assertEqual((st["cls"], st["icon"], st["text"]), ("okc", "✓", f"Working · last read {self.at(0)}"))
+
+    def test_turned_down_while_polling(self):
+        old = self.now - timedelta(days=2, hours=1)
+        st = self.status(checks=[self.check("ab511.events", ok=False, error=KEY_REJECTED)],
+                         snaps={"ab511.events": old})
+        self.assertEqual((st["cls"], st["icon"], st["rejected"]), ("err", "✕", True))
+        self.assertEqual(st["text"], f"511 Alberta doesn't accept the saved key · last read {self.at(old)}")
+        self.assertEqual(st["text2"], "Alberta sections show “Unknown” until it's replaced.")
+        st = self.status(checks=[self.check("ab511.events", ok=False, error=KEY_REJECTED)])
+        self.assertEqual(st["text"], "511 Alberta doesn't accept the saved key · never read")
+
+    def test_not_answering(self):
+        st = self.status(checks=[self.check("ab511.events", 1), self.check("ab511.winterroads", 0, False, "HTTP 503")],
+                         snaps={"ab511.events": self.now - timedelta(minutes=30)})
+        self.assertEqual((st["cls"], st["icon"]), ("amb", "⚠"))
+        self.assertEqual(st["text"], f"Not answering: 511 Alberta winter roads · tried {self.at(0)} · last read {self.at(30)}")
+
+    def test_rate_limited(self):
+        st = self.status(checks=[self.check("ab511.events", 0, False, "HTTP 429")],
+                         snaps={"ab511.events": self.now - timedelta(minutes=5)})
+        self.assertEqual((st["cls"], st["icon"], st["text"]),
+                         ("info", "ⓘ", f"511 Alberta asked the hub to wait · last read {self.at(5)}"))
+
+    def test_wsdot_uses_the_same_pattern(self):
+        from road_conditions.providers import REGIONS
+
+        self.cfg = dict(REGIONS["WA"], region="WA")
+        st = self.status(keys=(), trips=[self.trip("Pullman", ["BC", "WA"])])
+        self.assertEqual(st["text"], "No access code yet. Pullman's Washington sections show “No data for this section”.")
+        st = self.status(checks=[self.check("wsdot.alerts", ok=False, error=KEY_REJECTED)], keys=("wsdot_access_code",),
+                         feeds=["wsdot.alerts", "wsdot.cameras", "wsdot.weather", "wsdot.passes"])
+        self.assertTrue(st["text"].startswith("WSDOT doesn't accept the saved code · "))
+
+    def test_keyless_rows_say_last_read(self):
+        st = settings_views.source_status(["drivebc.events"], {"drivebc.events": self.check("drivebc.events")},
+                                          {"drivebc.events": self.now}, self.fm, self.now)
+        self.assertEqual(st["text"], f"Working · last read {self.at(0)}")
 
 
 class RoutingBudgetTests(TestCase):

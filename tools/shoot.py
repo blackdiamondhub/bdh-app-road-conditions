@@ -74,6 +74,24 @@ def shots():
                 "map-select"))
     out.append(("wall-mi-map-select", "mi", WALL, PAGE, {"variant": "live", "night": False}, False, False,
                 "map-select"))
+    # Sun Peaks ↔ Airdrie (trip 2): with the key, without one, and with the key turned down.
+    for ab in ("key", "none", "rejected"):
+        control = {"variant": "open", "night": False, **({} if ab == "key" else {"ab": ab})}
+        for size, tag in ((WALL, "wall-day"), *(((w, h), f"desk{w}") for w, h in DESKS), (PHONE, "phone")):
+            out.append((f"{tag}-ab-{ab}", "sp", size, PAGE + "?trip=2", control, size != WALL, False, None))
+        out.append((f"wall-night-ab-{ab}", "sp", WALL, PAGE + "?trip=2", dict(control, night=True), False, False,
+                    None))
+        out.append((f"wall-day-ab-{ab}-admin", "sp", WALL, PAGE + "?trip=2", control, True, True, None))
+    out.append(("wall-day-ab-key-expanded", "sp", WALL, PAGE + "?trip=2", {"variant": "open", "night": False}, True,
+                False, "expand-ab"))
+    out.append(("wall-day-ab-key-camera", "sp", WALL, PAGE + "?trip=2", {"variant": "open", "night": False}, False,
+                False, "camera-ab"))
+    # The 511 Alberta row of Settings → Data sources in every status, wide and narrow.
+    for status in ("none", "none_notrip", "saved", "checking", "working", "rejected", "down", "ratelimited"):
+        for size, tag in ((DESKS[1], "1440"), (PHONE, "phone")):
+            control = {"variant": "open", "ab_status": "none" if status == "checking" else status}
+            out.append((f"settings-ab-{status}-{tag}", "sp", size, SETTINGS + "#rcs-sources", control, True, True,
+                        "checking" if status == "checking" else None))
     for hub in ("sp", "mi"):
         for size, tag in ((DESKS[1], "1440"), (PHONE, "phone")):
             out.append((f"settings-{tag}-{hub}", hub, size, SETTINGS, {"variant": "live"}, True, True, None))
@@ -172,6 +190,19 @@ async def open_page(browser, hub, size, path, admin, action=None):
 async def act(page, action):
     if action == "expand":
         await page.click(".rc-seg .rc-what >> nth=2")
+    elif action == "expand-ab":
+        await page.click(".rc-seg:has-text('Banff') .rc-what >> nth=0")
+    elif action == "camera-ab":
+        await page.click('.rc-seg:has(.rc-thumb[data-cam^="ab511:"]) .rc-what >> nth=0')
+        await page.click('.rc-seg.rc-sel .rc-thumb[data-cam^="ab511:"] >> nth=0')
+        await page.wait_for_timeout(1500)
+    elif action == "checking":   # the key is being checked: hold the POST so "Checking…" stays
+        async def hold(route):
+            return None   # never answered: the request stays pending
+        await page.route("**/settings/key/ab511", hold)
+        await page.fill('.rcs-src[data-src="ab511"] .rcs-key', "a-developer-key-123")
+        await page.click('.rcs-src[data-src="ab511"] .rcs-key-save')
+        await page.wait_for_timeout(300)
     elif action == "camera":
         await page.click(".rc-seg:has(.rc-thumb[data-cam]) .rc-what >> nth=0")
         await page.click(".rc-seg.rc-sel .rc-thumb[data-cam] >> nth=0")
@@ -240,7 +271,10 @@ async def run(out_dir, only):
             write_control(hub, control)
             ctx, page, errors = await open_page(browser, hub, size, path, admin, action)
             if action:
-                await act(page, action)
+                try:
+                    await act(page, action)
+                except Exception as exc:  # noqa: BLE001 - one failed action is a problem, not the end of the run
+                    errors.append(f"action {action} failed: {str(exc).splitlines()[0]}")
             problems = await page.evaluate(CHECK)
             if full:
                 # The SDK shell scrolls inside <body> (html, body { height: 100% }), so Playwright's full-page

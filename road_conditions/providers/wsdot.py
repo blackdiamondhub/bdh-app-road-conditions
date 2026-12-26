@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import re
 
-from .base import (ProviderError, cam_id, f_to_c, feed, in_bbox, iso, line_in_bbox, ms_date, number, road_key,
-                   synthetic_id)
+from .base import (KEY_REJECTED, ProviderError, cam_id, f_to_c, feed, in_bbox, iso, line_in_bbox, ms_date, number,
+                   road_key, synthetic_id)
 
 PROVIDER = "wsdot"
 CREDIT = "WSDOT"
@@ -16,13 +16,20 @@ CAMERAS = BASE + "/HighwayCameras/HighwayCamerasREST.svc/GetCamerasAsJson"
 WEATHER = BASE + "/WeatherInformation/WeatherInformationREST.svc/GetCurrentWeatherInformationAsJson"
 IMAGE_HOSTS = ("images.wsdot.wa.gov",)
 KEY = "wsdot_access_code"
+# WSDOT's answers to a code it won't take.
+REFUSED = ("HTTP 400", "HTTP 401", "HTTP 403")
 
 
 def _get(ctx, feed_key, url):
     code = ctx.secrets.get(KEY)
     if not code:
         raise ProviderError(feed_key, "not set up")
-    body = ctx.http.json(feed_key, url, {"AccessCode": code})
+    try:
+        body = ctx.http.json(feed_key, url, {"AccessCode": code})
+    except ProviderError as exc:
+        if exc.reason in REFUSED:   # the saved code turned down: Settings says so, not "not answering"
+            raise ProviderError(feed_key, KEY_REJECTED) from None
+        raise
     if not isinstance(body, list):
         raise ProviderError(feed_key, "not a list")
     return body
@@ -37,7 +44,7 @@ def validate_code(http, code):
     try:
         body = http.get("wsdot.check", PASSES, {"AccessCode": code})
     except ProviderError as exc:
-        if exc.reason in ("HTTP 400", "HTTP 401", "HTTP 403"):
+        if exc.reason in REFUSED:
             return False
         raise ProviderError("wsdot.check", "no answer") from None
     try:

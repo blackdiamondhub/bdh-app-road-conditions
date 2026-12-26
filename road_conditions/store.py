@@ -26,6 +26,7 @@ from . import durations, estimate, match, segments, state, text
 from .geo import Line, decode_polyline, haversine
 from .models import Corridor, FeedSnapshot, ProviderCheck, RouteDraft, Trip
 from .providers import FEEDS, REGIONS, border, key_names
+from .providers.base import KEY_REJECTED
 
 log = logging.getLogger(__name__)
 
@@ -593,6 +594,35 @@ def regions_needing_setup(trip):
         cfg = REGIONS.get(s["region"])
         if cfg and not key_ok(cfg.get("needs_key"), keys) and cfg["provider"] not in out:
             out.append(cfg["provider"])
+    return out
+
+
+def key_state(name, keys=None, checks=None):
+    """``"missing"``, ``"rejected"`` (the provider turned the saved key down on its latest read of
+    any feed that needs it) or ``"ok"`` for the provider key ``name``."""
+    keys = keys_set() if keys is None else keys
+    if name not in keys:
+        return "missing"
+    checks = ProviderCheck.objects.all() if checks is None else checks
+    feeds = {k for k, f in FEEDS.items() if f.needs_key == name}
+    if any(c.key in feeds and not c.ok and c.error == KEY_REJECTED for c in checks):
+        return "rejected"
+    return "ok"
+
+
+def key_problems(trip):
+    """``[(region config, "missing" | "rejected")]`` for the keyed providers this trip needs, in route order."""
+    keys, checks = keys_set(), list(ProviderCheck.objects.all())
+    out, seen = [], set()
+    for s in trip.sections:
+        cfg = REGIONS.get(s["region"])
+        name = (cfg or {}).get("needs_key")
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        state = key_state(name, keys, checks)
+        if state != "ok":
+            out.append((cfg, state))
     return out
 
 

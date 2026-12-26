@@ -30,6 +30,8 @@
 </div>
 
 {% include "road_conditions/_banner.html" %}
+{# Admins only (views._context): guests never see key wording. Outside the banner, which the timed steps replace. #}
+{% if admin_line %}<p class="rc-admin">{{ admin_line }}</p>{% endif %}
 <div class="rc-main">
   <div class="rc-list" id="rc-list" aria-label="Route sections in driving order">
     {% if border and border.first %}{% include "road_conditions/_stop.html" %}{% endif %}

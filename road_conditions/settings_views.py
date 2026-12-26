@@ -1,10 +1,11 @@
-"""Settings → Road Conditions: trips and the WSDOT access code. Admins only.
+"""Settings → Road Conditions: trips and the providers' keys (511 Alberta key, WSDOT access
+code). Admins only.
 
 Every view checks ``is_admin`` itself (403 otherwise). Changes are POST with
 Django CSRF; reads (the page, place search) are GET. Trip edits go through a
 route-preview draft bound to the trip's revision, so two admins can't
 silently overwrite each other and a failed preview never touches a stored
-trip. The WSDOT code is checked with WSDOT before it's stored, and it never
+trip. A key is checked with its provider before it's stored, and it never
 comes back out: not in a page, a response or a log line.
 """
 from __future__ import annotations
@@ -24,8 +25,9 @@ from django.views.decorators.http import require_GET, require_POST
 
 from . import durations, estimate, routing, segments, store, text
 from .geo import haversine
-from .models import ProviderCheck, RouteDraft, Trip
-from .providers import FEEDS, REGIONS, Http, ProviderError, border, wsdot
+from .models import FeedSnapshot, ProviderCheck, RouteDraft, Trip
+from .providers import FEEDS, REGIONS, Http, ProviderError, ab511, border, wsdot
+from .providers.base import KEY_REJECTED
 
 log = logging.getLogger(__name__)
 
@@ -36,11 +38,18 @@ END_REACH = 2000          # m: a crossing this close to an end is that end
 SOURCES = (
     ("drivebc", "DriveBC · British Columbia",
      "Roads, cameras, weather stations and summit forecasts. No key needed.", ("drivebc.",), None),
+    ("ab511", "511 Alberta",
+     "Road reports, winter road conditions, cameras and weather stations. Needs a free developer key "
+     "from 511.alberta.ca (sign in, then Developers).", ("ab511.",), "AB"),
     ("wsdot", "WSDOT · Washington",
      "Highway alerts, cameras and mountain passes. Needs a free access code from wsdot.wa.gov/traffic/api.",
-     ("wsdot.",), "Not set up. Washington sections show “No data for this section”."),
+     ("wsdot.",), "WA"),
     ("border", "Border waits · CBP and CBSA", "Crossings that publish waits. No key needed.", ("border.",), None),
 )
+# Each keyed provider: how its key is checked before it's stored. The key never comes back out.
+VALIDATORS = {"ab511_key": ab511.validate_key, "wsdot_access_code": wsdot.validate_code}
+# One check of the key's shape for every provider: the provider has the last word.
+KEY_SHAPE = re.compile(r"^[\x21-\x7e]{8,100}$")
 STALE_MSG = "This trip changed since you opened it. Reload to see the changes."
 
 
@@ -69,24 +78,81 @@ def _int(value):
 
 # ── the page ──
 
-def _source_rows(fm, keys):
-    checks = list(ProviderCheck.objects.all())
+def _when(fm, dt, now):
+    """"9:25 AM" today, else "Dec 24, 3:10 PM"."""
+    d, n = fm.local(dt), fm.local(now)
+    if d is None:
+        return ""
+    return fm.time(d) if d.date() == n.date() else f"{d.strftime('%b')} {d.day}, {fm.time(d)}"
+
+
+def _short(cfg):
+    """What admins call a provider's secret for short: "key", "code" (WSDOT's "access code")."""
+    return cfg["key_word"].split()[-1]
+
+
+def _possessive(name):
+    return f"{name}'" if name.endswith("s") else f"{name}'s"
+
+
+def source_status(feeds, checks, snaps, fm, now, cfg=None, keys=(), trips=()):
+    """The status line of one Data sources row: ``{"cls", "icon", "text", "text2", "rejected"}``.
+
+    One helper for every source (UX 7): ``feeds`` are its feed keys, ``checks`` the ProviderCheck
+    rows by key, ``snaps`` each feed's last good read time. A keyed provider (``cfg`` with
+    ``needs_key``) also reports a missing, rejected or not-yet-read key; the key itself is never here.
+    """
+    out = {"cls": "dim", "icon": "", "text": "", "text2": "", "rejected": False}
+    good = [snaps[k] for k in feeds if snaps.get(k)]
+    read = f"last read {_when(fm, max(good), now)}" if good else "never read"
+    if cfg and cfg.get("needs_key") and cfg["needs_key"] not in keys:
+        word, region = cfg["key_word"], cfg["name"]
+        going = [t for t in trips if any(s.get("region") == cfg["region"] for s in t.sections)]
+        if not going:
+            return dict(out, text=f"No {word} yet. No trip goes into {region}.")
+        who = _possessive(going[0].name) if len(going) == 1 else f"{len(going)} trips'"
+        return dict(out, cls="amb", icon="⚠",
+                    text=f"No {word} yet. {who} {region} sections show “No data for this section”.")
+    mine = [checks[k] for k in feeds if k in checks and checks[k].checked_at]
+    bad = sorted((c for c in mine if not c.ok), key=lambda c: c.checked_at, reverse=True)
+    if cfg and cfg.get("needs_key"):
+        if any(c.error == KEY_REJECTED for c in bad):
+            return dict(out, cls="err", icon="✕", rejected=True,
+                        text=f"{cfg['provider']} doesn't accept the saved {_short(cfg)} · {read}",
+                        text2=f"{cfg['name']} sections show “Unknown” until it's replaced.")
+        if not mine:
+            return dict(out, cls="info", icon="ⓘ", text=f"{_short(cfg).capitalize()} saved · not read yet")
+    elif not mine:
+        return dict(out, text="Not read yet.")
+    if bad:
+        who = (cfg or {}).get("provider") or ""
+        if any(c.error == "HTTP 429" for c in bad) and who:
+            return dict(out, cls="info", icon="ⓘ", text=f"{who} asked the hub to wait · {read}")
+        label = FEEDS[bad[0].key].label if bad[0].key in FEEDS else bad[0].key
+        return dict(out, cls="amb", icon="⚠",
+                    text=f"Not answering: {label} · tried {_when(fm, bad[0].checked_at, now)} · {read}")
+    return dict(out, cls="okc", icon="✓", text=f"Working · {read}")
+
+
+def _source_rows(fm, keys, trips):
+    checks = {c.key: c for c in ProviderCheck.objects.all()}
+    snaps = dict(FeedSnapshot.objects.values_list("key", "checked_at"))
+    now = store.now_utc()
     rows = []
-    for key, title, about, prefixes, unset_note in SOURCES:
-        mine = [c for c in checks if c.key.startswith(prefixes) and c.checked_at]
-        status = None
-        if unset_note and not all(store.key_ok(FEEDS[k].needs_key, keys) for k in FEEDS if k.startswith(prefixes)):
-            status = ("amb", unset_note)
-        elif not mine:
-            status = ("dim", "Not checked yet.")
-        else:
-            bad = sorted((c for c in mine if not c.ok), key=lambda c: c.checked_at, reverse=True)
-            if bad:
-                label = FEEDS[bad[0].key].label if bad[0].key in FEEDS else title
-                status = ("amb", f"Not answering: {label} · tried {fm.time(bad[0].checked_at)}")
-            else:
-                status = ("okc", f"Working · checked {fm.time(max(c.checked_at for c in mine))}")
-        rows.append({"key": key, "title": title, "about": about, "cls": status[0], "status": status[1]})
+    for key, title, about, prefixes, region in SOURCES:
+        feeds = [k for k in FEEDS if k.startswith(prefixes)]
+        cfg = dict(REGIONS[region], region=region) if region else None
+        status = source_status(feeds, checks, snaps, fm, now, cfg, keys, trips)
+        row = {"key": key, "title": title, "about": about, "status": status}
+        if cfg and cfg.get("needs_key"):
+            word, short = cfg["key_word"], _short(cfg)
+            row.update(keyed=True, have_key=cfg["needs_key"] in keys,
+                       kept=(f"The saved {short} is still in use." if cfg["needs_key"] in keys
+                             else f"No {short} is saved yet."),
+                       placeholder="Developer key" if word == "key" else "Access code",
+                       aria=f"{cfg['provider']} developer key" if word == "key" else cfg["key_label"],
+                       button=f"Save {short}")
+        rows.append(row)
     return rows
 
 
@@ -113,13 +179,22 @@ def settings_page(request):
         editing = next((t for t in all_trips if t.pk == int(picked)), None)
     rows = []
     for t in all_trips:
-        needs = store.regions_needing_setup(t)
+        problems = store.key_problems(t)
+        lines = []
+        for cfg, state in problems:
+            if state == "missing":
+                lines.append(f"{cfg['name']} sections show “No data for this section” until a "
+                             f"{cfg['key_label']} is added below.")
+            else:
+                lines.append(f"{cfg['provider']} doesn't accept the saved {_short(cfg)}. Replace it below.")
+        pill = ("No road data" if any(s == "missing" for _, s in problems)
+                else "Road data unavailable" if problems else "")
         rows.append({"id": t.pk, "name": t.name, "shown_first": t.shown_first, "line": _trip_line(t, fm),
-                     "no_data": bool(needs), "needs": needs, "sel": editing is t})
+                     "no_data": bool(problems), "pill": pill, "lines": lines, "sel": editing is t})
     ctx = {
         "active": store.APP_ID, "trips": rows, "editing": editing, "fm": fm,
         "can_add": len(all_trips) < MAX_TRIPS, "only_one": len(all_trips) <= 1,
-        "crossings": border.crossings(), "sources": _source_rows(fm, keys), "have_code": store.WSDOT_SECRET in keys,
+        "crossings": border.crossings(), "sources": _source_rows(fm, keys, all_trips),
         "name_max": NAME_MAX,
     }
     if editing not in (None, "new"):
@@ -182,30 +257,43 @@ def _roads(sections):
     return out[0] if out else ""
 
 
+def _and(items):
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
 def _preview_view(route, sections, fm, keys):
-    secs = []
+    secs, unset, rejected = [], [], []
+    checks = list(ProviderCheck.objects.all())
     for s in sections:
         cfg = REGIONS.get(s.get("region"))
-        ok = bool(cfg) and store.key_ok(cfg.get("needs_key"), keys)
+        name = (cfg or {}).get("needs_key")
+        state = store.key_state(name, keys, checks) if name else "ok"
         what = f"{s['from']} → {s['to']}"
         if s.get("pass"):
             what += f" · {s['pass']['name']}"
         secs.append({"road": s["label"], "what": what, "dist": fm.dist(s["end"] - s["start"]),
-                     "provider": cfg["provider"] if ok else "No data", "no_data": not ok})
+                     "provider": cfg["provider"] if cfg else "No data", "no_data": not cfg,
+                     "no_key": state == "missing"})
+        if state == "missing" and cfg not in unset:
+            unset.append(cfg)
+        elif state == "rejected" and cfg not in rejected:
+            rejected.append(cfg)
     n = len(secs)
     summary = f"{fm.dist(route.get('distance') or 0)} via {_roads(sections)} · {n} section{'s' if n != 1 else ''}"
-    missing = [s for s in secs if s["no_data"]]
-    note = None
-    unset = next((cfg for cfg in (REGIONS.get(s.get("region")) for s in sections)
-                  if cfg and not store.key_ok(cfg.get("needs_key"), keys)), None)
-    if missing and unset:
-        note = (f"No road data for the {unset['name']} sections yet: they need a {unset['key_label']} "
-                "(Data sources, below).")
-        if len(missing) == n:
-            note = note.replace(f"the {unset['name']} sections", "any section of this trip")
-    elif missing:
-        note = "Some sections are outside the areas this app covers and show “No data for this section”."
-    return {"summary": summary, "sections": secs, "note": note}
+    notes = []
+    if unset:
+        needs = _and([f"a {c['key_label']}" for c in unset])
+        if all(s["no_key"] for s in secs) and len(unset) == 1:
+            notes.append(f"No road data for any section of this trip yet: it needs {needs} (Data sources, below).")
+        else:
+            notes.append(f"No road data for the {_and([c['name'] for c in unset])} sections yet: "
+                         f"they need {needs} (Data sources, below).")
+    for c in rejected:
+        notes.append(f"{c['provider']} doesn't accept the saved {_short(c)}, so the {c['name']} sections "
+                     "show “Unknown” until it's replaced (Data sources, below).")
+    if any(not REGIONS.get(s.get("region")) for s in sections):
+        notes.append("Some sections are outside the areas this app covers and show “No data for this section”.")
+    return {"summary": summary, "sections": secs, "note": " ".join(notes) or None}
 
 
 # ── place search ──
@@ -447,33 +535,59 @@ def delete(request):
     return JsonResponse({"ok": True})
 
 
-# ── WSDOT access code ──
+# ── provider keys (511 Alberta key, WSDOT access code) ──
 
-@require_POST
-def wsdot_code(request):
-    if not is_admin(request):
-        return _forbidden()
-    code = str(_body(request).get("code") or "").strip()
-    if not code or len(code) > 100 or any(c.isspace() for c in code):
-        return _err("Not saved: that doesn't look like an access code.")
+def _save_key(source, value):
+    """Check ``value`` with the provider, then store it in the app vault. Every message says what
+    happened to the saved key; the value itself never goes into a response or a log line."""
+    region = next((r for k, _t, _a, _p, r in SOURCES if k == source and r), None)
+    cfg = REGIONS.get(region) or {}
+    name = cfg.get("needs_key")
+    if name not in VALIDATORS:
+        return _err("Unknown source.", 404)
+    who, word, site, short = cfg["provider"], cfg["key_word"], cfg["site"], _short(cfg)
+    have = name in store.keys_set(refresh=True)
+    kept = f"The saved {short} is still in use." if have else f"No {short} is saved yet."
+    value = str(value or "").strip()
+    if not KEY_SHAPE.match(value):
+        a = "an" if word[0] in "aeiou" else "a"
+        what = "the developer key" if word == "key" else "the access code"
+        return _err(f"Not saved: that doesn't look like {a} {word}. Paste {what} from {site}.", tone="neutral")
     try:
-        accepted = wsdot.validate_code(Http(), code)
-    except ProviderError:
-        return _err("Not saved: WSDOT didn't answer. Try again.", 502, tone="info")
+        accepted = VALIDATORS[name](Http(), value)
+    except ProviderError as exc:
+        if exc.reason == "rate limited" or exc.retry_after or exc.reason == "HTTP 429":
+            return _err(f"Not saved: {who} asked the hub to wait. Try again in a minute. {kept}", 502, tone="info")
+        return _err(f"Not saved: {who} didn't answer. Try again in a minute. {kept}", 502, tone="info")
     if not accepted:
-        return _err("Not saved: WSDOT didn't accept this code.")
+        return _err(f"Not saved: {who} didn't accept this {short}. {kept}")
     from bdh_sdk import secrets
 
     try:
-        secrets.set(store.WSDOT_SECRET, code, app=store.APP_ID)
-    except Exception as exc:  # noqa: BLE001 - the message must not carry the code
+        secrets.set(name, value, app=store.APP_ID)
+    except Exception as exc:  # noqa: BLE001 - the message must not carry the key
         log.error("vault write failed (%s)", type(exc).__name__)
-        return _err("Not saved: the hub's vault didn't answer. Try again.", 502, tone="info")
+        return _err(f"Not saved: the hub's vault didn't answer. Try again. {kept}", 502, tone="info")
     store.forget_secret_cache()
-    now = store.now_utc()
-    ProviderCheck.objects.update_or_create(key="wsdot.code", defaults={
-        "checked_at": now, "ok": True, "error": "", "failures": 0, "next_at": None})
+    # The new key's feeds start afresh: no backoff left from the old key, "not read yet" until read.
+    feeds = [k for k, f in FEEDS.items() if f.needs_key == name]
+    ProviderCheck.objects.filter(key__in=feeds).update(checked_at=None, ok=False, error="", failures=0, next_at=None)
     from . import worker
 
-    worker.refresh_now([k for k, f in FEEDS.items() if f.needs_key])
-    return JsonResponse({"ok": True, "status": f"Working · checked {store.fmt().time(now)}"})
+    worker.refresh_now(feeds)
+    return JsonResponse({"ok": True})
+
+
+@require_POST
+def provider_key(request, source):
+    if not is_admin(request):
+        return _forbidden()
+    return _save_key(source, _body(request).get("key"))
+
+
+@require_POST
+def wsdot_code(request):
+    """The WSDOT access code (kept for older pages; ``provider_key`` does the work)."""
+    if not is_admin(request):
+        return _forbidden()
+    return _save_key("wsdot", _body(request).get("code"))

@@ -108,7 +108,7 @@ class StateRuleTests(unittest.TestCase):
         self.assertEqual((st["state"], st["word"]), ("unknown", "No road data"))
         self.assertEqual(st["reason"],
                          "Road reports, cameras and pass conditions for Washington aren’t set up on this hub.")
-        self.assertTrue(all(r["note"] == "WSDOT not set up" for r in st["rows"]))
+        self.assertTrue(all(r["note"] == "No Washington road data on this hub" for r in st["rows"]))
 
     def test_checking_then_no_data(self):
         data, meta, _ = V.build("open")

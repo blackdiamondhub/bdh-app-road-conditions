@@ -1,4 +1,4 @@
-"""Feed providers: fetch and normalise DriveBC, Open511, WSDOT, and CBP/CBSA.
+"""Feed providers: fetch and normalise DriveBC, Open511, WSDOT, 511 Alberta, and CBP/CBSA.
 
 Nothing in this package imports Django or bdh-sdk, so ``feedcheck`` can run
 on a bare Python with ``requests``. Every parser turns the
@@ -6,7 +6,7 @@ source's JSON/CSV into small JSON-able dicts (SI units, °C, aware UTC times
 as ISO strings) and raises :class:`ProviderError` when the shape is wrong.
 """
 from .base import FEEDS, Feed, FetchContext, Http, ProviderError, feed  # noqa: F401
-from . import border, drivebc, wsdot  # noqa: F401,E402  (registers the feeds)
+from . import ab511, border, drivebc, wsdot  # noqa: F401,E402  (registers the feeds)
 
 # One entry per region a provider covers (the region codes are the polygons in
 # data/coverage.json). Everything else that differs by region reads it from here:
@@ -14,29 +14,36 @@ from . import border, drivebc, wsdot  # noqa: F401,E402  (registers the feeds)
 # line and banner wording, and whether a key from the app vault is needed.
 # A section in a region with no entry shows "No data for this section".
 #
-#   name       the region in words ("No road data for Washington")
+#   name       the region in words ("No Alberta road data on this hub"), shared by pages and voice
 #   country    "CA" or "US": which border a crossing leads to, and road-number style
 #   provider   the provider's display name; ``site`` its public site
 #   credit     the page footer's credit line
-#   reports    the banner's subject when this region's road reports are down or stale
 #   events, cameras, stations   feed keys (required)
-#   forecasts, passes           feed keys (optional)
-#   needs_key  the vault secret name the feeds need, or None; ``key_label`` names it for admins
+#   forecasts, passes, roads    feed keys (optional; ``roads``: per-stretch winter road reports)
+#   needs_key  the vault secret name the feeds need, or None
+#   key_word   what admins call that secret ("access code", "key"); ``key_label`` names it in full
+#   native_stills  camera stills are small (≤640 px): the viewer never scales them past 2x
 REGIONS = {
-    "BC": {"name": "British Columbia", "country": "CA", "provider": "DriveBC", "site": "DriveBC.ca",
+    "BC": {"name": "BC", "country": "CA", "provider": "DriveBC", "site": "DriveBC.ca",
            "credit": "Roads, cameras and weather: DriveBC (Open Government Licence – British Columbia)",
-           "reports": "Road reports",
            "events": "drivebc.events", "cameras": "drivebc.webcams", "stations": "drivebc.stations",
-           "forecasts": "drivebc.hef", "needs_key": None},
-    "WA": {"name": "Washington", "country": "US", "provider": "WSDOT", "site": "wsdot.com",
+           "forecasts": "drivebc.hef", "needs_key": None, "native_stills": False},
+    "AB": {"name": "Alberta", "country": "CA", "provider": "511 Alberta", "site": "511.alberta.ca",
+           "credit": "Roads, cameras and weather: 511 Alberta",
+           "events": "ab511.events", "cameras": "ab511.cameras", "stations": "ab511.stations",
+           "roads": "ab511.winterroads", "needs_key": "ab511_key", "key_word": "key",
+           "key_label": "511 Alberta key", "native_stills": True},
+    "WA": {"name": "Washington", "country": "US", "provider": "WSDOT", "site": "wsdot.wa.gov",
            "credit": "Roads, cameras and passes: WSDOT",
-           "reports": "Washington road reports",
            "events": "wsdot.alerts", "cameras": "wsdot.cameras", "stations": "wsdot.weather",
-           "passes": "wsdot.passes", "needs_key": "wsdot_access_code", "key_label": "WSDOT access code"},
+           "passes": "wsdot.passes", "needs_key": "wsdot_access_code", "key_word": "access code",
+           "key_label": "WSDOT access code", "native_stills": True},
 }
 
-# Named edges between two covered regions (the cut's name in a trip's sections).
-BORDERS = {frozenset({"BC", "WA"}): "BC/WA border"}
+# Named edges between two covered regions (the cut's name in a trip's sections). BC is named first
+# whichever way you travel; ``spoken`` is how voice says it.
+BORDERS = {frozenset({"BC", "WA"}): "BC/WA border", frozenset({"BC", "AB"}): "BC/AB border"}
+BORDERS_SPOKEN = {"BC/WA border": "the BC–Washington border", "BC/AB border": "the BC–Alberta border"}
 END_OF_COVERAGE = "End of coverage"
 
 
@@ -63,13 +70,17 @@ def key_names():
 
 
 def border_name(before, after):
-    """The cut where the route goes from region ``before`` into ``after`` (either may be None)."""
+    """The cut where the route goes from region ``before`` into ``after`` (either may be None):
+    two covered regions meet at their named border, and leaving or entering coverage altogether
+    is "End of coverage"."""
     if before and after:
         return BORDERS.get(frozenset({before, after}), END_OF_COVERAGE)
-    if after is None:
-        return END_OF_COVERAGE
-    # Into a covered region from outside: the name this cut has always had.
-    return next((n for pair, n in BORDERS.items() if after in pair), END_OF_COVERAGE)
+    return END_OF_COVERAGE
+
+
+def region_word(region):
+    """A region code in words ("AB" → "Alberta"); the code itself if unknown."""
+    return (REGIONS.get(region) or {}).get("name", region)
 
 
 _PROVIDER_REGION = {FEEDS[cfg[kind]].provider: region

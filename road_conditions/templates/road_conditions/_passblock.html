@@ -3,7 +3,7 @@
     {% if p.kind %}<span class="rc-rp{% if not p.fresh %} stale{% endif %}">{% if p.fresh %}{{ p.source }} report {{ p.time }}{% else %}{% include "road_conditions/_icon.html" with name="clock" %}Not updated since {{ p.time }}{% endif %}</span>{% endif %}</h3>
   {% if p.nodata %}
   <p class="rc-empty-p">{{ p.note }}</p>
-  <p class="rc-empty-p">Check wsdot.com/travel before you cross the pass.</p>
+  <p class="rc-empty-p">Check {{ p.site }} before you cross the pass.</p>
   {% elif not p.kind %}
   <p class="rc-empty-p">No pass report right now.</p>
   {% else %}

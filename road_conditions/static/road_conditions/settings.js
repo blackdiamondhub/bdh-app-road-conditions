@@ -65,6 +65,12 @@
                         var span = document.createElement('span');
                         span.className = c[0];
                         span.textContent = c[1];
+                        if (c[0].indexOf('pv') === 0 && s.no_key) {
+                            var nk = document.createElement('small');
+                            nk.className = 'nk';
+                            nk.textContent = 'No key yet';
+                            span.appendChild(nk);
+                        }
                         row.appendChild(span);
                     });
                 secsEl.appendChild(row);
@@ -265,14 +271,33 @@
         refresh();
     }
 
-    // ── WSDOT code ──
-    var codeForm = document.getElementById('rcs-code-form');
-    if (codeForm) {
-        var codeEl = document.getElementById('rcs-code');
-        var codeBtn = document.getElementById('rcs-code-save');
-        var status = document.getElementById('rcs-status-wsdot');
-        var replace = document.getElementById('rcs-code-replace');
-        var saved = document.getElementById('rcs-code-saved');
+    // ── provider keys: one pattern for every keyed source (511 Alberta key, WSDOT access code) ──
+    Array.prototype.forEach.call(root.querySelectorAll('.rcs-src[data-url]'), function (row) {
+        var codeForm = row.querySelector('.rcs-code-form');
+        var codeEl = row.querySelector('.rcs-key');
+        var codeBtn = row.querySelector('.rcs-key-save');
+        var status = row.querySelector('.rcs-status');
+        var replace = row.querySelector('.rcs-replace');
+        var saved = row.querySelector('.rcs-saved');
+        var word = row.dataset.word;
+        function show(text, cls) {
+            // The save message takes over the status line; a second line no longer applies.
+            var two = row.querySelector('.rcs-st2');
+            if (two) two.hidden = true;
+            status.textContent = '';
+            if (cls === 'info') {
+                var ic = document.createElement('span');
+                ic.className = 'rcs-si';
+                ic.setAttribute('aria-hidden', 'true');
+                ic.textContent = 'ⓘ';
+                status.appendChild(ic);
+            }
+            var t = document.createElement('span');
+            t.className = 'rcs-st';
+            t.textContent = text;
+            status.appendChild(t);
+            status.className = 'rcs-status ' + cls;
+        }
         codeEl.addEventListener('input', function () {
             codeBtn.disabled = !codeEl.value.trim();
             codeEl.classList.remove('bad');
@@ -284,28 +309,33 @@
                 codeEl.focus();
             });
         }
+        function done() {
+            codeBtn.textContent = word;
+            codeEl.readOnly = false;
+            codeBtn.disabled = !codeEl.value.trim();
+        }
         codeForm.addEventListener('submit', function (e) {
             e.preventDefault();
             var code = codeEl.value.trim();
             if (!code) return;
             codeBtn.disabled = true;
+            codeEl.readOnly = true;
             codeBtn.textContent = 'Checking…';
-            post(root.dataset.wsdot, {code: code}).then(function (j) {
-                codeBtn.textContent = 'Save code';
+            post(row.dataset.url, {key: code}).then(function (j) {
                 if (j._status === 200 && j.ok) {
                     window.location.reload();
                     return;
                 }
-                status.textContent = j.error || 'Not saved. Try again.';
-                status.className = 'rcs-status ' + (j.tone === 'info' ? 'dim' : 'err');
-                if (j.tone !== 'info') codeEl.classList.add('bad');
-                codeBtn.disabled = false;
+                done();
+                // Red only when the provider turned the key down; "didn't answer" and "asked the hub
+                // to wait" are information; a key that doesn't look like one is neutral.
+                var cls = j.tone === 'info' ? 'info' : j.tone === 'neutral' ? 'dim' : 'err';
+                show(j.error || 'Not saved. Try again.', cls);
+                if (cls === 'err') codeEl.classList.add('bad');
             }, function () {
-                codeBtn.textContent = 'Save code';
-                status.textContent = 'Not saved: couldn’t reach the hub. Try again.';
-                status.className = 'rcs-status dim';
-                codeBtn.disabled = false;
+                done();
+                show('Not saved: couldn’t reach the hub. Try again. ' + row.dataset.kept, 'info');
             });
         });
-    }
+    });
 })();

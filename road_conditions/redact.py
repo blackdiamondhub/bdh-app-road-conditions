@@ -1,6 +1,7 @@
-"""Keep the WSDOT access code out of every log line, whoever logs it.
+"""Keep provider keys out of every log line, whoever logs it.
 
-The code travels in the query string (``?AccessCode=``), and ``requests`` /
+The WSDOT access code (``?AccessCode=``) and the 511 Alberta key (``?key=``) travel in the
+query string, and ``requests`` /
 ``urllib3`` log full request lines at DEBUG. Rather than trusting each logger,
 :func:`install` wraps the process's LogRecord factory so every record — message,
 arguments and attached traceback — is scrubbed when it is created, before any
@@ -12,14 +13,17 @@ import logging
 import re
 import traceback
 
-_CODE = re.compile(r"(?i)(access_?code(?:%3D|=|[\"']?\s*:\s*[\"']?))[^&\s\"',;)}\]]+")
+_CODE = re.compile(r"(?i)(access_?code(?:%3D|=|[\"']?\s*:\s*[\"']?)|(?:[?&]|%3F|%26)key(?:%3D|=))[^&\s\"',;)}\]]+")
 MARK = "REDACTED"
 _installed = False
 
 
 def scrub(text):
-    """``text`` with every ``AccessCode=<value>`` value replaced."""
-    return _CODE.sub(r"\g<1>" + MARK, text) if text and "ccess" in text.lower() else text
+    """``text`` with every ``AccessCode=<value>`` and ``?key=<value>`` value replaced."""
+    if not text:
+        return text
+    low = text.lower()
+    return _CODE.sub(r"\g<1>" + MARK, text) if "ccess" in low or "key" in low else text
 
 
 def _scrub_record(record):

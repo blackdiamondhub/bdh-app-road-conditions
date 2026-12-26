@@ -141,9 +141,55 @@ def _wsdot_pass_feed(test):
     return sc
 
 
+def _airdrie_trip():
+    route = segments.route_from_osrm(H.load("osrm_airdrie.json"))
+    f = store.seed_fields()
+    f.update(name="Sun Peaks ↔ Airdrie", origin_label="Sun Peaks", origin_lat=50.88, origin_lon=-119.89,
+             dest_label="Airdrie", dest_lat=51.29, dest_lon=-114.01, crossing="", shown_first=False,
+             position=1, route=route, sections=segments.build_sections(route, "Sun Peaks", "Airdrie"),
+             route_source="osrm")
+    return store.commit_trip(None, None, f)
+
+
+def _ab_road_report(test):
+    """A 511 Alberta winter road report saying Closed on the Airdrie trip's first Alberta stretch, its
+    report 5 min short of the 48 h limit, so it lapses at +5 min while every other report (an hour
+    old), the Alberta events read and everything else stay current. Reports carry no direction."""
+    from road_conditions import match
+
+    trip = _airdrie_trip()
+    data, meta, _ = V.build("open")
+    for r in data["ab511.winterroads"]["records"]:
+        r.update(reported_at=(NOW - timedelta(hours=1)).isoformat(), kind="bare_dry", condition="Bare Dry",
+                 visibility="good")
+    secs = trip.sections
+    m = match.match_trip(H.roads(secs), secs, segments.line_of(trip.route), data)
+    first_ab = next(s for s in secs if s["region"] == "AB")
+    rid = m["sections"][first_ab["idx"]]["road_reports"][0]["id"]
+    at = NOW - state.ROAD_REPORT_STALE + timedelta(minutes=5)
+    rep = next(r for r in data["ab511.winterroads"]["records"] if r["id"] == rid)
+    rep.update(reported_at=at.isoformat(), kind="closed", condition="Closed")
+
+    def refresh(data, meta, t, scope):
+        if scope != "none":
+            return False
+        rep = next(r for r in data["ab511.winterroads"]["records"] if r["id"] == rid)
+        rep.update(reported_at=t.isoformat(), kind="bare_dry", condition="Bare Dry")
+        meta["ab511.winterroads"]["checked_at"] = t
+        return True
+    return {"source": "road_report", "data": data, "meta": meta, "trip": trip, "say": "to Airdrie",
+            "url": f"/?trip={trip.pk}&dir=fwd", "lapse": state.lapse(at, state.ROAD_REPORT_STALE),
+            "unrelated": "ab511.stations", "refresh": refresh, "whole_feed": True,
+            # The recorded trip has current cautions elsewhere (DriveBC and 511 Alberta events), and a
+            # current caution outranks an Unknown section in the banner (state._banner). The rule held
+            # here is the number: never back once the report lapses.
+            "after": ("unknown", "caution")}
+
+
 # feed → (closure source, scenario)
 SCENARIOS = {"drivebc.events": ("events", _drivebc_events), "wsdot.alerts": ("events", _wsdot_alerts),
-             "wsdot.passes": ("wsdot_pass", _wsdot_pass), "wsdot.passes feed": ("wsdot_pass", _wsdot_pass_feed)}
+             "wsdot.passes": ("wsdot_pass", _wsdot_pass), "wsdot.passes feed": ("wsdot_pass", _wsdot_pass_feed),
+             "ab511.winterroads": ("road_report", _ab_road_report)}
 
 
 class ClosureSourceTableTests(_Steps):
@@ -293,7 +339,8 @@ class ClosureSourceTableTests(_Steps):
                             self.assertTrue(all(r["closure_sources"].get(source, True) for r in st["rows"]))
                             # ...but the Pullman trip's pass report shares the section, and its lines
                             # count only under a certain bearing: no drive time otherwise.
-                            certain = sc["trip"].pk == store.trips()[0].pk or certainty in ("matched", "opposite")
+                            certain = sc["trip"].name != "Mercer Island ↔ Pullman" or \
+                                certainty in ("matched", "opposite")
                         else:
                             from road_conditions.match import certain_way
                             certain = certain_way(letter, bearing) == "fwd"
@@ -318,8 +365,8 @@ class ClosureSourceTableTests(_Steps):
                     with self.subTest(at=at):
                         self.assertEqual(page[2], "No estimate")
                         if at >= _ms(sc["lapse"]):
-                            self.assertEqual(page[0], "unknown")
-                            self.assertEqual(server[0], "unknown")
+                            self.assertIn(page[0], sc.get("after", ("unknown",)))
+                            self.assertEqual(server[0], page[0])
 
 
 class DenseClosureTests(_Steps):

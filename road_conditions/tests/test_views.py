@@ -210,7 +210,12 @@ class PageTests(_Base):
         t = store.commit_trip(None, None, f)
         html = self.get(f"/?trip={t.pk}", "no_wsdot")
         self.assertIn("No road data", html)
-        self.assertIn("An admin can add a WSDOT access code in Settings → Road Conditions.", html)
+        # Guests never see key wording; an admin gets the one line, outside the banner.
+        self.assertNotIn("access code", html)
+        self.assertNotIn("rc-admin", html)
+        with mock.patch("road_conditions.views.is_admin", return_value=True):
+            admin = self.get(f"/?trip={t.pk}", "no_wsdot")
+        self.assertIn('<p class="rc-admin">Add a WSDOT access code in Settings → Road Conditions.</p>', admin)
         self.assertIn("No data for this section", html)
         self.assertIn('aria-label="Trip"', html)   # two trips: the picker shows
         self.assertNotIn('rc-seg rc-stop', html)   # no crossing on this trip

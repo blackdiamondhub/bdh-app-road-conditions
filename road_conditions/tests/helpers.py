@@ -50,11 +50,62 @@ def _feed_data():
         "border.cbp": border.parse_cbp(load("cbp_bwtnew.json"), now),
         "border.cbsa": border.parse_cbsa(text("cbsa_bwt.csv"), now),
     }
+    # 511 Alberta was recorded three weeks later: its times move onto the same clock.
+    data.update(shifted(_ab_data(), CAPTURED - AB_CAPTURED))
     return data
 
 
 def feed_data():
     return copy.deepcopy(_feed_data())
+
+
+# The 511 Alberta fixtures were captured 2026-12-26 08:32 PT (16:32 UTC), corridor-trimmed (Golden–Airdrie).
+AB_CAPTURED = datetime(2026, 12, 26, 16, 35, tzinfo=timezone.utc)
+
+
+@lru_cache(maxsize=1)
+def _ab_data():
+    from road_conditions.providers import ab511
+
+    return {
+        "ab511.events": ab511.parse_events(load("ab511_events.json"), None),
+        "ab511.winterroads": ab511.parse_winterroads(raw("ab511_winterroads.json"), None),
+        "ab511.cameras": ab511.parse_cameras(load("ab511_cameras.json"), None),
+        "ab511.stations": ab511.parse_stations(load("ab511_stations.json"), None),
+    }
+
+
+def ab_feed_data():
+    return copy.deepcopy(_ab_data())
+
+
+_TIME_FIELDS = ("reported_at", "updated", "image_time")
+
+
+def shifted(data, delta):
+    """A copy of parsed feed ``data`` with every record time moved by ``delta``."""
+    def move(v):
+        return None if not v else (datetime.fromisoformat(v) + delta).isoformat()
+
+    out = copy.deepcopy(data)
+    for feed in out.values():
+        for r in feed["records"]:
+            for f in _TIME_FIELDS:
+                if r.get(f):
+                    r[f] = move(r[f])
+            if r.get("intervals"):
+                r["intervals"] = [[move(a), move(b)] for a, b in r["intervals"]]
+    return out
+
+
+def airdrie(namer=None):
+    """Sun Peaks → Airdrie: Hwy 5 / Hwy 1 in BC, Kicking Horse Pass, then Hwy 1 in Alberta."""
+    from road_conditions import segments
+
+    route = segments.route_from_osrm(load("osrm_airdrie.json"))
+    sections = segments.build_sections(route, "Sun Peaks", "Airdrie", namer=namer)
+    return {"name": "Sun Peaks – Airdrie", "origin": "Sun Peaks", "dest": "Airdrie", "crossing": None}, \
+        sections, segments.line_of(route)
 
 
 def feeds_meta(checked=CAPTURED, wsdot=True, **overrides):

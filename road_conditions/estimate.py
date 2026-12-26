@@ -40,6 +40,7 @@ NOTE_UNKNOWN = "Road conditions unknown"
 WHY_CLOSED = "The route is closed"
 WHY_UNTIMED = "No drive time for this route yet"
 WHY_CHECKING = "Checking for closures"
+WHY_NOT_RECOMMENDED = "Travel not recommended"
 
 # ── posted delays: strict, whole-sentence patterns only (fixture-pinned in tests) ──
 _N = r"(\d{1,3})"
@@ -158,6 +159,12 @@ def for_trip(trip, route, sections, ev, now):
     if ev["state"] == "closed":
         out["why"] = WHY_CLOSED
         return out
+    # Travel Not Recommended (a current 511 Alberta winter road report) hides the number like a
+    # closure does (lead ruling): a drive time would read as advice to go.
+    if any(ln.get("not_recommended") and not ln["other"] and not ln.get("stale")
+           for r in ev["rows"] for ln in r["lines"]):
+        out["why"] = WHY_NOT_RECOMMENDED
+        return out
     # No number while any section's closure evidence isn't current (state.CLOSURE_SOURCES: stale, down
     # or not read yet): a closure could be there unseen, and a closure lost only to its evidence
     # lapsing must not turn back into a drive time. One rule for every source; same function for the
@@ -263,6 +270,7 @@ def headline(est):
 
 SPOKEN_CLOSED = "There's no drive time until it reopens."
 SPOKEN_CHECKING = "There's no drive time until the road reports update."
+SPOKEN_NOT_RECOMMENDED = "There's no drive time while travel isn't recommended."
 SPOKEN_PART = {"border": "{d} at the border", "delay": "{d} of posted delays"}
 
 
@@ -273,7 +281,8 @@ def spoken(est, border_said=False):
     the opener, so it isn't repeated here; ``border_said``: a sentence before this one already says
     the wait isn't known."""
     if not est["ok"]:
-        return {WHY_CLOSED: SPOKEN_CLOSED, WHY_CHECKING: SPOKEN_CHECKING}.get(est["why"], "")
+        return {WHY_CLOSED: SPOKEN_CLOSED, WHY_CHECKING: SPOKEN_CHECKING,
+                WHY_NOT_RECOMMENDED: SPOKEN_NOT_RECOMMENDED}.get(est["why"], "")
     s = f"About {T.duration_spoken(est['minutes'])} of driving"
     extra = [p for p in est["parts"] if p["kind"] != "drive"]
     if extra:

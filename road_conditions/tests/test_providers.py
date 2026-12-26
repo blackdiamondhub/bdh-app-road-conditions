@@ -451,7 +451,7 @@ class BaseTests(unittest.TestCase):
         for cfg in REGIONS.values():
             for kind in ("events", "cameras", "stations"):
                 self.assertIn(cfg[kind], FEEDS)
-            for kind in ("forecasts", "passes"):
+            for kind in ("forecasts", "passes", "roads"):
                 if cfg.get(kind):
                     self.assertIn(cfg[kind], FEEDS)
 
@@ -459,18 +459,19 @@ class BaseTests(unittest.TestCase):
         """Code reads these from REGIONS instead of naming a region, so every region needs all of them."""
         for region, cfg in REGIONS.items():
             with self.subTest(region=region):
-                for field in ("name", "country", "provider", "site", "credit", "reports", "needs_key"):
+                for field in ("name", "country", "provider", "site", "credit", "needs_key", "native_stills"):
                     self.assertIn(field, cfg)
                 self.assertIn(cfg["country"], ("CA", "US"))
                 if cfg["needs_key"]:
-                    self.assertTrue(cfg.get("key_label"))
+                    self.assertTrue(cfg.get("key_label") and cfg.get("key_word"))
                     self.assertTrue(all(FEEDS[cfg[k]].needs_key == cfg["needs_key"]
                                         for k in ("events", "cameras", "stations")))
 
     def test_provider_lookups(self):
         from road_conditions.providers import provider_name, region_of_provider, station_feed_of
 
-        self.assertEqual((region_of_provider("drivebc"), region_of_provider("wsdot")), ("BC", "WA"))
+        self.assertEqual((region_of_provider("drivebc"), region_of_provider("wsdot"), region_of_provider("ab511")),
+                         ("BC", "WA", "AB"))
         self.assertIsNone(region_of_provider("cbp"))
         self.assertEqual((provider_name("drivebc"), provider_name("wsdot")), ("DriveBC", "WSDOT"))
         self.assertEqual((station_feed_of("wsdot"), station_feed_of("drivebc"), station_feed_of(None)),
@@ -483,7 +484,10 @@ class BaseTests(unittest.TestCase):
         self.assertEqual(border_name("WA", "BC"), "BC/WA border")
         self.assertEqual(border_name("WA", None), "End of coverage")
         self.assertEqual(border_name("BC", None), "End of coverage")
-        self.assertEqual(border_name(None, "WA"), "BC/WA border")    # as before the provider table
+        self.assertEqual(border_name("AB", "BC"), "BC/AB border")    # BC first, whichever way
+        self.assertEqual(border_name("BC", "AB"), "BC/AB border")
+        self.assertEqual(border_name(None, "WA"), "End of coverage")  # entering coverage from outside
+        self.assertEqual(border_name("AB", "WA"), "End of coverage")  # no shared edge
 
 
 class WsdotNameTests(unittest.TestCase):

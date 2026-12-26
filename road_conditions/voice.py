@@ -11,6 +11,7 @@ from datetime import timedelta
 
 from . import estimate as E
 from . import text as T
+from .providers import BORDERS_SPOKEN, REGIONS
 from .providers.base import parse_iso
 
 SPOKEN_STALE_NOTE = timedelta(minutes=30)
@@ -36,7 +37,7 @@ def _closure(row, line, st, direction, fmt):
     if line.get("source") == "WSDOT" and line.get("has_place"):
         return _cap(line["text"]) + "."
     ways = " both ways" if ev.get("direction") in ("B", None) else ""
-    a, b = T.ends(sec, direction)
+    a, b = (_place(x) for x in T.ends(sec, direction))
     near = ""
     ps = row.get("pass_state")
     pass_at = ps.get("at") if ps else None
@@ -114,16 +115,24 @@ def _caution_phrase(rows, direction, skip_ids):
             break
     if not first:
         return None
-    row, line = first
+    # Travel Not Recommended is said first wherever it is on the trip (lead ruling).
+    tnr = next(((r, ln) for r in rows for ln in r["lines"] if ln.get("not_recommended") and not ln["other"]
+                and not ln.get("stale") and ln["id"] not in skip_ids), None)
+    row, line = tnr or first
     if line.get("has_place"):
         return line["text"][:1].lower() + line["text"][1:]
     cause = (line.get("cause") or "a road report").lower()
     where = T.where(row["section"])
     span = [r for r in rows if T.where(r["section"]) == where and
             any((ln.get("cause") or "").lower() == cause and not ln["other"] for ln in r["lines"])]
-    a = T.ends(span[0]["section"], direction)[0]
-    b = T.ends(span[-1]["section"], direction)[1]
+    a = _place(T.ends(span[0]["section"], direction)[0])
+    b = _place(T.ends(span[-1]["section"], direction)[1])
     return f"{cause} on {where} between {a} and {b}"
+
+
+def _place(name):
+    """A section end as spoken: "the BC–Alberta border" for "BC/AB border"."""
+    return BORDERS_SPOKEN.get(name, name)
 
 
 MAX_WORDS = 40
@@ -152,6 +161,24 @@ def _fit(out, keep, last):
     return " ".join(out)
 
 
+def _gap_sentence(rows, dest):
+    """What to say about sections without a current report. On a trip through several regions whose
+    gaps are all in one, name the region (UX 9): "There's no road data for the Alberta part." when
+    the hub has no key for it, "The Alberta part isn't reporting." when its reports are down or stale.
+    Never keys, providers or Settings."""
+    gaps = [r for r in rows if r["state"] not in ("open", "caution", "closed")]
+    regions = {r["section"].get("region") for r in rows}
+    where = {r["section"].get("region") for r in gaps}
+    if len(regions) > 1 and len(where) == 1:
+        cfg = REGIONS.get(next(iter(where)))
+        if cfg:
+            if all(r.get("no_key") for r in gaps):
+                return f"There's no road data for the {cfg['name']} part."
+            if not any(r.get("no_key") for r in gaps):
+                return f"The {cfg['name']} part isn't reporting."
+    return f"Part of the way to {dest} isn't reporting."
+
+
 def spoken(trip, st, fmt, now):
     """The answer for ``trip_summary``: {"say", "state", "estimate_min"}."""
     st = dict(st, _now=now)
@@ -171,6 +198,10 @@ def spoken(trip, st, fmt, now):
             first = f"I don't have road reports for the way to {dest}."
         else:
             first = f"Road reports for the way to {dest} aren't updating, so I can't say if it's clear."
+        part = _gap_sentence(rows, dest)
+        if not part.startswith("Part of") and any(r["state"] in ("open", "caution", "closed") for r in rows):
+            # Only one region of a cross-border trip is missing: say which, not "the way".
+            first = f"{part} I can't say if the way to {dest} is clear."
         return {"say": _fit([first, border, est_s], {first, border, est_s}, est_s), "state": st["state"],
                 "estimate_min": est_min}
 
@@ -200,7 +231,7 @@ def spoken(trip, st, fmt, now):
         restricted = pass_s and any(w in pass_s for w in LEVEL_SPOKEN.values())
         # Sections without a current report: never call them open.
         gaps = any(r["state"] not in ("open", "caution", "closed") for r in rows)
-        gap_s = f"Part of the way to {dest} isn't reporting." if gaps else None
+        gap_s = _gap_sentence(rows, dest) if gaps else None
         if restricted:
             out = [pass_s]
             if caution:
