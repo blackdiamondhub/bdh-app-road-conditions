@@ -243,7 +243,12 @@ def _section(sec, sections, m, feeds, direction, now, fmt, starting):
     row["rejected"] = rejected
     if rejected:
         checked = None
-    elif checked is None and starting:
+        # The refusal comes before any evidence read with that key: a cached pass report (a WSDOT
+        # closure, say) or summit reading says nothing for this provider until the key is replaced.
+        m = _without_keyed_pass(m, cfg["needs_key"])
+    elif checked is None and starting and not _standing_warning(sec, m, direction, now, fmt, feeds, cfg):
+        # Start-up (or a route edit) before the events read: "Checking", unless a current Closed or
+        # Travel Not Recommended already stands on its own clocks; that is relayed at once.
         row.update(state="checking", closure_sources={"events": False}, closure_current=False)
         return row
     # Never read after the start-up minute: the provider covers this section but its road reports are down.
@@ -432,6 +437,10 @@ def _road_reports(sec, m, direction, now, fmt, feeds, key="ab511.winterroads"):
                 line.update(stale=True, text="Last report: " + text)
             lines.append(line)
     live = fresh(_checked(feeds, key), now, feed_live_limit(key))
+    if live:
+        # The feed's own liveness is evidence even when no report touches the section ("nothing is
+        # closed here"): the verdict ends when it lapses, reports or none.
+        exp.append(expiry(_checked(feeds, key), feed_live_limit(key)))
     no_report = any(r.get("kind") == "no_report" for r in reports)
     note = None
     if not live:
@@ -455,6 +464,27 @@ def _road_reports(sec, m, direction, now, fmt, feeds, key="ab511.winterroads"):
     elif reports and not said:
         facts = {"kind": "no_report"}
     return lines, evidence, facts, exp, note
+
+
+def _standing_warning(sec, m, direction, now, fmt, feeds, cfg):
+    """A current Closed or Travel Not Recommended for my direction in the section's winter road
+    reports: evidence that stands without an events read."""
+    if not cfg.get("roads"):
+        return False
+    lines = _road_reports(sec, m, direction, now, fmt, feeds, cfg["roads"])[0]
+    return any((ln["kind"] == "closed" or ln.get("not_recommended")) and not ln["other"] and not ln.get("stale")
+               for ln in lines)
+
+
+def _without_keyed_pass(m, key):
+    """``m`` without the pass evidence read with ``key`` (a refused key's pass reports and summit)."""
+    m = dict(m or {})
+    if FEEDS.get("wsdot.passes") and FEEDS["wsdot.passes"].needs_key == key:
+        m["pass_reports"] = []
+    summit = m.get("summit")
+    if summit and getattr(FEEDS.get(station_feed(summit)), "needs_key", None) == key:
+        m["summit"] = None
+    return m
 
 
 def _caution_event(ev):
@@ -764,6 +794,12 @@ def change_times(sections, matched, feeds, borders, now, horizon=timedelta(hours
         if key not in seen_feeds:
             seen_feeds.add(key)
             reading((feeds.get(key) or {}).get("checked_at"), EVENTS_STALE, closure=True)
+        roads = cfg.get("roads")
+        if roads and roads not in seen_feeds:
+            # The winter road feed is closure evidence whether or not any report matched a section: a
+            # live read with nothing here is what lets the section be Open, so its lapse is a step.
+            seen_feeds.add(roads)
+            reading(_checked(feeds, roads), feed_live_limit(roads), closure=True)
         m = matched["sections"][sec["idx"]] or {}
         for ev in m.get("events") or []:
             closed = bool(ev.get("closed"))
@@ -780,7 +816,7 @@ def change_times(sections, matched, feeds, borders, now, horizon=timedelta(hours
         for rep in m.get("road_reports") or []:
             # A winter road report is closure evidence (CLOSURE_SOURCES["road_report"]).
             if rep.get("kind") != "no_report":
-                report(rep.get("reported_at"), "ab511.winterroads", closure=True)
+                report(rep.get("reported_at"), roads or "ab511.winterroads", closure=True)
         for h in m.get("forecasts") or []:
             report(h.get("issued_at"), "drivebc.hef")
     for into, rec in (borders or {}).items():

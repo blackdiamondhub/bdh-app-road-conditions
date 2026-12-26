@@ -42,8 +42,8 @@ from road_conditions.providers.base import KEY_REJECTED
 
 from . import helpers as H
 from . import variants as V
-from .test_closure_sources import _airdrie_trip, _pullman_trip
-from .test_steps import NOW, _Steps
+from .test_closure_sources import SNOQUALMIE, _airdrie_trip, _pullman_trip
+from .test_steps import NOW, _banner_of, _ms, _Steps, parse_steps, walk
 
 AB_KEY, WA_KEY = "ab511_key", "wsdot_access_code"
 AB_FEEDS = sorted(k for k, f in FEEDS.items() if f.needs_key == AB_KEY)
@@ -312,6 +312,106 @@ class CurrentWarningWithoutEventsTests(_Trip):
                     self.assertNotIn("travel not recommended", said["say"].lower())
 
 
+class StartupWarningTests(_Trip):
+    """The start-up minute (and a route edit) before the events read: a current Closed or Travel Not
+    Recommended from a winter road read that finished first is relayed at once, not hidden behind
+    "Checking" while an unrelated caution leads the banner."""
+
+    CASES = (("closed", "closed", "closed", estimate.WHY_CLOSED),
+             ("not_recommended", "caution", "travel not recommended", estimate.WHY_NOT_RECOMMENDED))
+
+    def setUp(self):
+        super().setUp()
+        self.idx, ids = next(iter(self.ab_reports().items()))
+        self.rid = ids[0]
+
+    def with_kind(self, kind, age=timedelta(hours=1)):
+        data = copy.deepcopy(self.data)
+        self.report(self.rid, data).update(kind=kind, condition=kind, reported_at=(NOW - age).isoformat())
+        return data
+
+    def cold(self):
+        meta = copy.deepcopy(self.meta)
+        meta["ab511.events"] = dict(meta["ab511.events"], checked_at=None, error="")
+        return meta
+
+    def check(self, data, meta, outdated, want, words, why):
+        for direction in ("fwd", "rev"):
+            with self.subTest(direction=direction, kind=want):
+                st = self.st(data, meta, direction, outdated=outdated)
+                row = self.row(st, self.idx)
+                self.assertEqual(row["state"], want)
+                self.assertEqual(st["state"], want)
+                self.assertIn(words, st["reason"].lower())
+                self.assertIsNone(st["estimate"]["rows"][self.idx])
+                banner, said = self.assert_withheld(st, data, meta, direction, why=why, outdated=outdated)
+                self.assertIn(f'data-rc-state="{want}"', banner)
+                self.assertEqual(said["state"], want)
+                self.assertIn(words, said["say"].lower())
+                # The other Alberta rows, with nothing standing, still wait for the events read.
+                others = [r for r in self.rows(st) if r["idx"] != self.idx]
+                self.assertTrue(others and all(r["state"] == "checking" for r in others))
+
+    def test_cold_start_winter_read_before_events(self):
+        meta = self.cold()
+        with mock.patch("road_conditions.worker.starting", return_value=True):
+            for kind, want, words, why in self.CASES:
+                self.check(self.with_kind(kind), meta, (), want, words, why)
+            # Nothing standing: the row waits ("Checking"), a lapsed Closed included.
+            for data in (self.data, self.with_kind("closed", state.ROAD_REPORT_STALE + timedelta(hours=1))):
+                st = self.st(data, meta)
+                self.assertEqual(self.row(st, self.idx)["state"], "checking")
+
+    def test_events_snapshot_from_an_older_corridor(self):
+        # The route was edited and the winter road read finished first: the events snapshot is for the
+        # old corridor, so load_feeds drops it and the trip is "starting" until events are re-read.
+        rev, bbox = store.corridor()
+        for kind, want, words, why in self.CASES:
+            data = self.with_kind(kind)
+            FeedSnapshot.objects.all().delete()
+            for k, d in data.items():
+                checked = self.meta[k]["checked_at"]
+                if checked is None or k not in FEEDS:
+                    continue
+                store.save_snapshot(k, d, checked, rev - 1 if k == "ab511.events" else rev,
+                                    bbox if FEEDS[k].corridor else None)
+            with mock.patch("road_conditions.store.provider_key", return_value="x"):
+                loaded, meta, outdated = store.load_feeds()
+            self.assertEqual(outdated, ["ab511.events"])
+            self.assertIsNone(meta["ab511.events"]["checked_at"])
+            self.check(loaded, meta, outdated, want, words, why)
+
+
+class WinterFeedLapseStepTests(_Trip):
+    """The winter road feed's liveness is closure evidence even when no report matched a section; its
+    lapse is a page step, so an open page drops Open and the estimate without a refresh."""
+
+    def test_zero_matched_reports_lapse_before_events(self):
+        data, meta = copy.deepcopy(self.data), copy.deepcopy(self.meta)
+        data[WR] = dict(data[WR], records=[])
+        live = state.feed_live_limit(WR)
+        meta[WR] = dict(meta[WR], checked_at=NOW - live + timedelta(minutes=5))
+        lapse_at = state.lapse(meta[WR]["checked_at"], live)
+        self.assertGreater(state.lapse(meta["ab511.events"]["checked_at"], state.EVENTS_STALE), lapse_at)
+        ab = {str(s["idx"]) for s in self.trip.sections if s["region"] == "AB"}
+        for direction in ("fwd", "rev"):
+            with self.subTest(direction=direction):
+                url = f"/?trip={self.trip.pk}&dir={direction}"
+                st = self.st(data, meta, direction)
+                self.assertTrue(all(r["state"] == "open" and r["closure_sources"]["road_report"]
+                                    for r in self.rows(st)))
+                self.assertLessEqual(st["expires_at"], state.expiry(meta[WR]["checked_at"], live))
+                html = self.render(data, meta, url)
+                self.assertTrue(_banner_of(html)[2].startswith("About"), _banner_of(html))
+                steps = dict(parse_steps(html))
+                self.assertIn(_ms(lapse_at), steps, "the winter feed's lapse is a step")
+                step = steps[_ms(lapse_at)]
+                self.assertEqual(step["est"], "No estimate")
+                self.assertTrue(ab <= set(step["rows"]), (ab, sorted(step["rows"])))
+                self.assertTrue(all(step["rows"][i][0] != "open" for i in ab))
+                walk(self, data, meta, url)
+
+
 # ── 3. one provider-wide refusal ──
 
 class _Refusal:
@@ -340,6 +440,40 @@ class _Refusal:
                     said = self.say(None, meta, direction)
                     for word in ("key", "code", "511", "WSDOT", "Settings"):
                         self.assertNotIn(word, said["say"])
+
+    def cached_warnings(self):
+        """``{name: (data, words)}``: current, cached closure or restriction evidence read with the
+        key, and the words it would put on the banner or in voice."""
+        raise NotImplementedError
+
+    def test_a_refusal_comes_before_cached_closures_and_restrictions(self):
+        """Each feed refusing alone, with a still-current closure, restriction or warning in a cached
+        snapshot read with the same key: the provider's rows are Unknown, nothing it said reaches the
+        banner or voice, and the trip has no number."""
+        for name, (data, words) in self.cached_warnings().items():
+            for direction in ("fwd", "rev"):
+                base = self.st(data, None, direction)
+                with self.subTest(case=name, direction=direction, refused=None):
+                    # The evidence is current: without the refusal it sets the region's rows.
+                    self.assertTrue(any(r["state"] in ("closed", "caution") for r in self.rows(base, self.region)))
+                    self.assertTrue(any(words in ln["text"].lower() for r in self.rows(base, self.region)
+                                        for ln in r["lines"]))
+                for feed in self.feeds:
+                    meta = self.refused(feed)
+                    with self.subTest(case=name, direction=direction, refused=feed):
+                        st = self.st(data, meta, direction)
+                        for r in self.rows(st, self.region):
+                            self.assertEqual((r["state"], r["note"]), ("unknown", "Road reports unavailable"), r["idx"])
+                            self.assertEqual([ln["text"] for ln in r["lines"]], [])
+                            if r["pass_state"]:
+                                self.assertEqual((r["pass_state"]["reading"], r["pass_state"]["restrictions"]),
+                                                 (None, []))
+                        self.assertNotEqual(st["state"], "closed")
+                        self.assertNotIn(words, st["reason"].lower())
+                        self.assert_withheld(st, data, meta, direction)
+                        said = self.say(data, meta, direction)
+                        self.assertNotEqual(said["state"], "closed")
+                        self.assertNotIn(words, said["say"].lower())
 
     def test_a_refused_key_hides_cameras_like_no_key(self):
         """No thumbnails, counts or map markers for the provider's cameras, whatever its last camera
@@ -433,6 +567,16 @@ class _Refusal:
 class AlbertaRefusalTests(_Refusal, _Trip):
     key, feeds, region = AB_KEY, AB_FEEDS, "AB"
 
+    def cached_warnings(self):
+        out = {}
+        rid = next(iter(self.ab_reports().values()))[0]
+        for kind, words in (("closed", "closed"), ("not_recommended", "travel not recommended"),
+                            ("covered_ice", "ice-covered road")):
+            data = copy.deepcopy(self.data)
+            self.report(rid, data).update(kind=kind, condition=kind, reported_at=(NOW - timedelta(hours=1)).isoformat())
+            out[f"winter road {kind}"] = (data, words)
+        return out
+
     def test_voice_names_the_region(self):
         said = self.say(None, self.refused(AB_FEEDS[-1]))["say"]
         self.assertIn("The Alberta part isn't reporting.", said)
@@ -473,6 +617,22 @@ class WashingtonRefusalTests(_Refusal, _Trip):
     key, feeds, region = WA_KEY, WA_FEEDS, "WA"
     make_trip = staticmethod(_pullman_trip)
     dest = {"fwd": "to Pullman", "rev": "to Mercer Island"}
+
+    def cached_warnings(self):
+        out = {}
+        for level, words in (("closed", "closed"), ("chains", "chains required over")):
+            data = copy.deepcopy(self.data)
+            rep = next(x for x in data["wsdot.passes"]["records"] if SNOQUALMIE in x["name"])
+            rep.update(reported_at=(NOW - timedelta(minutes=10)).isoformat(),
+                       restrictions=[{"direction": d, "text": f"{level} {d}", "level": level}
+                                     for d in ("Eastbound", "Westbound")])
+            out[f"pass {level}"] = (data, words)
+        data = copy.deepcopy(self.data)
+        rep = next(x for x in data["wsdot.passes"]["records"] if SNOQUALMIE in x["name"])
+        rep.update(reported_at=(NOW - timedelta(minutes=10)).isoformat(), road_winter=True,
+                   road_condition="Compact snow and ice")
+        out["pass road winter"] = (data, "snow or ice on the road")
+        return out
 
 
 # ── 4. one estimate treatment for every section without usable reports ──
