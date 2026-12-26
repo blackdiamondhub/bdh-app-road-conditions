@@ -154,13 +154,13 @@ class ClosureSourceTableTests(_Steps):
         store._match_cache.clear()
         loaded = (data or sc["data"], meta or sc["meta"], [])
         with mock.patch.multiple("road_conditions.store", load_feeds=mock.Mock(return_value=loaded),
-                                 wsdot_code=mock.Mock(return_value="x")):
+                                 provider_key=mock.Mock(return_value="x")):
             return store.trip_state(store.get_trip(sc["trip"].pk), direction, t)
 
     def _voice(self, sc, t):
         store._match_cache.clear()
         with mock.patch.multiple("road_conditions.store", load_feeds=mock.Mock(return_value=(sc["data"], sc["meta"], [])),
-                                 wsdot_code=mock.Mock(return_value="x")):
+                                 provider_key=mock.Mock(return_value="x")):
             return assistant.summary({"trip": sc["trip"].name, "direction": sc["say"]}, now=t, wait=0).answer
 
     def _no_time(self, st, msg):
@@ -338,7 +338,7 @@ class DenseClosureTests(_Steps):
             data["drivebc.events"]["records"].append(ev)
         store._match_cache.clear()
         with mock.patch.multiple("road_conditions.store", load_feeds=mock.Mock(return_value=(data, meta, [])),
-                                 wsdot_code=mock.Mock(return_value="x")):
+                                 provider_key=mock.Mock(return_value="x")):
             st = store.trip_state(store.trips()[0], "fwd", NOW)
             kinds = store.change_times(st, NOW, kinds=True)
         crit = {_ms(t) for t, c in kinds if c}

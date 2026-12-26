@@ -25,14 +25,14 @@ from django.db.models import F
 from . import durations, estimate, match, segments, state, text
 from .geo import Line, decode_polyline, haversine
 from .models import Corridor, FeedSnapshot, ProviderCheck, RouteDraft, Trip
-from .providers import FEEDS, REGIONS, border
+from .providers import FEEDS, REGIONS, border, key_names
 
 log = logging.getLogger(__name__)
 
 APP_ID = "road_conditions"
 WSDOT_SECRET = "wsdot_access_code"
 CORRIDOR_PAD = 10_000            # metres around every trip's route
-SECRET_TTL = 60                  # seconds a "WSDOT set up?" answer is reused
+SECRET_TTL = 60                  # seconds a "key set up?" answer is reused
 
 
 class StaleRevision(Exception):
@@ -74,7 +74,7 @@ def _end_name(trip, end, region_other):
     if not trip.crossing or trip.route.get("crossing_mid") \
             or trip.route.get("crossing_at_end", True) != (end == "dest"):
         return label
-    return "the US border" if region_other == "BC" else "the Canadian border"
+    return "the US border" if (REGIONS.get(region_other) or {}).get("country") == "CA" else "the Canadian border"
 
 
 def trip_dict(trip):
@@ -351,27 +351,43 @@ def _load_lock(key):
         return _load_locks.setdefault(key, threading.Lock())
 
 
-_secret_cache = {"at": 0.0, "value": None}
+_secret_cache = {}                # secret name → {"at": monotonic, "value": str}
 
 
-def wsdot_code(refresh=False):
-    """The WSDOT access code from the app vault ("" when unset). Never logged."""
+def provider_key(name, refresh=False):
+    """A provider's key ``name`` from the app vault ("" when unset). Never logged."""
     import time
 
     from bdh_sdk import secrets
 
-    if refresh or time.monotonic() - _secret_cache["at"] > SECRET_TTL:
+    cached = _secret_cache.get(name) or {"at": 0.0, "value": None}
+    if refresh or time.monotonic() - cached["at"] > SECRET_TTL:
         try:
-            value = secrets.get(WSDOT_SECRET, "", app=APP_ID) or ""
+            value = secrets.get(name, "", app=APP_ID) or ""
         except Exception as exc:  # noqa: BLE001 - the vault being down mustn't break the page
             log.error("vault read failed (%s)", type(exc).__name__)
-            value = _secret_cache["value"] or ""
-        _secret_cache.update(at=time.monotonic(), value=value)
-    return _secret_cache["value"] or ""
+            value = cached["value"] or ""
+        cached = _secret_cache[name] = {"at": time.monotonic(), "value": value}
+    return cached["value"] or ""
+
+
+def wsdot_code(refresh=False):
+    """The WSDOT access code from the app vault ("" when unset). Never logged."""
+    return provider_key(WSDOT_SECRET, refresh)
+
+
+def keys_set(refresh=False):
+    """The names of the provider keys that are set in the vault."""
+    return {name for name in key_names() if provider_key(name, refresh)}
+
+
+def key_ok(needs_key, keys):
+    """A feed (or region) needing ``needs_key`` can be read with the keys in ``keys``."""
+    return not needs_key or needs_key in keys
 
 
 def forget_secret_cache():
-    _secret_cache.update(at=0.0, value=None)
+    _secret_cache.clear()
 
 
 class Loaded(tuple):
@@ -387,11 +403,11 @@ def load_feeds():
     missing (its sections show Checking) and is listed in ``outdated``.
     """
     rev, _ = corridor()
-    have_code = bool(wsdot_code())
+    keys = keys_set()
     checks = {c.key: c for c in ProviderCheck.objects.all()}
     data, meta, outdated = {}, {}, []
     for key, f in FEEDS.items():
-        configured = have_code or not f.needs_key
+        configured = key_ok(f.needs_key, keys)
         snap = _snapshot(key) if configured else None
         if snap and f.corridor and snap[1] != rev:
             outdated.append(key)
@@ -571,11 +587,11 @@ def _unpinned(trip, direction, now):
 
 def regions_needing_setup(trip):
     """Provider names this trip needs but which aren't configured ("WSDOT")."""
-    have_code = bool(wsdot_code())
+    keys = keys_set()
     out = []
     for s in trip.sections:
         cfg = REGIONS.get(s["region"])
-        if cfg and cfg.get("needs_key") and not have_code and cfg["provider"] not in out:
+        if cfg and not key_ok(cfg.get("needs_key"), keys) and cfg["provider"] not in out:
             out.append(cfg["provider"])
     return out
 

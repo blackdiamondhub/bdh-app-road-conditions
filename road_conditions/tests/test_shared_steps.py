@@ -41,7 +41,7 @@ class SharedStepsTests(_Steps):
     def get(self, t, built=None):
         with mock.patch.multiple("road_conditions.store",
                                  load_feeds=mock.Mock(return_value=(self.data, self.meta, [])),
-                                 wsdot_code=mock.Mock(return_value="x"), now_utc=mock.Mock(return_value=t)), \
+                                 provider_key=mock.Mock(return_value="x"), now_utc=mock.Mock(return_value=t)), \
                 mock.patch("road_conditions.views._now", return_value=t), \
                 mock.patch("road_conditions.present.steps", wraps=present.steps) as build:
             html = self.client.get("/").content.decode()

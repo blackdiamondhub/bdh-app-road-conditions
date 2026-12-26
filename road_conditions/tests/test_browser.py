@@ -402,7 +402,7 @@ class LayoutTests(BrowserBase):
         d = self.driver
         data, meta, _ = V.build("closed")
         p = mock.patch.multiple("road_conditions.store", load_feeds=mock.Mock(return_value=(data, meta, [])),
-                                wsdot_code=mock.Mock(return_value="x"))
+                                provider_key=mock.Mock(return_value="x"))
         p.start()
         self.addCleanup(p.stop)
         store._match_cache.clear()

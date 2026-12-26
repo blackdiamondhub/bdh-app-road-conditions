@@ -83,7 +83,7 @@ class _Steps(_Base):
     def render(self, data, meta, url="/"):
         store._match_cache.clear()
         with mock.patch.multiple("road_conditions.store", load_feeds=mock.Mock(return_value=(data, meta, [])),
-                                 wsdot_code=mock.Mock(return_value="x")):
+                                 provider_key=mock.Mock(return_value="x")):
             return self.client.get(url).content.decode()
 
     def at(self, data, meta, t, url="/"):

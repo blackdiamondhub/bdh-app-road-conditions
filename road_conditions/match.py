@@ -17,6 +17,7 @@ import os
 
 from . import geo
 from .geo import densify, haversine
+from .providers import REGIONS, region_of_provider
 from .segments import passes, section_at, spans_at
 
 CAMERA_REACH = 250
@@ -208,10 +209,10 @@ def match_trip(trip_roads, sections, line, data):
     regions = {s["region"] for s in sections}
     by = out["sections"]
 
-    for key in ("drivebc.events", "wsdot.alerts"):
-        region = "BC" if key.startswith("drivebc") else "WA"
+    for region, cfg in REGIONS.items():
         if region not in regions:
             continue
+        key = cfg["events"]
         for ev in (data.get(key) or {}).get("records", []):
             rng = place_event(ev, line, sections)
             if rng is None:
@@ -230,7 +231,7 @@ def match_trip(trip_roads, sections, line, data):
                         by[s["idx"]]["surfaces"].append({"text": entry["surface"], "id": entry["id"]})
                     by[s["idx"]]["events"].append(entry)
 
-    for key in ("drivebc.webcams", "wsdot.cameras"):
+    for key in (cfg["cameras"] for cfg in REGIONS.values()):
         for cam in (data.get(key) or {}).get("records", []):
             hit = line.project(cam["lat"], cam["lon"], CAMERA_REACH)
             if not hit:
@@ -241,7 +242,7 @@ def match_trip(trip_roads, sections, line, data):
     for m in by.values():
         m["cameras"].sort(key=lambda c: c["at"])
 
-    stations = [s for key in ("drivebc.stations", "wsdot.weather") for s in (data.get(key) or {}).get("records", [])]
+    stations = [s for cfg in REGIONS.values() for s in (data.get(cfg["stations"]) or {}).get("records", [])]
     placed = []
     for st in stations:
         hit = line.project(st["lat"], st["lon"], STATION_REACH)
@@ -251,7 +252,7 @@ def match_trip(trip_roads, sections, line, data):
     have = {st["id"] for st in stations}
     expected = []
     for st in roster():
-        if st["id"] in have or REGION_OF.get(st["provider"]) not in regions:
+        if st["id"] in have or region_of_provider(st["provider"]) not in regions:
             continue
         hit = line.project(st["lat"], st["lon"], STATION_REACH)
         if hit:
@@ -292,7 +293,6 @@ def match_trip(trip_roads, sections, line, data):
 
 CAMS_PER_SECTION = 8     # the viewer's "Camera n of N" never runs longer than this
 SITE_GAP = 500           # metres: cameras closer than this along the route are one site
-REGION_OF = {"drivebc": "BC", "wsdot": "WA"}
 _roster = None
 
 

@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from . import camproxy, estimate, mapdata, store
 from . import text as T
 from .match import chord_bearing, pick_cameras
-from .providers import REGIONS
+from .providers import REGIONS, provider_name
 from .providers.base import CAM_ID, parse_iso
 
 CHIP = {"open": ("open", "Open"), "caution": ("caution", "Caution"), "closed": ("closed", "Closed"),
@@ -25,8 +25,7 @@ THUMBS_MID = 3
 CAM_STALE = timedelta(minutes=30)
 INTO = {"US": "into the US", "CA": "into Canada"}
 BORDER_NAME = {"US": "US border", "CA": "Canada border"}
-SOURCES = {"BC": "Roads, cameras and weather: DriveBC (Open Government Licence – British Columbia)",
-           "WA": "Roads, cameras and passes: WSDOT"}
+SOURCES = {region: cfg["credit"] for region, cfg in REGIONS.items()}
 COMPASS_WORD = {"N": "north", "S": "south", "E": "east", "W": "west", "NE": "northeast", "NW": "northwest",
                 "SE": "southeast", "SW": "southwest"}
 
@@ -68,7 +67,7 @@ def _camera_view(cam, sec, fmt, now, direction):
     v = camproxy.version(cam)
     return {"id": cam["id"], "name": cam["name"], "stale": stale, "v": v,
             "time": fmt.time(when) if when else "", "src": f"cam/{cam['id']}?v={v}",
-            "provider": "DriveBC" if cam.get("provider") == "drivebc" else "WSDOT",
+            "provider": provider_name(cam.get("provider")),
             "sub": " · ".join(sub),
             # For the map preview: where it is, which way it looks, and the picture's time (epoch ms).
             "lat": cam.get("lat"), "lon": cam.get("lon"),

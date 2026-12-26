@@ -23,7 +23,7 @@ from django.db import close_old_connections
 
 from . import state, store
 from .models import ProviderCheck
-from .providers import FEEDS, FetchContext, Http, ProviderError
+from .providers import FEEDS, REGIONS, FetchContext, Http, ProviderError
 from .providers.base import backoff, parse_turn
 
 log = logging.getLogger(__name__)
@@ -85,7 +85,7 @@ def running():
 def starting(now):
     """True for the first minute after start while no events read has finished."""
     return (_started_at is not None and now - _started_at < state.CHECKING_FOR
-            and not any(_completed.get(k) for k in ("drivebc.events", "wsdot.alerts")))
+            and not any(_completed.get(cfg["events"]) for cfg in REGIONS.values()))
 
 
 def refresh_now(keys=None, corridor_only=False):
@@ -158,14 +158,14 @@ def _tick():
     feed whose read is already running stays pending for the next tick, so the
     read for the new corridor revision isn't lost."""
     now = datetime.now(timezone.utc)
-    have_code = bool(store.wsdot_code())
+    keys = store.keys_set()
     with _force_lock:
         forced = set(_force)
         _force.clear()
     due = {k: (n, ok) for k, n, ok in ProviderCheck.objects.values_list("key", "next_at", "ok")}
     pending = set()
     for key, f in FEEDS.items():
-        if f.needs_key and not have_code:
+        if not store.key_ok(f.needs_key, keys):
             continue
         next_at, ok = due.get(key, (None, True))
         backing_off = not ok and next_at is not None and next_at > now
@@ -239,7 +239,7 @@ def _read_and_store(key, http, now):
     started = now or datetime.now(timezone.utc)
     secrets = {}
     if f.needs_key:
-        code = store.wsdot_code()
+        code = store.provider_key(f.needs_key)
         if not code:
             return False
         secrets[f.needs_key] = code

@@ -3,8 +3,8 @@
 Reads every live feed through the same parsers the app uses and fails when a
 feed is unreachable, changed shape, or came back implausibly empty. Run by
 ``.github/workflows/feed-check.yml``; needs only ``requests``.
-WSDOT is checked only when ``WSDOT_ACCESS_CODE`` is set. Output never holds
-URLs or the access code.
+A keyed provider is checked only when its key is set (``WSDOT_ACCESS_CODE``). Output never holds
+URLs or keys.
 """
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import sys
 import time
 from datetime import datetime, timezone
 
-from .providers import FEEDS, FetchContext, Http, ProviderError, drivebc
+from .providers import FEEDS, FetchContext, Http, ProviderError, drivebc, key_names
 
 # Both seeded corridors (Sun Peaks–Sumas and Mercer Island–Pullman), padded.
 BBOX = (-122.9, 46.3, -116.8, 51.1)
@@ -89,8 +89,10 @@ def main(argv=None):
 
     redact.install()
     logging.basicConfig(level=logging.DEBUG if "--debug" in (argv or []) else logging.WARNING)
-    code = os.environ.get("WSDOT_ACCESS_CODE", "").strip()
-    ctx = FetchContext(bbox=BBOX, secrets={"wsdot_access_code": code} if code else {}, http=Http(),
+    # Each provider key comes from the environment variable of the same name, upper-cased
+    # (wsdot_access_code → WSDOT_ACCESS_CODE).
+    keys = {name: os.environ.get(name.upper(), "").strip() for name in key_names()}
+    ctx = FetchContext(bbox=BBOX, secrets={k: v for k, v in keys.items() if v}, http=Http(),
                        now=datetime.now(timezone.utc), page_delay=20.0)
     failures = 0
     for key, f in sorted(FEEDS.items()):

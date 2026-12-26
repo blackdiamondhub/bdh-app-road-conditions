@@ -91,7 +91,7 @@ class FeedParseGateTests(SimpleTestCase):
         with mock.patch.object(base, "parse_json", parses.wrap(base.parse_json)), \
                 mock.patch.object(worker.store, "save_snapshot", stores.wrap(real_save, 0.01, gate_held)), \
                 mock.patch.object(worker.store, "corridor", return_value=(1, None)), \
-                mock.patch.object(worker.store, "wsdot_code", return_value="x"), \
+                mock.patch.object(worker.store, "provider_key", return_value="x"), \
                 mock.patch.object(worker.store, "last_read", return_value=None), \
                 mock.patch.object(worker, "ProviderCheck"):
             results = {}
@@ -115,7 +115,7 @@ class FeedParseGateTests(SimpleTestCase):
         pc = mock.Mock()
         pc.objects.get_or_create.return_value = (mock.Mock(failures=0), True)
         with mock.patch.object(worker.store, "corridor", return_value=(1, None)), \
-                mock.patch.object(worker.store, "wsdot_code", return_value="x"), \
+                mock.patch.object(worker.store, "provider_key", return_value="x"), \
                 mock.patch.object(worker.store, "last_read", return_value=None), \
                 mock.patch.object(worker, "ProviderCheck", pc), \
                 mock.patch.object(base, "parse_json", side_effect=ValueError("boom")):
