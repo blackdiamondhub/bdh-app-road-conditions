@@ -169,13 +169,14 @@ def _tick():
         forced = set(_force)
         _force.clear()
     due = {k: (n, ok) for k, n, ok in ProviderCheck.objects.values_list("key", "next_at", "ok")}
+    reparse = store.outdated_parsers()       # stored by an older parser: read again now
     pending = set()
     for key, f in FEEDS.items():
         if not store.key_ok(f.needs_key, keys):
             continue
         next_at, ok = due.get(key, (None, True))
         backing_off = not ok and next_at is not None and next_at > now
-        if next_at is None or next_at <= now or (key in forced and not backing_off):
+        if next_at is None or next_at <= now or ((key in forced or key in reparse) and not backing_off):
             if _feed_locks[key].acquire(blocking=False):
                 _pool.submit(_run, key)
             elif key in forced:

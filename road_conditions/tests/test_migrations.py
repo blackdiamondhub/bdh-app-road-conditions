@@ -18,7 +18,9 @@ ROOT = PKG_PARENT                                  # the repo root when run from
 DROPPED_KEY = "superchargers"
 # Columns 0.2 adds. Only these may differ on rows that existed before the upgrade.
 NEW_COLUMNS = {"road_conditions_trip": {"route_key", "backfill_key", "backfill_gen", "typical_drive_s",
-                                        "sections_key"}}
+                                        "sections_key"},
+               # 0.3.0b2: the parser version a snapshot was read with (older ones count as no read).
+               "road_conditions_feedsnapshot": {"parser"}}
 # 0.2 may add step durations to a stored route, and nothing else (compared without them).
 TIMING_KEYS = ("duration", "durations")
 
@@ -123,6 +125,9 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(keys(new, "road_conditions_feedsnapshot"), ["border.cbp", "drivebc.events"])
         self.assertEqual(keys(new, "road_conditions_providercheck"), ["drivebc.events", "wsdot.alerts"])
         self.assert_kept(old, new, drop=True)
+        # Snapshots stored before parser stamps were read with parser 1 (so a feed whose parser
+        # moved on, like 0.3.0b2's winter roads, treats them as no read).
+        self.assertEqual({r["parser"] for r in new["road_conditions_feedsnapshot"]}, {1})
         self.assertIn("Custom", [t["name"] for t in new["road_conditions_trip"]])
         self.assertEqual(len(new["road_conditions_camimage"]), 1)
         self.assertEqual(len(new["road_conditions_httpcache"]), 2)

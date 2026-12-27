@@ -26,6 +26,7 @@ from . import durations, estimate, match, segments, state, text
 from .geo import Line, decode_polyline, haversine
 from .models import Corridor, FeedSnapshot, ProviderCheck, RouteDraft, Trip
 from .providers import FEEDS, REGIONS, border, key_names, key_refused
+from .providers.base import parser_version
 
 log = logging.getLogger(__name__)
 
@@ -341,25 +342,33 @@ def _unpack(blob):
 
 
 def save_snapshot(key, data, checked_at, rev, bbox):
-    """Store a complete read made against corridor ``rev``. False when a newer one is already stored."""
+    """Store a complete read made against corridor ``rev``. False when a newer one is already stored
+    (a row from an older parser version is never newer: see ``Feed.parser``)."""
     blob = _pack(data)
+    version = parser_version(key)
     with transaction.atomic():
-        old = FeedSnapshot.objects.filter(key=key).values_list("corridor_rev", "checked_at").first()
-        if old and (old[0] > rev or (old[0] == rev and old[1] >= checked_at)):
+        old = FeedSnapshot.objects.filter(key=key).values_list("corridor_rev", "checked_at", "parser").first()
+        if old and old[2] == version and (old[0] > rev or (old[0] == rev and old[1] >= checked_at)):
             return False
         FeedSnapshot.objects.update_or_create(key=key, defaults={
             "checked_at": checked_at, "corridor_rev": rev, "bbox": list(bbox) if bbox else None,
-            "payload": blob, "size": len(blob)})
+            "payload": blob, "size": len(blob), "parser": version})
     with _snap_lock:
         _snap_cache[key] = (checked_at, rev, data)
     return True
 
 
+def outdated_parsers():
+    """Feed keys whose stored snapshot was made by another parser version (see ``Feed.parser``)."""
+    return {k for k, v in FeedSnapshot.objects.values_list("key", "parser") if v != parser_version(k)}
+
+
 def _snapshot(key):
     """``(checked_at, rev, data)`` from one row: the payload is always read in the
-    same query as the time and revision it belongs to."""
-    row = FeedSnapshot.objects.filter(key=key).values_list("checked_at", "corridor_rev").first()
-    if row is None:
+    same query as the time and revision it belongs to. A row made by another parser
+    version is no read at all (None)."""
+    row = FeedSnapshot.objects.filter(key=key).values_list("checked_at", "corridor_rev", "parser").first()
+    if row is None or row[2] != parser_version(key):
         return None
     with _snap_lock:
         hit = _snap_cache.get(key)
@@ -372,7 +381,8 @@ def _snapshot(key):
             hit = _snap_cache.get(key)
         if hit and (hit[1], hit[0]) >= (row[1], row[0]):
             return hit
-        full = FeedSnapshot.objects.filter(key=key).values_list("checked_at", "corridor_rev", "payload").first()
+        full = FeedSnapshot.objects.filter(key=key, parser=parser_version(key)).values_list(
+            "checked_at", "corridor_rev", "payload").first()
         if full is None:
             return None
         try:

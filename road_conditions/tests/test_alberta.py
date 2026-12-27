@@ -138,7 +138,6 @@ class ParserTests(unittest.TestCase):
         ev = H.load("ab511_events.json")[:5]
         cams = H.load("ab511_cameras.json")[:5]
         stns = H.load("ab511_stations.json")[:5]
-        no_pos = {"Latitude": None, "Longitude": None, "LatitudeSecondary": None, "LongitudeSecondary": None}
         cases = {
             "winterroads, polyline as an object": (
                 ab511.parse_winterroads, [dict(w, EncodedPolyline={"points": w["EncodedPolyline"]}) for w in wr]),
@@ -147,18 +146,26 @@ class ParserTests(unittest.TestCase):
                 ab511.parse_winterroads, [{k if k != "EncodedPolyline" else "Polyline": v for k, v in w.items()}
                                           for w in wr]),
             "winterroads, every polyline None": (ab511.parse_winterroads, [dict(w, EncodedPolyline="None") for w in wr]),
-            "events, no polyline or position": (
-                ab511.parse_events, [dict(e, EncodedPolyline={"x": 1}, **no_pos) for e in ev]),
             "cameras, no position": (ab511.parse_cameras, [dict(c, Latitude="", Longitude="") for c in cams]),
             "stations, no position": (ab511.parse_stations, [dict(s, Latitude=None, Longitude=None) for s in stns]),
+            # Rows that lost their ID as well as their position: still rows, still a failed read.
+            "cameras, no ID or position": (
+                ab511.parse_cameras, [{k: v for k, v in c.items() if k not in ("Id", "Latitude", "Longitude")}
+                                      for c in cams]),
+            "stations, no ID or position": (
+                ab511.parse_stations, [{k: v for k, v in s.items() if k not in ("Id", "Latitude", "Longitude")}
+                                       for s in stns]),
+            "cameras, ID null": (ab511.parse_cameras, [dict(c, Id=None) for c in cams]),
+            "stations, ID null": (ab511.parse_stations, [dict(s, Id=None) for s in stns]),
         }
         for name, (parse, body) in cases.items():
             for shape in ("list", "bytes"):
                 if shape == "bytes" and parse is not ab511.parse_winterroads:
                     continue
-                with self.subTest(case=name, shape=shape), self.assertRaises(ProviderError) as cm:
-                    parse(json.dumps(body).encode() if shape == "bytes" else body, None)
-                self.assertEqual(cm.exception.reason, "no report has a readable location")
+                with self.subTest(case=name, shape=shape):
+                    with self.assertRaises(ProviderError) as cm:
+                        parse(json.dumps(body).encode() if shape == "bytes" else body, None)
+                    self.assertEqual(cm.exception.reason, "no report has a readable location")
         # An empty feed, and a readable feed with nothing in the corridor, are still good reads.
         far = (-60.0, 40.0, -59.0, 41.0)
         for parse, body in ((ab511.parse_winterroads, wr), (ab511.parse_events, ev),
@@ -167,6 +174,55 @@ class ParserTests(unittest.TestCase):
                 self.assertEqual(parse([], None)["records"], [])
                 placed = [r for r in parse(body, far)["records"] if r.get("geom", True)]   # unplaced events stay
                 self.assertEqual(placed, [])
+
+    def test_an_events_feed_of_only_unplaced_events_is_a_good_read(self):
+        """An event with no usable position is kept and listed as unplaced, never dropped and never a
+        failed read, even when every event in the feed is like that."""
+        no_pos = {"Latitude": None, "Longitude": None, "LatitudeSecondary": None, "LongitudeSecondary": None,
+                  "RoadwayName": None}
+        ev = H.load("ab511_events.json")[:6]
+        for name, poly in (("object", {"x": 1}), ("None", None), ("blank", ""), ("number", 7)):
+            with self.subTest(polyline=name):
+                body = [dict(e, EncodedPolyline=poly, **no_pos) for e in ev]
+                recs = ab511.parse_events(body, (-120.0, 49.0, -110.0, 53.0))["records"]
+                self.assertEqual(len(recs), len(ev))
+                self.assertTrue(all(r["geom"] is None for r in recs))
+                _, _, secs, line = _trip()
+                m = match.match_trip(H.roads(secs), secs, line, {"ab511.events": {"records": recs}})
+                self.assertEqual(sorted(m["unplaced"]), sorted(r["id"] for r in recs))
+
+    def test_an_event_uses_every_polyline(self):
+        """511 Alberta may send several polylines for one event. All of them are kept and placed: a
+        closure whose only on-route line is a later one still closes the section."""
+        from road_conditions.geo import encode_polyline
+
+        trip, _, secs, line = _trip()
+        data, _, _ = V.build("open")
+        m = match.match_trip(H.roads(secs), secs, line, data)
+        on_ids = {r["id"] for s in secs for r in m["sections"][s["idx"]]["road_reports"]}
+        pts = next(p for r in data["ab511.winterroads"]["records"] if r["id"] in on_ids for p in r["lines"]
+                   if match.place_event({"geom": {"type": "LineString", "coordinates": p}}, line, secs))
+        on_route = encode_polyline([(lat, lon) for lon, lat in pts])
+        far = encode_polyline([(55.0, -118.0), (55.1, -118.1)])          # Grande Prairie way: off the route
+        raw = dict(H.load("ab511_events.json")[0], ID="multi", EncodedPolyline=[far, on_route],
+                   IsFullClosure=True, RoadwayName=None, EventType="closures", Latitude=55.0, Longitude=-118.0)
+        recs = ab511.parse_events([raw], None)["records"]
+        self.assertEqual(recs[0]["geom"]["type"], "MultiLineString")
+        self.assertEqual(len(recs[0]["geom"]["coordinates"]), 2)
+        m = match.match_trip(H.roads(secs), secs, line, {"ab511.events": {"records": recs}})
+        hit = [s["idx"] for s in secs if any(e["id"] == "ab511:multi" for e in m["sections"][s["idx"]]["events"])]
+        self.assertTrue(hit, "the closure on the second polyline should land on the route")
+        self.assertTrue(all(secs[i]["region"] == "AB" for i in hit))
+        ev = next(e for e in m["sections"][hit[0]]["events"] if e["id"] == "ab511:multi")
+        self.assertTrue(ev["closed"])
+        self.assertNotIn("geom", ev)
+        # Control: with the first polyline alone (what reading one line did) it lands nowhere.
+        one = ab511.parse_events([dict(raw, EncodedPolyline=[far])], None)["records"]
+        m = match.match_trip(H.roads(secs), secs, line, {"ab511.events": {"records": one}})
+        self.assertFalse(any(m["sections"][s["idx"]]["events"] for s in secs))
+        # A single polyline stays a plain LineString.
+        self.assertEqual(ab511.parse_events([dict(raw, EncodedPolyline=on_route)], None)["records"][0]["geom"]["type"],
+                         "LineString")
 
     def test_streaming_parse_rejects_bad_bodies(self):
         for body in (b"<html>oops</html>", b'{"a": 1}', b"[{\"Id\": 1}", b"[1, }"):

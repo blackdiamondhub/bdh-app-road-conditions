@@ -116,10 +116,11 @@ def _polys(value):
 
 
 def _none_readable(feed_key, total, readable):
-    """The class guard for every 511 Alberta parser: a body with records of which none has a
-    readable location is a format change, not an empty corridor. Fail the read so the previous
-    good snapshot stays (and ages into the usual stale handling) instead of storing a current,
-    empty one that calls every section clear."""
+    """The class guard for the 511 Alberta winter roads, cameras and stations parsers: a body with
+    rows of which none has a readable ID and location is a format change, not an empty corridor.
+    Fail the read so the previous good snapshot stays (and ages into the usual stale handling)
+    instead of storing a current, empty one that calls every section clear. Events are exempt: an
+    event without a position is kept and listed as unplaced (``match``), never dropped."""
     if total and not readable:
         raise ProviderError(feed_key, "no report has a readable location")
 
@@ -189,30 +190,33 @@ def fetch_events(ctx):
 
 def parse_events(body, bbox):
     """Like the other event parsers nothing is dropped silently: a non-object fails the read,
-    a missing ID gets a synthetic one, and an event without a usable position is kept unplaced."""
-    out, total, readable = [], 0, 0
+    a missing ID gets a synthetic one, and an event without a usable position is kept unplaced
+    (``match`` lists it with the unplaced events; a feed of only such events is still a good read).
+    An event with several polylines keeps them all (a MultiLineString)."""
+    out = []
     for e in body:
         if not isinstance(e, dict):
             raise ProviderError("ab511.events", "event is not an object")
-        total += 1
         eid = e.get("ID")
         if eid is None or str(eid).strip() == "":
             eid = synthetic_id(e)
-        line = next(iter(_polys(e.get("EncodedPolyline"))), None)
+        lines = _polys(e.get("EncodedPolyline"))
         lat, lon = number(e.get("Latitude")), number(e.get("Longitude"))
         lat2, lon2 = number(e.get("LatitudeSecondary")), number(e.get("LongitudeSecondary"))
-        if line:
-            geom = {"type": "LineString", "coordinates": line}
+        if len(lines) > 1:
+            geom = {"type": "MultiLineString", "coordinates": lines}
+        elif lines:
+            geom = {"type": "LineString", "coordinates": lines[0]}
         elif lat and lon and lat2 and lon2 and (lat, lon) != (lat2, lon2):
             geom = {"type": "LineString", "coordinates": [[lon, lat], [lon2, lat2]], "endpoints": True}
         elif lat and lon:
             geom = {"type": "Point", "coordinates": [lon, lat]}
         else:
             geom = None
-        readable += geom is not None
         if geom and bbox:
-            pts = geom["coordinates"] if geom["type"] == "LineString" else [geom["coordinates"]]
-            if not line_in_bbox(pts, bbox):
+            parts = (geom["coordinates"] if geom["type"] == "MultiLineString"
+                     else [geom["coordinates"]] if geom["type"] == "LineString" else [[geom["coordinates"]]])
+            if not any(line_in_bbox(pts, bbox) for pts in parts):
                 continue
         etype = str(e.get("EventType") or "")
         sub = str(e.get("EventSubType") or "")
@@ -241,7 +245,6 @@ def parse_events(body, bbox):
             "window": None,
             "text": text[:1200],
         })
-    _none_readable("ab511.events", total, readable)
     return {"records": out}
 
 
@@ -273,7 +276,8 @@ def condition_kind(text):
     return kind
 
 
-@feed("ab511.winterroads", PROVIDER, "511 Alberta winter roads", interval_s=600, stale_s=None, needs_key=KEY)
+@feed("ab511.winterroads", PROVIDER, "511 Alberta winter roads", interval_s=600, stale_s=None, needs_key=KEY,
+      parser=2)   # 2: reads the live string-shaped EncodedPolyline (1 stored every live read empty)
 def fetch_winterroads(ctx):
     key = ctx.secrets.get(KEY)
     if not key:
@@ -334,9 +338,9 @@ def parse_cameras(body, bbox):
 
     out, total, readable = [], 0, 0
     for c in body:
+        total += 1
         if not isinstance(c, dict) or c.get("Id") is None:
             continue
-        total += 1
         lat, lon = number(c.get("Latitude")), number(c.get("Longitude"))
         readable += bool(lat and lon)
         if not lat or not lon or (bbox and not in_bbox(lon, lat, bbox)):
@@ -416,9 +420,9 @@ def _celsius(value, unit):
 def parse_stations(body, bbox):
     out, total, readable = [], 0, 0
     for s in body:
+        total += 1
         if not isinstance(s, dict) or s.get("Id") is None:
             continue
-        total += 1
         lat, lon = number(s.get("Latitude")), number(s.get("Longitude"))
         readable += bool(lat and lon)
         if not lat or not lon or (bbox and not in_bbox(lon, lat, bbox)):
