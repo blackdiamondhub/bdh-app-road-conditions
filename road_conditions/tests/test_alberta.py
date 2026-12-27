@@ -86,9 +86,87 @@ class ParserTests(unittest.TestCase):
             self.assertIsNone(ab511.unix(junk))
 
     def test_blank_and_none_polylines_are_skipped(self):
-        body = json.dumps([{"Id": 1, "EncodedPolyline": ["None", ""], "Primary Condition": "Bare Dry",
-                            "LastUpdated": 1766766750}])
-        self.assertEqual(ab511.parse_winterroads(body, None)["records"], [])
+        good = H.load("ab511_winterroads_str.json")[0]
+        for blank in (["None", ""], "None", "", None):
+            with self.subTest(blank=blank):
+                body = json.dumps([dict(good, Id=1, EncodedPolyline=blank), dict(good, Id=2)])
+                recs = ab511.parse_winterroads(body, None)["records"]
+                self.assertEqual([r["id"] for r in recs], ["ab511:wr:2"])
+
+    def test_the_live_string_shape_parses(self):
+        """The live API sends ``EncodedPolyline`` as one string (recorded 2026-12-27 00:55 UTC);
+        0.3.0b1 iterated it as a list, decoded nothing and stored an empty, current snapshot."""
+        body = H.raw("ab511_winterroads_str.json")
+        sent = json.loads(body)
+        self.assertTrue(sent and all(isinstance(w["EncodedPolyline"], str) for w in sent))
+        recs = ab511.parse_winterroads(body, None)["records"]
+        self.assertGreaterEqual(len(recs), 100)
+        self.assertEqual(len(recs), sum(1 for w in sent if ab511._poly(w["EncodedPolyline"])))
+        for r in recs:
+            self.assertEqual(len(r["lines"]), 1)
+            self.assertTrue(all(-120 < lon < -110 and 48 < lat < 60 for lon, lat in r["lines"][0]), r["id"])
+        # Hwy 1 between the park gate and Canmore, the stretch Stefan saw without reports.
+        near_canmore = [r for r in recs if any(-115.6 < lon < -115.2 and 50.9 < lat < 51.2
+                                               for lon, lat in r["lines"][0])]
+        self.assertTrue(near_canmore)
+        kinds = {r["kind"] for r in recs}
+        self.assertNotIn("other", kinds)
+        self.assertTrue({"bare_dry", "partly_snow"} <= kinds, kinds)
+
+    def test_both_polyline_shapes_give_the_same_lines(self):
+        for w in H.load("ab511_winterroads_str.json")[:20]:
+            text = w["EncodedPolyline"]
+            one = ab511.parse_winterroads([w], None)["records"]
+            many = ab511.parse_winterroads([dict(w, EncodedPolyline=[text, text])], None)["records"]
+            tup = ab511.parse_winterroads([dict(w, EncodedPolyline=(text,))], None)["records"]
+            self.assertEqual(one, many)
+            self.assertEqual(one, tup)
+        ev = H.load("ab511_events.json")
+        e = next(e for e in ev if ab511._polys(e.get("EncodedPolyline")))
+        text = e["EncodedPolyline"]
+        self.assertIsInstance(text, str)                 # events are string-shaped in the recording
+        (line,) = ab511._polys(text)
+        for shape in (text, [text], [text, "None"]):
+            (got,) = ab511.parse_events([dict(e, EncodedPolyline=shape)], None)["records"]
+            self.assertEqual(got["geom"], {"type": "LineString", "coordinates": line})
+
+    def test_a_body_whose_records_have_no_readable_location_fails_the_read(self):
+        """The class of the 0.3.0b1 bug: the feed sent reports but the parser read no location from
+        any of them, and stored an empty snapshot as a current read. Every 511 Alberta parser now
+        fails such a read (the worker keeps the previous snapshot), whatever the unread shape."""
+        wr = H.load("ab511_winterroads_str.json")[:5]
+        ev = H.load("ab511_events.json")[:5]
+        cams = H.load("ab511_cameras.json")[:5]
+        stns = H.load("ab511_stations.json")[:5]
+        no_pos = {"Latitude": None, "Longitude": None, "LatitudeSecondary": None, "LongitudeSecondary": None}
+        cases = {
+            "winterroads, polyline as an object": (
+                ab511.parse_winterroads, [dict(w, EncodedPolyline={"points": w["EncodedPolyline"]}) for w in wr]),
+            "winterroads, polyline as a number": (ab511.parse_winterroads, [dict(w, EncodedPolyline=7) for w in wr]),
+            "winterroads, renamed field": (
+                ab511.parse_winterroads, [{k if k != "EncodedPolyline" else "Polyline": v for k, v in w.items()}
+                                          for w in wr]),
+            "winterroads, every polyline None": (ab511.parse_winterroads, [dict(w, EncodedPolyline="None") for w in wr]),
+            "events, no polyline or position": (
+                ab511.parse_events, [dict(e, EncodedPolyline={"x": 1}, **no_pos) for e in ev]),
+            "cameras, no position": (ab511.parse_cameras, [dict(c, Latitude="", Longitude="") for c in cams]),
+            "stations, no position": (ab511.parse_stations, [dict(s, Latitude=None, Longitude=None) for s in stns]),
+        }
+        for name, (parse, body) in cases.items():
+            for shape in ("list", "bytes"):
+                if shape == "bytes" and parse is not ab511.parse_winterroads:
+                    continue
+                with self.subTest(case=name, shape=shape), self.assertRaises(ProviderError) as cm:
+                    parse(json.dumps(body).encode() if shape == "bytes" else body, None)
+                self.assertEqual(cm.exception.reason, "no report has a readable location")
+        # An empty feed, and a readable feed with nothing in the corridor, are still good reads.
+        far = (-60.0, 40.0, -59.0, 41.0)
+        for parse, body in ((ab511.parse_winterroads, wr), (ab511.parse_events, ev),
+                            (ab511.parse_cameras, cams), (ab511.parse_stations, stns)):
+            with self.subTest(parse=parse.__name__):
+                self.assertEqual(parse([], None)["records"], [])
+                placed = [r for r in parse(body, far)["records"] if r.get("geom", True)]   # unplaced events stay
+                self.assertEqual(placed, [])
 
     def test_streaming_parse_rejects_bad_bodies(self):
         for body in (b"<html>oops</html>", b'{"a": 1}', b"[{\"Id\": 1}", b"[1, }"):

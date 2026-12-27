@@ -233,6 +233,73 @@ class MissingWinterRoadEvidenceTests(_Trip):
                     self.assertNotIn(state.CLOSURE_NOTE, html)
 
 
+class UnreadableWinterRoadReadTests(_Trip):
+    """A winter roads read whose reports all fail to decode (0.3.0b1 read the live string-shaped
+    ``EncodedPolyline`` as a list) fails: it is never stored as a current, empty snapshot. The
+    previous good snapshot stays, Settings says the feed isn't answering, and once that snapshot is
+    past its live limit the stretch shows the usual gap with no estimate."""
+
+    def _http(self, records):
+        body = json.dumps(records).encode()
+        http = mock.Mock()
+        http.fetch.return_value = (200, body)
+        return http
+
+    def test_the_previous_snapshot_stays_and_lapses_as_usual(self):
+        limit = state.feed_live_limit(WR)
+        good_at, bad_at = NOW - limit - timedelta(minutes=1), NOW - timedelta(minutes=5)
+        live = H.load("ab511_winterroads_str.json")
+        stamp = int((good_at - timedelta(minutes=30)).timestamp())
+        live = [dict(w, LastUpdated=stamp, **{"Primary Condition": "Bare Dry"}) for w in live]
+        rev, bbox = store.corridor()
+        for k, d in self.data.items():
+            if k != WR and k in FEEDS and self.meta[k]["checked_at"] is not None:
+                store.save_snapshot(k, d, self.meta[k]["checked_at"], rev, bbox if FEEDS[k].corridor else None)
+        with mock.patch("road_conditions.store.provider_key", return_value="x"):
+            self.assertTrue(worker.run_feed(WR, self._http(live), now=good_at))
+            stored = store._snapshot(WR)
+            self.assertTrue(stored[2]["records"])
+            # Each unread shape: the string garbled into an object, a renamed field, a number.
+            for name, bad in {
+                    "object": [dict(w, EncodedPolyline={"points": w["EncodedPolyline"]}) for w in live],
+                    "renamed": [{("Polyline" if k == "EncodedPolyline" else k): v for k, v in w.items()} for w in live],
+                    "number": [dict(w, EncodedPolyline=1) for w in live]}.items():
+                with self.subTest(shape=name):
+                    self.assertFalse(worker.run_feed(WR, self._http(bad), now=bad_at))
+                    self.assertEqual(store._snapshot(WR), stored)          # the good read is kept
+                    chk = ProviderCheck.objects.get(key=WR)
+                    self.assertEqual((chk.ok, chk.error), (False, "no report has a readable location"))
+            data, meta, outdated = store.load_feeds()
+        self.assertEqual(outdated, [])
+        self.assertEqual(meta[WR]["checked_at"], good_at)
+
+        # Settings: the usual "Not answering" line, with the last good read.
+        fm = text.Fmt(False, ZoneInfo("America/Vancouver"))
+        checks = {c.key: c for c in ProviderCheck.objects.all()}
+        snaps = dict(FeedSnapshot.objects.values_list("key", "checked_at"))
+        status = settings_views.source_status(AB_FEEDS, checks, snaps, fm, NOW, dict(REGIONS["AB"], region="AB"),
+                                              {AB_KEY}, [])
+        self.assertEqual(status["cls"], "amb", status)
+        self.assertRegex(status["text"], r"^Not answering: 511 Alberta winter roads · tried .+ · last read ")
+        self.assertFalse(status["rejected"])
+
+        reps = self.ab_reports(data)
+        self.assertTrue(reps, "the kept snapshot should cover the Alberta sections")
+        # Control: the same snapshot, still live, is evidence.
+        fresh = dict(copy.deepcopy(meta), **{WR: dict(meta[WR], checked_at=NOW - timedelta(minutes=1))})
+        st = self.st(data, fresh)
+        self.assertTrue(all(self.row(st, i)["closure_sources"]["road_report"] for i in reps))
+        # Past its live limit it is not: the usual gap and no estimate, both directions.
+        for direction in ("fwd", "rev"):
+            with self.subTest(direction=direction):
+                st = self.st(data, meta, direction)
+                for idx in reps:
+                    row = self.row(st, idx)
+                    self.assertEqual((row["state"], row["note"]), ("unknown", state.NO_RECENT_REPORT), idx)
+                    self.assertIs(row["closure_sources"]["road_report"], False)
+                self.assert_withheld(st, data, meta, direction)
+
+
 # ── 2. a current Closed / Travel Not Recommended speaks while events are down or stale ──
 
 class CurrentWarningWithoutEventsTests(_Trip):
