@@ -1,9 +1,9 @@
 name: Feed shape check
 
-# Daily check that the DriveBC, Open511, WSDOT, CBP and CBSA
+# Daily check that the DriveBC, Open511, WSDOT, 511 Alberta, CBP and CBSA
 # feeds still have the shape the app's parsers expect. A failed run is the
 # alert (GitHub mails on failure). There is no pull_request trigger: the WSDOT
-# code is only used here, on a schedule or by hand, in one step's env, and
+# code and the 511 Alberta key are only used here, on a schedule or by hand, in one step's env, and
 # nothing is uploaded. The output is counts and field names only.
 on:
   schedule:
@@ -35,21 +35,28 @@ jobs:
         # proves the redaction holds on the real WSDOT URLs.
         env:
           WSDOT_ACCESS_CODE: ${{ secrets.WSDOT_ACCESS_CODE }}
+          AB511_KEY: ${{ secrets.AB511_KEY }}
         run: |
           set -o pipefail
           python -m road_conditions.feedcheck --debug > "$RUNNER_TEMP/feedcheck.log" 2>&1 \
             && status=0 || status=$?
-          grep -v -i "accesscode=" "$RUNNER_TEMP/feedcheck.log" | grep -E "^(ok|FAIL|SKIP) " || true
+          grep -v -i -E "accesscode=|[?&]key=" "$RUNNER_TEMP/feedcheck.log" | grep -E "^(ok|FAIL|SKIP) " || true
           echo "status=$status" >> "$GITHUB_ENV"
-      - name: The access code never reaches the output
+      - name: The access code and the key never reach the output
         env:
           WSDOT_ACCESS_CODE: ${{ secrets.WSDOT_ACCESS_CODE }}
+          AB511_KEY: ${{ secrets.AB511_KEY }}
         run: |
           if [ -n "$WSDOT_ACCESS_CODE" ] && grep -q -F -- "$WSDOT_ACCESS_CODE" "$RUNNER_TEMP/feedcheck.log"; then
             echo "::error::the WSDOT access code appeared in the checker output"; exit 1
           fi
           grep -q -i "accesscode=REDACTED" "$RUNNER_TEMP/feedcheck.log" || [ -z "$WSDOT_ACCESS_CODE" ] \
             || { echo "::error::no redacted WSDOT request line seen: is DEBUG logging on?"; exit 1; }
+          if [ -n "$AB511_KEY" ] && grep -q -F -- "$AB511_KEY" "$RUNNER_TEMP/feedcheck.log"; then
+            echo "::error::the 511 Alberta key appeared in the checker output"; exit 1
+          fi
+          grep -q -E "[?&]key=REDACTED" "$RUNNER_TEMP/feedcheck.log" || [ -z "$AB511_KEY" ] \
+            || { echo "::error::no redacted 511 Alberta request line seen: is DEBUG logging on?"; exit 1; }
           rm -f "$RUNNER_TEMP/feedcheck.log"
           exit "$status"
 

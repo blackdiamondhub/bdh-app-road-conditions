@@ -203,11 +203,32 @@ def match_trip(trip_roads, sections, line, data):
     ``trip_roads`` is the set of road numbers on the route (for unplaced events).
     """
     out = {"sections": {s["idx"]: {"cameras": [], "events": [], "station": None, "summit": None,
-                                   "pass_reports": [], "forecasts": [], "surfaces": []}
+                                   "pass_reports": [], "forecasts": [], "surfaces": [], "road_reports": []}
                         for s in sections},
            "unplaced": []}
     regions = {s["region"] for s in sections}
     by = out["sections"]
+
+    for region, cfg in REGIONS.items():
+        if region not in regions or not cfg.get("roads"):
+            continue
+        # Winter road reports (511 Alberta): each stretch is one or more polylines on one road. A
+        # stretch counts where its lines lie along the route on that road, like a line event.
+        for rep in (data.get(cfg["roads"]) or {}).get("records", []):
+            hits = [place_event({"geom": {"type": "LineString", "coordinates": pts}, "roads": rep.get("roads")},
+                                line, sections) for pts in rep.get("lines") or []]
+            hits = [h for h in hits if h]
+            if not hits:
+                continue
+            rng = (min(h[0] for h in hits), max(h[1] for h in hits))
+            entry = {k: v for k, v in rep.items() if k != "lines"}
+            entry["range"] = [round(rng[0], 1), round(rng[1], 1)]
+            for s in sections:
+                lo, hi = max(rng[0], s["start"]), min(rng[1], s["end"])
+                if s["region"] == region and hi - lo >= EVENT_MIN_OVERLAP:
+                    by[s["idx"]]["road_reports"].append(entry)
+    for m in by.values():
+        m["road_reports"].sort(key=lambda r: r["range"][0])
 
     for region, cfg in REGIONS.items():
         if region not in regions:

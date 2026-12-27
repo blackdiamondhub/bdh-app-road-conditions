@@ -8,7 +8,7 @@
      data-search="{% url 'road_conditions_search' %}" data-preview="{% url 'road_conditions_preview' %}"
      data-save="{% url 'road_conditions_save' %}" data-delete="{% url 'road_conditions_delete' %}"
      data-rebuild="{% url 'road_conditions_rebuild' %}"
-     data-wsdot="{% url 'road_conditions_wsdot' %}" data-home="{% url 'road_conditions_settings' %}">
+     data-home="{% url 'road_conditions_settings' %}">
 {% csrf_token %}
 <div class="hst-head">
     <img class="rcs-ico" src="{% static 'road_conditions/hub/icon.svg' %}" alt="">
@@ -29,9 +29,9 @@
     <a class="hst-row hst-link rcs-trip{% if t.sel %} sel{% endif %}" href="?trip={{ t.id }}"{% if t.sel %} aria-current="page"{% endif %}>
         <span class="rcs-tico">{% include "road_conditions/_icon.html" with name="road" %}</span>
         <span class="lbl">
-            <b><span class="rcs-name">{{ t.name }}</span>{% if t.shown_first %}<span class="rcs-pill">Shown first</span>{% endif %}{% if t.no_data %}<span class="rcs-pill warn">No road data</span>{% endif %}</b>
+            <b><span class="rcs-name">{{ t.name }}</span>{% if t.shown_first %}<span class="rcs-pill">Shown first</span>{% endif %}{% if t.pill %}<span class="rcs-pill warn">{{ t.pill }}</span>{% endif %}</b>
             <small>{{ t.line }}</small>
-            {% if t.no_data %}<small class="amb">Washington sections show “No data for this section” until a WSDOT access code is added below.</small>{% endif %}
+            {% for ln in t.lines %}<small class="amb">{{ ln }}</small>{% endfor %}
         </span>
         <span class="go" aria-hidden="true">›</span>
     </a>
@@ -84,7 +84,7 @@
     </div>
     <div class="rcs-secs" id="rcs-secs">
         {% for s in preview.sections %}
-        <div class="rcs-sec"><span class="rd">{{ s.road }}</span><span class="wh">{{ s.what }}</span><span class="km">{{ s.dist }}</span><span class="pv{% if s.no_data %} no{% endif %}">{{ s.provider }}</span></div>
+        <div class="rcs-sec"><span class="rd">{{ s.road }}</span><span class="wh">{{ s.what }}</span><span class="km">{{ s.dist }}</span><span class="pv{% if s.no_data %} no{% endif %}">{{ s.provider }}{% if s.no_key %}<small class="nk">No key yet</small>{% endif %}</span></div>
         {% endfor %}
     </div>
     <div class="rcs-note amb" id="rcs-note"{% if not preview.note %} hidden{% endif %}>{{ preview.note|default:'' }}</div>
@@ -116,21 +116,23 @@
 </form>
 {% endif %}
 
-<section class="hst-card" id="rcs-sources">
+<section class="hst-card rcs-srcs" id="rcs-sources">
     <h3>Data sources</h3>
     {% for s in sources %}
-    <div class="hst-row rcs-src" data-src="{{ s.key }}">
-        <span class="lbl"><b>{{ s.title }}</b><small>{{ s.about }}</small><small class="rcs-status {{ s.cls }}" id="rcs-status-{{ s.key }}">{{ s.status }}</small></span>
-        {% if s.key == "wsdot" %}
+    <div class="hst-row rcs-src" data-src="{{ s.key }}"{% if s.keyed %} data-url="{% url 'road_conditions_key' s.key %}" data-word="{{ s.button }}" data-kept="{{ s.kept }}"{% endif %}>
+        <span class="lbl"><b>{{ s.title }}</b><small>{{ s.about }}</small>
+            <small class="rcs-status {{ s.status.cls }}" id="rcs-status-{{ s.key }}" role="status">{% if s.status.icon %}<span class="rcs-si" aria-hidden="true">{{ s.status.icon }}</span>{% endif %}<span class="rcs-st">{{ s.status.text }}</span></small>
+            {% if s.status.text2 %}<small class="rcs-status {{ s.status.cls }} rcs-st2">{{ s.status.text2 }}</small>{% endif %}</span>
+        {% if s.keyed %}
         <span class="ctl rcs-code">
-            {% if have_code %}
-            <span class="rcs-saved" id="rcs-code-saved"><input class="hst-in rcs-in rcs-mask" value="Saved" readonly aria-label="WSDOT access code: saved" tabindex="-1">
-                <button class="hst-btn ghost rcs-btn" type="button" id="rcs-code-replace">Replace</button></span>
+            {% if s.have_key %}
+            <span class="rcs-saved"><input class="hst-in rcs-in rcs-mask" value="••••••••" readonly aria-label="{{ s.aria }}: saved" tabindex="-1">
+                <button class="hst-btn{% if not s.status.rejected %} ghost{% endif %} rcs-btn rcs-replace" type="button">Replace</button></span>
             {% endif %}
-            <form class="rcs-code-form" id="rcs-code-form"{% if have_code %} hidden{% endif %}>
-                <input class="hst-in rcs-in" id="rcs-code" type="password" autocomplete="off" spellcheck="false"
-                       placeholder="Access code" aria-label="WSDOT access code" maxlength="100">
-                <button class="hst-btn rcs-btn" type="submit" id="rcs-code-save" disabled>Save code</button>
+            <form class="rcs-code-form"{% if s.have_key %} hidden{% endif %}>
+                <input class="hst-in rcs-in rcs-key" type="password" autocomplete="off" spellcheck="false"
+                       placeholder="{{ s.placeholder }}" aria-label="{{ s.aria }}" maxlength="100">
+                <button class="hst-btn rcs-btn rcs-key-save" type="submit" disabled>{{ s.button }}</button>
             </form>
         </span>
         {% endif %}

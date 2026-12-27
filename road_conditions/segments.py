@@ -17,6 +17,7 @@ split anything over 120 km evenly. Seeded trips ship hand-checked sections.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -35,6 +36,24 @@ CROSSING_REACH = 500  # metres; a border crossing must be this close to the rout
 HEF_REACH = 8_000
 WSDOT_PASS_REACH = 3_000
 REGION_SAMPLE = 250
+
+
+# Bump when the rules in build_sections() change in a way that should re-cut stored trips.
+SECTION_RULES = 2   # 2: regions beyond BC/WA (Alberta), "BC/AB border"
+# Everything a stored trip's sections were cut from, besides its route.
+SECTION_INPUTS = ("coverage.json", "passes.json", "towns.tsv.gz", "towns_extra.tsv", "crossings.json",
+                  "seed_sumas.json")
+
+
+@lru_cache(maxsize=1)
+def sections_key():
+    """The identity of the section rules and data. A trip stored under another key is re-cut on start
+    (:func:`store.upgrade_sections`), so a new region or town list reaches trips saved before it."""
+    h = hashlib.sha256(f"rules {SECTION_RULES}\n".encode())
+    for name in SECTION_INPUTS:
+        h.update(name.encode() + b"\0" + (DATA / name).read_bytes() + b"\0")
+    h.update(json.dumps([sorted(REGIONS), sorted(BORDERS.values()), END_OF_COVERAGE]).encode())
+    return h.hexdigest()
 
 
 @lru_cache(maxsize=1)

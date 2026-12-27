@@ -1,4 +1,28 @@
 {
+ "ab511_cameras.json": {
+  "url": "https://511.alberta.ca/api/v2/get/cameras?key=REDACTED&format=json",
+  "captured_at": "2026-12-26T16:32:30Z",
+  "sha256": "e3ce6333109cbafd1c4abcce96f2d674754dd137893ea6e00723a1e63f6e481c",
+  "bytes": 107347
+ },
+ "ab511_events.json": {
+  "url": "https://511.alberta.ca/api/v2/get/event?key=REDACTED&format=json",
+  "captured_at": "2026-12-26T16:32:30Z",
+  "sha256": "ccd102c78bb6494cd8329fed86a71c5e43cb246e902b9e8de22642cd61023320",
+  "bytes": 145756
+ },
+ "ab511_stations.json": {
+  "url": "https://511.alberta.ca/api/v2/get/weatherstations?key=REDACTED&format=json",
+  "captured_at": "2026-12-26T16:32:30Z",
+  "sha256": "d84e35c5c82dad05d6b4e30ba08e50979450abad3fa51069b271544bb8aea8f6",
+  "bytes": 30828
+ },
+ "ab511_winterroads.json": {
+  "url": "https://511.alberta.ca/api/v2/get/winterroads?key=REDACTED&format=json",
+  "captured_at": "2026-12-26T16:32:30Z",
+  "sha256": "611923111adfe67d9e8563997596f70e1bbd6f0cd18611dba98c78d85832cad5",
+  "bytes": 168969
+ },
  "cbp_bwtnew.json": {
   "url": "https://bwt.cbp.gov/api/bwtnew",
   "captured_at": "2026-12-05T20:37:03Z",
@@ -34,6 +58,12 @@
   "captured_at": "2026-12-05T20:37:05Z",
   "sha256": "885828cd34aa80f525d861727b10e67f0be7fe6a0969bb386cb89fc0002db7af",
   "bytes": 1217314
+ },
+ "osrm_airdrie.json": {
+  "url": "https://router.project-osrm.org/route/v1/driving/... (Sun Peaks -> Airdrie via Hwy 5 and Hwy 1, overview=full, steps=true)",
+  "captured_at": "2026-12-26T16:55:28Z",
+  "sha256": "f5cfd5ac6cc3c57cfa607f4da0d362a5e1f79e55241ac383a6fee0f90289627d",
+  "bytes": 137714
  },
  "osrm_pullman.json": {
   "url": "https://router.project-osrm.org/route/v1/driving/... (Mercer Island -> Pullman, overview=full, steps=true)",

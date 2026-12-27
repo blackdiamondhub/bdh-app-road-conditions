@@ -146,6 +146,21 @@ def where(section):
     return section.get("where") or section.get("label") or "the road"
 
 
+GENERIC_STATION = "Weather station"
+
+
+def station_label(name, capital=True):
+    """A weather station's label: "Lake Louise weather station" when it is named after a town within
+    ``towns.NEAR`` (or by its agency), "Weather station near Canmore" further out (its name is then
+    "near Canmore"), plain "Weather station" with no name. Never starts with a lowercase "near".
+    ``capital=False`` for mid-sentence use ("The weather station near Canmore hasn't …")."""
+    name = (name or "").strip()
+    if name and name != GENERIC_STATION and not name.startswith("near "):
+        return f"{name} weather station"
+    out = "weather station " + name if name.startswith("near ") else "weather station"
+    return out[0].upper() + out[1:] if capital else out
+
+
 def ends(section, direction):
     """(from, to) labels in the travel direction."""
     return (section["from"], section["to"]) if direction == "fwd" else (section["to"], section["from"])

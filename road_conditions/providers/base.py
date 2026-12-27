@@ -15,6 +15,8 @@ CONNECT_TIMEOUT = 5
 READ_TIMEOUT = 10
 MAX_FEED_BYTES = 16 * 1024 * 1024
 RETRY_AFTER_CAP = 15 * 60
+# A provider refused the vault key (511 Alberta's 400 "Invalid Key", WSDOT's 400/401/403).
+KEY_REJECTED = "key rejected"
 BACKOFF = (5 * 60, 10 * 60, 15 * 60)
 
 
@@ -317,7 +319,7 @@ def line_in_bbox(pts, bbox):
 
 # A camera id is part of a local URL (``cam/<id>``): only these shapes are ever stored or served,
 # so a provider value with "/", dot segments, "?" or "#" can't point the browser anywhere else.
-CAM_ID = re.compile(r"(?:drivebc|wsdot):[A-Za-z0-9_-]{1,40}")
+CAM_ID = re.compile(r"(?:drivebc|wsdot|ab511):[A-Za-z0-9_-]{1,40}")
 
 
 def cam_id(provider, raw):

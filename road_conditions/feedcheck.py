@@ -3,8 +3,8 @@
 Reads every live feed through the same parsers the app uses and fails when a
 feed is unreachable, changed shape, or came back implausibly empty. Run by
 ``.github/workflows/feed-check.yml``; needs only ``requests``.
-A keyed provider is checked only when its key is set (``WSDOT_ACCESS_CODE``). Output never holds
-URLs or keys.
+A keyed provider is checked only when its key is set (``WSDOT_ACCESS_CODE``, ``AB511_KEY``). Output
+never holds URLs or keys.
 """
 from __future__ import annotations
 
@@ -16,12 +16,13 @@ from datetime import datetime, timezone
 
 from .providers import FEEDS, FetchContext, Http, ProviderError, drivebc, key_names
 
-# Both seeded corridors (Sun Peaks–Sumas and Mercer Island–Pullman), padded.
-BBOX = (-122.9, 46.3, -116.8, 51.1)
+# The seeded corridors (Sun Peaks–Sumas, Mercer Island–Pullman) and Sun Peaks–Airdrie via Hwy 1, padded.
+BBOX = (-122.9, 46.3, -113.6, 51.6)
 
 MIN_RECORDS = {
     "drivebc.events": 1, "drivebc.webcams": 20, "drivebc.stations": 10, "drivebc.hef": 3,
     "wsdot.alerts": 1, "wsdot.passes": 5, "wsdot.cameras": 20, "wsdot.weather": 10,
+    "ab511.events": 1, "ab511.winterroads": 20, "ab511.cameras": 20, "ab511.stations": 10,
     "border.cbp": 1, "border.cbsa": 1,
 }
 REQUIRED = {
@@ -30,6 +31,9 @@ REQUIRED = {
     "drivebc.hef": ("issued_at", "lat", "lon"),
     "wsdot.passes": ("reported_at", "name"),
     "wsdot.weather": ("lat", "lon"),
+    "ab511.winterroads": ("kind", "reported_at", "lines"),
+    "ab511.cameras": ("image_url", "lat", "lon"),
+    "ab511.stations": ("reported_at", "lat", "lon"),
 }
 
 
@@ -97,7 +101,7 @@ def main(argv=None):
     failures = 0
     for key, f in sorted(FEEDS.items()):
         if f.needs_key and not ctx.secrets.get(f.needs_key):
-            print(f"SKIP {key}: no access code")
+            print(f"SKIP {key}: no key set")
             continue
         try:
             problem = check(key, ctx)

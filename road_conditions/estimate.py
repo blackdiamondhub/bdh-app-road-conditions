@@ -7,13 +7,16 @@ Total = calibrated drive time (or the admin's typical time)
 Nothing else is added. Shown with what it leaves out:
 
 * a closure in my direction → no estimate ("The route is closed");
+* a current Travel Not Recommended → no estimate, and that row has no minutes (like a closure);
 * a route without step durations → no estimate (Settings offers a rebuild);
 * a stale or missing border wait → "Border wait unknown, not included";
 * a current caution with no explicit minutes, or "Expect delays" → "Delays possible, not included";
-* a covered section whose road reports (closures) are stale, down or not read yet → no estimate
-  ("Checking for closures"): a closure could be there unseen;
-* a section no provider covers, or one whose provider isn't set up → the estimate stays, with
-  "Road conditions unknown" (nothing will report there, so there is nothing to wait for).
+* a covered section with no usable road reports → no estimate ("Some sections have no road
+  reports"), one treatment whatever the cause (lead ruling): its provider's key is missing or
+  turned down, or its reports (closures) are stale, down or not read yet. A closure could be
+  there unseen;
+* a section no provider covers at all → the estimate stays, with "Road conditions unknown"
+  (nothing will ever report there, so there is nothing to wait for).
 
 Every part is rounded to 5 minutes (a non-zero part is at least 5) and the
 total is the sum of the shown parts. Parts that can lapse (border wait, posted
@@ -39,7 +42,8 @@ NOTE_STALE = "Road reports not updating"
 NOTE_UNKNOWN = "Road conditions unknown"
 WHY_CLOSED = "The route is closed"
 WHY_UNTIMED = "No drive time for this route yet"
-WHY_CHECKING = "Checking for closures"
+WHY_CHECKING = "Some sections have no road reports"
+WHY_NOT_RECOMMENDED = "Travel not recommended"
 
 # ── posted delays: strict, whole-sentence patterns only (fixture-pinned in tests) ──
 _N = r"(\d{1,3})"
@@ -139,6 +143,12 @@ def _earliest(*times):
     return min(times) if times else None
 
 
+def _not_recommended(row):
+    """A current Travel Not Recommended line in my direction on this row."""
+    return any(ln.get("not_recommended") and not ln["other"] and not ln.get("stale") and not ln.get("future")
+               for ln in row["lines"])
+
+
 def for_trip(trip, route, sections, ev, now):
     """The estimate for ``ev`` (``state.evaluate`` output) on this trip. Always a dict:
 
@@ -152,17 +162,23 @@ def for_trip(trip, route, sections, ev, now):
     if secs is None:
         out["why"] = WHY_UNTIMED
         return out
-    closed_rows = {r["idx"] for r in ev["rows"] if r["state"] == "closed"}
+    closed_rows = {r["idx"] for r in ev["rows"] if r["state"] == "closed" or _not_recommended(r)}
     for sec, s in zip(sections, secs):
         out["rows"][sec["idx"]] = None if sec["idx"] in closed_rows else round_part(s / 60)
     if ev["state"] == "closed":
         out["why"] = WHY_CLOSED
         return out
-    # No number while any section's closure evidence isn't current (state.CLOSURE_SOURCES: stale, down
-    # or not read yet): a closure could be there unseen, and a closure lost only to its evidence
-    # lapsing must not turn back into a drive time. One rule for every source; same function for the
+    # Travel Not Recommended (a current 511 Alberta winter road report) hides the number like a
+    # closure does (lead ruling): a drive time would read as advice to go.
+    if any(_not_recommended(r) for r in ev["rows"]):
+        out["why"] = WHY_NOT_RECOMMENDED
+        return out
+    # No number while any covered section has no usable road reports: its provider's key is missing
+    # or turned down, or its closure evidence isn't current (state.CLOSURE_SOURCES: stale, down or not
+    # read yet). A closure could be there unseen, and a closure lost only to its evidence lapsing must
+    # not turn back into a drive time. One rule for every cause and source; same function for the
     # first render and every expiry step.
-    if any(not r["closure_current"] for r in ev["rows"]):
+    if any(r.get("no_key") or not r["closure_current"] for r in ev["rows"]):
         out["why"] = WHY_CHECKING
         return out
 
@@ -262,7 +278,8 @@ def headline(est):
 
 
 SPOKEN_CLOSED = "There's no drive time until it reopens."
-SPOKEN_CHECKING = "There's no drive time until the road reports update."
+SPOKEN_CHECKING = "There's no drive time because some sections have no road reports."
+SPOKEN_NOT_RECOMMENDED = "There's no drive time while travel isn't recommended."
 SPOKEN_PART = {"border": "{d} at the border", "delay": "{d} of posted delays"}
 
 
@@ -273,7 +290,8 @@ def spoken(est, border_said=False):
     the opener, so it isn't repeated here; ``border_said``: a sentence before this one already says
     the wait isn't known."""
     if not est["ok"]:
-        return {WHY_CLOSED: SPOKEN_CLOSED, WHY_CHECKING: SPOKEN_CHECKING}.get(est["why"], "")
+        return {WHY_CLOSED: SPOKEN_CLOSED, WHY_CHECKING: SPOKEN_CHECKING,
+                WHY_NOT_RECOMMENDED: SPOKEN_NOT_RECOMMENDED}.get(est["why"], "")
     s = f"About {T.duration_spoken(est['minutes'])} of driving"
     extra = [p for p in est["parts"] if p["kind"] != "drive"]
     if extra:

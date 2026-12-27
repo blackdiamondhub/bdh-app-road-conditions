@@ -11,7 +11,7 @@ from datetime import timedelta
 
 from . import text as T
 from .match import applies, certain_way
-from .providers import FEEDS, REGIONS, station_feed_of
+from .providers import FEEDS, REGIONS, key_refused, station_feed_of
 from .providers.base import parse_iso
 from .providers.drivebc import is_active, starts_later
 
@@ -41,11 +41,18 @@ CBSA_STALE = timedelta(minutes=60)
 # DriveBC high-elevation forecasts: largest gap between issues + 1 h. Issues at about 04:00, 10:00
 # and 15:00 (plus corrections); the largest gap is the overnight one, 15:00 to 04:00 = 13 h.
 HEF_STALE = timedelta(hours=14)
+# 511 Alberta stations: one snapshot 12-26 16:32 PT, 116 stations, median age 13 min, max 33.
+AB511_STATION_STALE = timedelta(minutes=60)
+# 511 Alberta winter road reports are entered by the maintenance contractors when the road changes:
+# measured 12-26 over 1,223 stretches, median age 4.9 h, p95 7.8 h (a few remote roads far older).
+# UX/lead ruling: a report counts for 24 h (about 3x the p95).
+ROAD_REPORT_STALE = timedelta(hours=24)
 # Feed key → report-age limit. Every status reading names its feed (``feed_of``).
 REPORT_STALE = {
     "drivebc.stations": DRIVEBC_STATION_STALE, "wsdot.weather": WSDOT_STATION_STALE,
     "wsdot.passes": PASS_STALE, "border.cbp": CBP_STALE, "border.cbsa": CBSA_STALE,
-    "drivebc.hef": HEF_STALE,
+    "drivebc.hef": HEF_STALE, "ab511.stations": AB511_STATION_STALE,
+    "ab511.winterroads": ROAD_REPORT_STALE,
 }
 BORDER_FEEDS = {"US": "border.cbp", "CA": "border.cbsa"}
 CHECKING_FOR = timedelta(seconds=60)
@@ -59,8 +66,11 @@ FUTURE_SLACK = timedelta(minutes=5)
 CLOSURE_SOURCES = {
     "events": EVENTS_STALE,     # DriveBC/Open511 events, WSDOT highway alerts: the region's road reports
     "wsdot_pass": PASS_STALE,   # a WSDOT mountain pass report (restrictions can say Closed)
+    "road_report": ROAD_REPORT_STALE,  # a 511 Alberta winter road report (its condition can be Closed)
 }
 CLOSURE_NOTE = "Checking for closures"
+# A section whose winter road report is missing or has lapsed (a closure source without evidence).
+NO_RECENT_REPORT = "No recent road report"
 DIRECTIONS = ("fwd", "rev")
 
 
@@ -212,7 +222,7 @@ def evaluate(trip, sections, matched, feeds, direction, now, fmt, borders=None, 
 def _section(sec, sections, m, feeds, direction, now, fmt, starting):
     cfg = REGIONS.get(sec["region"])
     row = {"idx": sec["idx"], "section": sec, "lines": [], "state": "open", "note": None, "as_of": None,
-           "pass_state": None, "expires_at": None, "station_stale": None}
+           "pass_state": None, "expires_at": None, "station_stale": None, "road_report": None}
     # Readings the page shows whatever the section's state, judged by the same two-clock rule.
     row["forecasts_current"] = [h for h in (m or {}).get("forecasts") or []
                                 if current(h.get("issued_at"), "drivebc.hef", feeds, now)]
@@ -222,10 +232,23 @@ def _section(sec, sections, m, feeds, direction, now, fmt, starting):
         return row
     ev_feed = feeds.get(cfg["events"]) or {}
     if cfg.get("needs_key") and not ev_feed.get("configured", True):
-        row.update(state="nodata", note=f"{cfg['provider']} not set up", closure_sources={}, closure_current=True)
+        row.update(state="nodata", note=f"No {cfg['name']} road data on this hub", closure_sources={},
+                   closure_current=True, no_key=True)
         return row
     checked = ev_feed.get("checked_at")
-    if checked is None and starting:
+    # The provider turned the saved key down on its latest read of *any* feed that needs it (the one
+    # rule Settings and voice use too): its road reports are down until the key is replaced, whatever
+    # the last good reads were (cameras and stations keep their last snapshot).
+    rejected = key_refused(cfg.get("needs_key"), {k: v.get("error") for k, v in (feeds or {}).items()})
+    row["rejected"] = rejected
+    if rejected:
+        checked = None
+        # The refusal comes before any evidence read with that key: a cached pass report (a WSDOT
+        # closure, say) or summit reading says nothing for this provider until the key is replaced.
+        m = _without_keyed_pass(m, cfg["needs_key"])
+    elif checked is None and starting and not _standing_warning(sec, m, direction, now, fmt, feeds, cfg):
+        # Start-up (or a route edit) before the events read: "Checking", unless a current Closed or
+        # Travel Not Recommended already stands on its own clocks; that is relayed at once.
         row.update(state="checking", closure_sources={"events": False}, closure_current=False)
         return row
     # Never read after the start-up minute: the provider covers this section but its road reports are down.
@@ -281,7 +304,18 @@ def _section(sec, sections, m, feeds, direction, now, fmt, starting):
     if station_bad:
         row["station_stale"] = st
 
-    lines.sort(key=lambda ln: (ln["other"], -LINE_RANK[ln["kind"]],
+    road_evidence = road_note = None
+    if cfg.get("roads") and not rejected:
+        # Winter road reports stand on their own two clocks: a current Closed or Travel Not
+        # Recommended is relayed even while the events feed is down or stale. Only saying Open needs
+        # every source, events included.
+        rr_lines, road_evidence, row["road_report"], rr_exp, road_note = _road_reports(
+            sec, m, direction, now, fmt, feeds, cfg["roads"])
+        lines += rr_lines
+        expires += rr_exp
+
+    # Travel Not Recommended leads its row, ahead of other cautions (lead ruling).
+    lines.sort(key=lambda ln: (ln["other"], -LINE_RANK[ln["kind"]], not ln.get("not_recommended"),
                                ln["at"] if direction == "fwd" else -ln["at"]))
     row["lines"] = lines
     # The one closure rule. Each source that could close this section gives the directions its
@@ -292,19 +326,29 @@ def _section(sec, sections, m, feeds, direction, now, fmt, starting):
     evidence = {"events": set() if down or stale else covers("both")}
     if pass_state and pass_state["kind"] == "wsdot":
         evidence["wsdot_pass"] = set(pass_state["covers"])
+    if road_evidence is not None:
+        evidence["road_report"] = road_evidence
     row["closure_evidence"] = {k: sorted(v) for k, v in evidence.items()}
     sources = {k: direction in v for k, v in evidence.items()}
     row["closure_sources"] = sources
     row["closure_current"] = all(sources.values())
     mine_kinds = {ln["kind"] for ln in lines if not ln["other"] and not ln.get("future") and not ln.get("stale")}
+    not_recommended = any(ln.get("not_recommended") and not ln["other"] and not ln.get("stale") for ln in lines)
+    # Closed > Caution > Unknown. A current Closed or Travel Not Recommended speaks on its own clocks,
+    # whatever the other sources are doing; every other caution waits for the section's sources.
     if "closed" in mine_kinds:
         row["state"] = "closed"
+    elif not_recommended:
+        row["state"] = "caution"
+        if down:
+            row["note"] = "Road reports unavailable"
     elif stale:
         row["state"] = "stale"
     elif down:
         row.update(state="unknown", note="Road reports unavailable")
     elif not row["closure_current"]:
-        row.update(state="unknown", note=CLOSURE_NOTE)
+        row.update(state="unknown", note=road_note if sources.get("road_report") is False and road_note
+                   else CLOSURE_NOTE)
     elif "caution" in mine_kinds:
         row["state"] = "caution"
     elif pass_state and not pass_state["fresh"]:
@@ -317,6 +361,130 @@ def _section(sec, sections, m, feeds, direction, now, fmt, starting):
     if row["state"] in ("open", "caution", "closed") or mine_kinds & {"caution", "closed"}:
         row["expires_at"] = _earliest(*expires)
     return row
+
+
+# 511 Alberta winter road conditions (``ab511.CONDITIONS`` kinds): the row line each gives, and the
+# condition in words for "Details from 511 Alberta". Bare roads and "No Report" give no line.
+ROAD_LINE = {
+    "partly_snow": ("caution", "Snow-covered sections"), "partly_ice": ("caution", "Icy sections"),
+    "partly_snow_ice": ("caution", "Snowy or icy sections"),
+    "covered_snow": ("caution", "Snow-covered road"), "covered_ice": ("caution", "Ice-covered road"),
+    "covered_snow_ice": ("caution", "Snow- or ice-covered road"),
+    "not_recommended": ("caution", "Travel not recommended"), "closed": ("closed", "Closed"),
+}
+ROAD_WORDS = {
+    "bare_dry": "Bare dry", "bare_wet": "Bare wet", "partly_snow": "Partly covered snow",
+    "partly_ice": "Partly covered ice", "partly_snow_ice": "Partly covered snow/ice",
+    "covered_snow": "Covered snow", "covered_ice": "Covered ice", "covered_snow_ice": "Covered snow/ice",
+    "not_recommended": "Travel not recommended", "closed": "Closed", "no_report": "No report",
+}
+BARE = ("bare_dry", "bare_wet")
+
+
+def _road_reports(sec, m, direction, now, fmt, feeds, key="ab511.winterroads"):
+    """Lines, closure evidence, the facts line, expiries and a row note from a section's winter road
+    reports (feed ``key``).
+
+    The winter road reports are a closure source (``CLOSURE_SOURCES["road_report"]``): a report can
+    say Closed, so the section can be called open only on a current read of the feed. A report has no
+    direction: current evidence covers both ways.
+
+    - the feed isn't live (never read, down, or its snapshot is from an older corridor) → no
+      evidence: nothing says this stretch is passable;
+    - a matched "No Report" → no evidence: that stretch has no report and never implies Open;
+    - every matched report current → covers both;
+    - any matched report not current → no evidence;
+    - the feed is live and no report touches the section → covers both (the contractors report the
+      highways; a live read with nothing here says nothing is closed here).
+
+    Returns ``(lines, evidence, facts | None, expiries, note | None)``."""
+    reports = m.get("road_reports") or []
+    lines, exp = [], []
+    said = [r for r in reports if r.get("kind") != "no_report"]
+    for rep in said:
+        ok = current(rep.get("reported_at"), key, feeds, now)
+        if ok:
+            exp.append(good_until(rep["reported_at"], key, feeds))
+        kind, what = ROAD_LINE.get(rep.get("kind"), (None, None))
+        if rep.get("kind") == "other":
+            kind, what = "info", "Road report: other condition"
+        vis = rep.get("visibility")
+        if vis == "poor":
+            if what and rep.get("kind") != "other":
+                what = f"{what} and poor visibility"
+            elif not what:
+                kind, what = "caution", "Poor visibility"
+        rng = rep["range"]
+        place = T.place_phrase(rng, sec, direction, fmt, True)
+        words = ROAD_WORDS.get(rep.get("kind")) or rep.get("condition") or "Other"
+        detail = " · ".join([p for p in [rep.get("where")] if p] + [words] + list(rep.get("secondary") or [])
+                            + ([f"Visibility {vis}"] if vis else [])
+                            + [f"reported {fmt.day_time(rep.get('reported_at'), now)}"])
+        base = {"other": False, "at": rng[0], "detail": detail, "source": "511 Alberta", "has_place": False,
+                "road_report": True}
+        if what:
+            text = what if rep.get("kind") == "other" else f"{what} {place}"
+            line = dict(base, kind=kind, id=rep["id"], text=text, cause=what.split(" and poor")[0],
+                        not_recommended=rep.get("kind") == "not_recommended")
+            if not ok:
+                line.update(stale=True, text="Last report: " + text)
+            lines.append(line)
+        if vis == "fair":
+            text = f"Reduced visibility {place}"
+            line = dict(base, kind="info", id=rep["id"] + ":vis", text=text, cause="Reduced visibility",
+                        detail="" if what else detail)
+            if not ok:
+                line.update(stale=True, text="Last report: " + text)
+            lines.append(line)
+    live = fresh(_checked(feeds, key), now, feed_live_limit(key))
+    if live:
+        # The feed's own liveness is evidence even when no report touches the section ("nothing is
+        # closed here"): the verdict ends when it lapses, reports or none.
+        exp.append(expiry(_checked(feeds, key), feed_live_limit(key)))
+    no_report = any(r.get("kind") == "no_report" for r in reports)
+    note = None
+    if not live:
+        # Missing evidence (never read, down, or read for an older corridor): nothing is being checked
+        # right now, so the note doesn't say "Checking for closures" (lead ruling).
+        evidence, note = set(), NO_RECENT_REPORT
+    elif no_report:
+        evidence, note = set(), "No winter road report"
+    elif said and not all(current(r.get("reported_at"), key, feeds, now) for r in said):
+        evidence, note = set(), NO_RECENT_REPORT    # a matched report has lapsed
+    else:
+        evidence = covers("both")
+    facts = None
+    if said and all(r.get("kind") in BARE for r in said):
+        kinds = {r["kind"] for r in said}
+        oldest = min(said, key=lambda r: r.get("reported_at") or "")
+        facts = {"kind": "report", "provider": "511 Alberta",
+                 "words": "bare and dry" if kinds == {"bare_dry"} else "bare and wet" if kinds == {"bare_wet"} else "bare",
+                 "time": fmt.day_time(oldest.get("reported_at"), now),
+                 "stale": not all(current(r.get("reported_at"), key, feeds, now) for r in said)}
+    elif reports and not said:
+        facts = {"kind": "no_report"}
+    return lines, evidence, facts, exp, note
+
+
+def _standing_warning(sec, m, direction, now, fmt, feeds, cfg):
+    """A current Closed or Travel Not Recommended for my direction in the section's winter road
+    reports: evidence that stands without an events read."""
+    if not cfg.get("roads"):
+        return False
+    lines = _road_reports(sec, m, direction, now, fmt, feeds, cfg["roads"])[0]
+    return any((ln["kind"] == "closed" or ln.get("not_recommended")) and not ln["other"] and not ln.get("stale")
+               for ln in lines)
+
+
+def _without_keyed_pass(m, key):
+    """``m`` without the pass evidence read with ``key`` (a refused key's pass reports and summit)."""
+    m = dict(m or {})
+    if FEEDS.get("wsdot.passes") and FEEDS["wsdot.passes"].needs_key == key:
+        m["pass_reports"] = []
+    summit = m.get("summit")
+    if summit and getattr(FEEDS.get(station_feed(summit)), "needs_key", None) == key:
+        m["summit"] = None
+    return m
 
 
 def _caution_event(ev):
@@ -401,6 +569,14 @@ def _pass(sec, p, m, direction, now, fmt, lines, feeds):
     return out
 
 
+def gap(row):
+    """A section without a full current report: not Open/Caution/Closed, or a Caution that stands
+    only on its own current warning (Travel Not Recommended) while the section's other closure
+    evidence is down, stale or missing."""
+    return row["state"] not in ("open", "caution", "closed") or (
+        row["state"] == "caution" and not row.get("closure_current", True))
+
+
 def _banner(trip, sections, rows, causes, unplaced, direction, now, fmt, starting):
     # Rule 50: the headline is the status phrase and the sub-line never repeats it; where first, then
     # what; "Next update" stays in the row.
@@ -408,10 +584,14 @@ def _banner(trip, sections, rows, causes, unplaced, direction, now, fmt, startin
         sec, line = causes["closed"][0]
         return "closed", "Closed", _sentence(_what(sec, line, direction, fmt, now))
     if causes["caution"]:
+        # Travel Not Recommended outranks every other caution (lead ruling), wherever it is.
+        causes["caution"].sort(key=lambda c: not c[1].get("not_recommended"))
         sec, line = causes["caution"][0]
         extra = len(causes["caution"]) - 1
         text = _what(sec, line, direction, fmt, now)
-        return "caution", "Caution", _sentence(text) + (f" {extra} more on this trip." if extra else "")
+        # A caution may lead while another region isn't reporting; the banner says so (lead ruling).
+        return "caution", "Caution", (_sentence(text) + (f" {extra} more on this trip." if extra else "")
+                                      + _gap_tail(sections, rows))
     if all(r["state"] == "checking" for r in rows) or (starting and any(r["state"] == "checking" for r in rows)):
         return "checking", "Checking roads…", ""
     nodata = [r for r in rows if r["state"] == "nodata"]
@@ -419,23 +599,28 @@ def _banner(trip, sections, rows, causes, unplaced, direction, now, fmt, startin
         regions = sorted({r["section"]["region"] for r in nodata if r["section"]["region"]})
         if regions and all(REGIONS.get(g, {}).get("needs_key") for g in regions):
             names = " and ".join(REGION_NAMES.get(g, g) for g in regions)
-            return "unknown", "No road data", f"Road reports, cameras and pass conditions for {names} aren’t set up on this hub."
+            what = ("Road reports, cameras and pass conditions" if any(REGIONS[g].get("passes") for g in regions)
+                    else "Road reports and cameras")
+            return "unknown", "No road data", f"{what} for {names} aren’t set up on this hub."
         return "unknown", "No road data", "There’s no road data for this trip."
     stale = [r for r in rows if r["state"] == "stale"]
     if stale:
         r = stale[0]
         region = r["section"]["region"]
-        who = (REGIONS.get(region) or {}).get("reports", "Road reports")
+        who = _reports_word(sections, region)
         return "unknown", "Not updating", (f"{who} haven’t updated since {fmt.time(r['as_of'])}. "
                                            f"Check {SITES.get(region, 'the provider')} before you leave.")
     down = [r for r in rows if r.get("down")]
     if down:
         region = down[0]["section"]["region"]
-        who = (REGIONS.get(region) or {}).get("reports", "Road reports")
+        who = _reports_word(sections, region)
         return "unknown", "Unknown", (f"{who} aren’t available right now. "
                                       f"Check {SITES.get(region, 'the provider')} before you leave.")
     if nodata:
         r = nodata[0]
+        if r.get("no_key"):
+            name = REGION_NAMES.get(r["section"]["region"], r["section"]["region"])
+            return "unknown", "Unknown", f"{name} road reports aren’t set up on this hub."
         return "unknown", "Unknown", f"No road data for {T.where(r['section'])}: {r['note'] or 'no provider'}."
     if unplaced:
         region = sections[0]["region"]
@@ -452,9 +637,9 @@ def _banner(trip, sections, rows, causes, unplaced, direction, now, fmt, startin
         if st:
             when = parse_iso(st.get("reported_at")) if st.get("reported_at") else None
             if when is not None and when <= now + FUTURE_SLACK:
-                return "unknown", "Not updating", (f"The {st['name']} weather station hasn’t updated since "
+                return "unknown", "Not updating", (f"The {T.station_label(st['name'], False)} hasn’t updated since "
                                                    f"{fmt.time(when)}.")
-            return "unknown", "Unknown", f"No usable reading from the {st['name']} weather station."
+            return "unknown", "Unknown", f"No usable reading from the {T.station_label(st['name'], False)}."
         return "unknown", "Unknown", f"No recent reading from {T.where(unk[0]['section'])}."
     if any(r["state"] == "checking" for r in rows):
         return "checking", "Checking roads…", ""
@@ -467,6 +652,43 @@ def _banner(trip, sections, rows, causes, unplaced, direction, now, fmt, startin
         near = a if abs(mid - start) <= abs(mid - (sec["end"] + sec["start"] - start)) else b
         return "open", "Open all the way", f"Watch for: {_lower_first(line['cause'] or 'road report')} on {T.where(sec)} near {near}."
     return "open", "Open all the way", "No closures or warnings on your route."
+
+
+def _gap_regions(sections, rows):
+    """On a trip through several regions, ``[(region, no_key)]`` (route order) for the regions none
+    of whose sections has usable road reports: the key is missing or refused, or the reports
+    (closure evidence) are stale, down or not read. One-region trips say it in the rows and the
+    estimate."""
+    regions = [g for g in dict.fromkeys(s["region"] for s in sections) if g in REGIONS]
+    if len(regions) < 2:
+        return []
+    out = []
+    for g in regions:
+        mine = [r for r in rows if r["section"]["region"] == g]
+        if mine and all(r["state"] != "checking" and (r.get("no_key") or not r.get("closure_current", True))
+                        for r in mine):
+            out.append((g, all(r.get("no_key") for r in mine)))
+    return out
+
+
+def _gap_tail(sections, rows):
+    """The banner's extra sentences for regions that aren't reporting (UX 8 wording)."""
+    out = ""
+    for g, no_key in _gap_regions(sections, rows):
+        if no_key:
+            out += f" {REGION_NAMES[g]} road reports aren’t set up on this hub."
+        else:
+            out += f" {_reports_word(sections, g)} aren’t available right now."
+    return out
+
+
+def _reports_word(sections, region):
+    """Whose road reports a banner means: "Road reports" on a trip in one region, else the region's
+    ("Alberta road reports"), so a two-region trip says which part isn't reporting."""
+    regions = {s["region"] for s in sections if s["region"] in REGIONS}
+    if len(regions) > 1 and region in REGION_NAMES:
+        return f"{REGION_NAMES[region]} road reports"
+    return "Road reports"
 
 
 def _what(sec, line, direction, fmt, now):
@@ -572,6 +794,12 @@ def change_times(sections, matched, feeds, borders, now, horizon=timedelta(hours
         if key not in seen_feeds:
             seen_feeds.add(key)
             reading((feeds.get(key) or {}).get("checked_at"), EVENTS_STALE, closure=True)
+        roads = cfg.get("roads")
+        if roads and roads not in seen_feeds:
+            # The winter road feed is closure evidence whether or not any report matched a section: a
+            # live read with nothing here is what lets the section be Open, so its lapse is a step.
+            seen_feeds.add(roads)
+            reading(_checked(feeds, roads), feed_live_limit(roads), closure=True)
         m = matched["sections"][sec["idx"]] or {}
         for ev in m.get("events") or []:
             closed = bool(ev.get("closed"))
@@ -585,6 +813,10 @@ def change_times(sections, matched, feeds, borders, now, horizon=timedelta(hours
         for key in ("summit", "station"):
             if m.get(key):
                 report(m[key].get("reported_at"), station_feed(m[key]))
+        for rep in m.get("road_reports") or []:
+            # A winter road report is closure evidence (CLOSURE_SOURCES["road_report"]).
+            if rep.get("kind") != "no_report":
+                report(rep.get("reported_at"), roads or "ab511.winterroads", closure=True)
         for h in m.get("forecasts") or []:
             report(h.get("issued_at"), "drivebc.hef")
     for into, rec in (borders or {}).items():

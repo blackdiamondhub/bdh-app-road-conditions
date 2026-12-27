@@ -23,6 +23,9 @@ class Trip(models.Model):
     revision = models.PositiveIntegerField(default=1)
     route = models.JSONField()        # {"polyline6", "length_m", "steps": [...], ...}
     sections = models.JSONField()     # segments.build_sections() output
+    # segments.sections_key() the sections were cut under; "" (saved before 0.3) or another key means
+    # the worker re-cuts them from the stored route on start (store.upgrade_sections).
+    sections_key = models.CharField(max_length=64, blank=True, default="")
     route_source = models.CharField(max_length=16, default="bundled")   # bundled | osrm
     built_at = models.DateTimeField()
     # Drive times (durations.py). route_key is the route's identity (waypoints + geometry), set only

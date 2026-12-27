@@ -42,7 +42,7 @@ from .models import CamImage
 log = logging.getLogger(__name__)
 
 # Every image host in the recorded feeds (pinned by test_camproxy). A new host is a code change.
-ALLOWED_HOSTS = frozenset({"www.drivebc.ca", "images.wsdot.wa.gov"})
+ALLOWED_HOSTS = frozenset({"www.drivebc.ca", "images.wsdot.wa.gov", "511.alberta.ca"})
 MAX_BYTES = 2 * 1024 * 1024
 MAX_SIDE = 4096
 MAX_PIXELS = 4_000_000

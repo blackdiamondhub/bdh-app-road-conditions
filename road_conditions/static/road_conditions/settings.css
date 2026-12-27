@@ -60,6 +60,27 @@ a.rcs-btn:hover { color: inherit; }
 .rcs-mask { color: var(--mut) !important; width: 140px !important; }
 .rcs-msg[hidden] { display: none; }
 .rcs-msg.info { background: rgba(91,164,230,.10); color: var(--acc2); }
+.rcs .lbl .info { color: var(--acc2); }
+.rcs-si { display: inline-block; min-width: 1.1em; margin-right: 6px; font-weight: 700; }
+.rcs-st2[hidden] { display: none; }
+.rcs-sec .pv .nk { display: block; font-size: 12px; letter-spacing: .04em; color: var(--amb); text-align: right; }
+/* Data sources (UX 7): label column left, key control right (280 px field + button, 8 px gap);
+ * when the card is too narrow for both, the control goes under the label. Buttons never wrap. */
+.rcs-srcs { container-type: inline-size; }
+.rcs-src .lbl { flex: 1 1 auto; min-width: 0; }
+.rcs-src .rcs-code { flex: none; }
+.rcs-src .rcs-code-form, .rcs-src .rcs-saved { gap: 8px; }
+.rcs-src .rcs-code .rcs-in { width: 280px; }
+.rcs-src .rcs-mask { width: 280px !important; }
+/* One width for "Save key", "Checking…" and "Replace", so the field doesn't move as the label changes
+ * and the 511 Alberta and WSDOT boxes line up. */
+.rcs-src .rcs-code .rcs-btn { flex: none; min-width: 132px; white-space: nowrap; }
+@container (max-width: 700px) {
+  .rcs-src { flex-wrap: wrap; }
+  .rcs-src .ctl.rcs-code { width: 100%; justify-content: flex-start; }
+  .rcs-src .rcs-code-form, .rcs-src .rcs-saved { width: 100%; }
+  .rcs-src .rcs-code-form .rcs-in, .rcs-src .rcs-saved .rcs-in { flex: 1; min-width: 0; width: auto !important; }
+}
 .rcs-credit { color: var(--dim); font-size: 13px; margin: 0 4px 12px; line-height: 1.4; }
 @media (max-width: 760px) {
   .rcs .hst-head { flex-wrap: wrap; }

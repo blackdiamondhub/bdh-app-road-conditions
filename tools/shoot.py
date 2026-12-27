@@ -74,6 +74,29 @@ def shots():
                 "map-select"))
     out.append(("wall-mi-map-select", "mi", WALL, PAGE, {"variant": "live", "night": False}, False, False,
                 "map-select"))
+    # Sun Peaks ↔ Airdrie (trip 2): with the key, without one, and with the key turned down.
+    for ab in ("key", "none", "rejected"):
+        control = {"variant": "open", "night": False, **({} if ab == "key" else {"ab": ab})}
+        for size, tag in ((WALL, "wall-day"), *(((w, h), f"desk{w}") for w, h in DESKS), (PHONE, "phone")):
+            out.append((f"{tag}-ab-{ab}", "sp", size, PAGE + "?trip=2", control, size != WALL, False, None))
+        out.append((f"wall-night-ab-{ab}", "sp", WALL, PAGE + "?trip=2", dict(control, night=True), False, False,
+                    None))
+        out.append((f"wall-day-ab-{ab}-admin", "sp", WALL, PAGE + "?trip=2", control, True, True, None))
+    out.append(("wall-day-ab-key-expanded", "sp", WALL, PAGE + "?trip=2", {"variant": "open", "night": False}, True,
+                False, "expand-ab"))
+    # BC/AB border → Canmore open and scrolled to its bottom: station line, 511 Alberta road report,
+    # "Details from 511 Alberta" with visibility and secondary conditions, a long station name.
+    for name, size, night in (("wall-day", WALL, False), ("wall-night", WALL, True), ("phone", PHONE, False)):
+        out.append((f"{name}-ab-border-canmore", "sp", size, PAGE + "?trip=2",
+                    {"variant": "open", "night": night, "ab_detail": True}, False, False, "border-canmore"))
+    out.append(("wall-day-ab-key-camera", "sp", WALL, PAGE + "?trip=2", {"variant": "open", "night": False}, False,
+                False, "camera-ab"))
+    # The 511 Alberta row of Settings → Data sources in every status, wide and narrow.
+    for status in ("none", "none_notrip", "saved", "checking", "working", "rejected", "down", "ratelimited"):
+        for size, tag in ((DESKS[1], "1440"), (PHONE, "phone")):
+            control = {"variant": "open", "ab_status": "none" if status == "checking" else status}
+            out.append((f"settings-ab-{status}-{tag}", "sp", size, SETTINGS + "#rcs-sources", control, True, True,
+                        "checking" if status == "checking" else None))
     for hub in ("sp", "mi"):
         for size, tag in ((DESKS[1], "1440"), (PHONE, "phone")):
             out.append((f"settings-{tag}-{hub}", hub, size, SETTINGS, {"variant": "live"}, True, True, None))
@@ -110,6 +133,13 @@ CHECK = """() => {
     if (e.matches('button, a[href], [role=button], select, input:not([type=hidden]), summary')
         && !e.matches('.visually-hidden, [tabindex="-1"]') && (r.height < 47.5 || r.width < 47.5) && !bigLabel(e))
       out.push('small ' + id + ' ' + Math.round(r.width) + 'x' + Math.round(r.height) + ' ' + (e.textContent || '').trim().slice(0, 30));
+  }
+  // A line's leading icon sits beside its text's first line, never alone on a row above it.
+  for (const ln of document.querySelectorAll('.rc-ev, .rc-stn')) {
+    const icon = ln.querySelector(':scope > svg'), text = ln.querySelector(':scope > span');
+    if (!icon || !text || !ln.getBoundingClientRect().width) continue;
+    if (icon.getBoundingClientRect().bottom <= text.getBoundingClientRect().top + 1)
+      out.push('icon above its text ' + ln.className + ' ' + (text.textContent || '').trim().slice(0, 30));
   }
   return [...new Set(out)];
 }"""
@@ -172,6 +202,36 @@ async def open_page(browser, hub, size, path, admin, action=None):
 async def act(page, action):
     if action == "expand":
         await page.click(".rc-seg .rc-what >> nth=2")
+    elif action == "expand-ab":
+        await page.click(".rc-seg:has-text('Banff') .rc-what >> nth=0")
+    elif action == "border-canmore":
+        row = page.locator(".rc-seg[data-rc-row]", has_text="Canmore").filter(has_text="BC/AB border").first
+        await row.locator(".rc-what").first.click()
+        await page.wait_for_timeout(500)
+        # Open every "Details" disclosure in the row, then bring the row's bottom into view.
+        for d in await row.locator("details").all():
+            await d.evaluate("e => { e.open = true; }")
+        await row.evaluate("e => e.scrollIntoView({block: 'end'})")
+        # The camera stills load lazily once the row is in view: wait for them (best effort).
+        try:
+            await page.wait_for_function(
+                "r => [...document.querySelectorAll(`.rc-seg[data-rc-row='${r}'] .rc-thumb img`)]"
+                ".every(i => i.complete && i.naturalWidth > 0)",
+                arg=await row.get_attribute("data-rc-row"), timeout=8000)
+        except Exception:  # noqa: BLE001 - a slow still is not a page problem
+            pass
+        await page.wait_for_timeout(500)
+    elif action == "camera-ab":
+        await page.click('.rc-seg:has(.rc-thumb[data-cam^="ab511:"]) .rc-what >> nth=0')
+        await page.click('.rc-seg.rc-sel .rc-thumb[data-cam^="ab511:"] >> nth=0')
+        await page.wait_for_timeout(1500)
+    elif action == "checking":   # the key is being checked: hold the POST so "Checking…" stays
+        async def hold(route):
+            return None   # never answered: the request stays pending
+        await page.route("**/settings/key/ab511", hold)
+        await page.fill('.rcs-src[data-src="ab511"] .rcs-key', "a-developer-key-123")
+        await page.click('.rcs-src[data-src="ab511"] .rcs-key-save')
+        await page.wait_for_timeout(300)
     elif action == "camera":
         await page.click(".rc-seg:has(.rc-thumb[data-cam]) .rc-what >> nth=0")
         await page.click(".rc-seg.rc-sel .rc-thumb[data-cam] >> nth=0")
@@ -240,7 +300,10 @@ async def run(out_dir, only):
             write_control(hub, control)
             ctx, page, errors = await open_page(browser, hub, size, path, admin, action)
             if action:
-                await act(page, action)
+                try:
+                    await act(page, action)
+                except Exception as exc:  # noqa: BLE001 - one failed action is a problem, not the end of the run
+                    errors.append(f"action {action} failed: {str(exc).splitlines()[0]}")
             problems = await page.evaluate(CHECK)
             if full:
                 # The SDK shell scrolls inside <body> (html, body { height: 100% }), so Playwright's full-page

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import re
 
-from .base import (ProviderError, cam_id, f_to_c, feed, in_bbox, iso, line_in_bbox, ms_date, number, road_key,
-                   synthetic_id)
+from .base import (KEY_REJECTED, ProviderError, cam_id, f_to_c, feed, in_bbox, iso, line_in_bbox, ms_date, number,
+                   road_key, synthetic_id)
 
 PROVIDER = "wsdot"
 CREDIT = "WSDOT"
@@ -16,13 +16,23 @@ CAMERAS = BASE + "/HighwayCameras/HighwayCamerasREST.svc/GetCamerasAsJson"
 WEATHER = BASE + "/WeatherInformation/WeatherInformationREST.svc/GetCurrentWeatherInformationAsJson"
 IMAGE_HOSTS = ("images.wsdot.wa.gov",)
 KEY = "wsdot_access_code"
+# Only an authorisation answer is a verdict on the code, at save time and while polling (WSDOT
+# answers a wrong code with 401, checked 2026-12-27). A bare 400 can be about the request itself and
+# reads as "didn't answer" / "not answering" (lead ruling).
+REFUSED = ("HTTP 401", "HTTP 403")
+POLL_REFUSED = REFUSED
 
 
 def _get(ctx, feed_key, url):
     code = ctx.secrets.get(KEY)
     if not code:
         raise ProviderError(feed_key, "not set up")
-    body = ctx.http.json(feed_key, url, {"AccessCode": code})
+    try:
+        body = ctx.http.json(feed_key, url, {"AccessCode": code})
+    except ProviderError as exc:
+        if exc.reason in POLL_REFUSED:   # the saved code turned down: Settings says so, not "not answering"
+            raise ProviderError(feed_key, KEY_REJECTED) from None
+        raise
     if not isinstance(body, list):
         raise ProviderError(feed_key, "not a list")
     return body
@@ -37,7 +47,7 @@ def validate_code(http, code):
     try:
         body = http.get("wsdot.check", PASSES, {"AccessCode": code})
     except ProviderError as exc:
-        if exc.reason in ("HTTP 400", "HTTP 401", "HTTP 403"):
+        if exc.reason in REFUSED:
             return False
         raise ProviderError("wsdot.check", "no answer") from None
     try:

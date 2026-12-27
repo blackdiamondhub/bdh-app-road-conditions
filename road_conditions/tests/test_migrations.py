@@ -17,7 +17,8 @@ PKG_PARENT = Path(__file__).resolve().parents[2]   # the dir holding the road_co
 ROOT = PKG_PARENT                                  # the repo root when run from a checkout
 DROPPED_KEY = "superchargers"
 # Columns 0.2 adds. Only these may differ on rows that existed before the upgrade.
-NEW_COLUMNS = {"road_conditions_trip": {"route_key", "backfill_key", "backfill_gen", "typical_drive_s"}}
+NEW_COLUMNS = {"road_conditions_trip": {"route_key", "backfill_key", "backfill_gen", "typical_drive_s",
+                                        "sections_key"}}
 # 0.2 may add step durations to a stored route, and nothing else (compared without them).
 TIMING_KEYS = ("duration", "durations")
 
@@ -88,7 +89,7 @@ class MigrationTests(unittest.TestCase):
     def test_upgrade_times_stored_routes_without_the_network(self):
         new = {t["name"]: t for t in self.runs("latest")[0]["road_conditions_trip"]}
         old = {t["name"]: t for t in self.runs("old")[0]["road_conditions_trip"]}
-        seed = next(n for n in new if n not in ("Custom", "Cached"))
+        seed = next(n for n in new if n not in ("Custom", "Cached", "Airdrie"))
         self.assertNotIn("durations", _route(old[seed]))
         # The bundled trip gets the bundled durations; the cached one its cached answer's.
         for name in (seed, "Cached"):
@@ -142,11 +143,43 @@ class MigrationTests(unittest.TestCase):
         self.assertNotEqual(snaps["border.cbp"]["checked_at"],
                             next(r for r in before["road_conditions_feedsnapshot"] if r["key"] == "border.cbp")
                             ["checked_at"])
-        for table in ("road_conditions_trip", "road_conditions_camimage", "road_conditions_httpcache",
+        for table in ("road_conditions_camimage", "road_conditions_httpcache",
                       "road_conditions_routedraft", "road_conditions_corridor"):
             self.assertEqual(after[table], before[table], table)
+        # Trips: only the re-cut (sections, their key, a revision bump) may change; routes never.
+        old = {t["id"]: t for t in before["road_conditions_trip"]}
+        for t in after["road_conditions_trip"]:
+            o = old[t["id"]]
+            same = {"sections", "sections_key", "revision", "updated_at"}
+            self.assertEqual({k: v for k, v in t.items() if k not in same},
+                             {k: v for k, v in o.items() if k not in same}, t["name"])
         self.assertEqual(snaps["drivebc.events"],
                          next(r for r in before["road_conditions_feedsnapshot"] if r["key"] == "drivebc.events"))
+
+    def test_upgrade_then_start_recuts_a_trip_saved_by_0_2_0b7(self):
+        """Stefan's Airdrie trip, saved by 0.2.0b7 (BC, then "End of coverage"), gains Alberta on the
+        first start of 0.3 with no rebuild; the bundled trip keeps its hand-checked sections."""
+        from road_conditions import segments
+
+        key = segments.sections_key()
+        old = {t["name"]: t for t in self.runs("old")[0]["road_conditions_trip"]}
+        latest = {t["name"]: t for t in self.runs("latest")[-1]["road_conditions_trip"]}
+        new = {t["name"]: t for t in self.runs("start")[0]["road_conditions_trip"]}
+        self.assertEqual(latest["Airdrie"]["sections_key"], "", "the migration itself does no re-cut")
+        was, now = json.loads(old["Airdrie"]["sections"]), json.loads(new["Airdrie"]["sections"])
+        self.assertIn("End of coverage", {s["to"] for s in was})
+        self.assertNotIn("AB", {s["region"] for s in was})
+        self.assertIn("AB", {s["region"] for s in now})
+        self.assertIn("BC/AB border", {s["to"] for s in now})
+        self.assertNotIn("End of coverage", {s["to"] for s in now} | {s["from"] for s in now})
+        self.assertEqual(now[-1]["to"], "Airdrie")
+        self.assertEqual(new["Airdrie"]["sections_key"], key)
+        self.assertEqual(new["Airdrie"]["revision"], latest["Airdrie"]["revision"] + 1)
+        self.assertEqual(new["Airdrie"]["route"], latest["Airdrie"]["route"])
+        seed = next(n for n in new if n not in ("Custom", "Cached", "Airdrie"))
+        self.assertEqual(new[seed]["sections"], latest[seed]["sections"])
+        self.assertEqual(new[seed]["revision"], latest[seed]["revision"])
+        self.assertEqual(new[seed]["sections_key"], key)
 
     def test_no_compaction_anywhere(self):
         src = Path(__file__).resolve().parents[1]

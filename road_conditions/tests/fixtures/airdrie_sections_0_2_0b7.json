@@ -1,0 +1,240 @@
+[
+ {
+  "idx": 0,
+  "start": 0.0,
+  "end": 39006.8,
+  "label": "Eileen Lake Forest Service Road",
+  "road": null,
+  "from": "Sun Peaks",
+  "to": "Pritchard",
+  "region": "BC",
+  "spans": [
+   [
+    0.0,
+    235.3,
+    []
+   ],
+   [
+    235.3,
+    8921.0,
+    []
+   ],
+   [
+    8921.0,
+    12986.3,
+    []
+   ],
+   [
+    12986.3,
+    22152.7,
+    []
+   ],
+   [
+    22152.7,
+    23542.3,
+    []
+   ],
+   [
+    23542.3,
+    31196.4,
+    []
+   ],
+   [
+    31196.4,
+    34012.5,
+    []
+   ],
+   [
+    34012.5,
+    35729.6,
+    []
+   ],
+   [
+    35729.6,
+    39006.8,
+    []
+   ]
+  ],
+  "pass": null
+ },
+ {
+  "idx": 1,
+  "start": 39006.8,
+  "end": 136968.9,
+  "label": "Hwy 1",
+  "road": "1",
+  "from": "Pritchard",
+  "to": "Sicamous",
+  "region": "BC",
+  "spans": [
+   [
+    39006.8,
+    136968.9,
+    [
+     "1"
+    ]
+   ]
+  ],
+  "pass": null
+ },
+ {
+  "idx": 2,
+  "start": 136968.9,
+  "end": 213930.9,
+  "label": "Hwy 1",
+  "road": "1",
+  "from": "Sicamous",
+  "to": "Revelstoke",
+  "region": "BC",
+  "spans": [
+   [
+    136968.9,
+    213930.9,
+    [
+     "1"
+    ]
+   ]
+  ],
+  "pass": null
+ },
+ {
+  "idx": 3,
+  "start": 213930.9,
+  "end": 348893.0,
+  "label": "Hwy 1",
+  "road": "1",
+  "from": "Revelstoke",
+  "to": "Golden",
+  "region": "BC",
+  "spans": [
+   [
+    213930.9,
+    348893.0,
+    [
+     "1"
+    ]
+   ]
+  ],
+  "pass": {
+   "name": "Trans-Canada Highway",
+   "hef": [
+    "drivebc:s0000856"
+   ],
+   "wsdot": [],
+   "lat": 51.15,
+   "lon": -117.84
+  }
+ },
+ {
+  "idx": 4,
+  "start": 348893.0,
+  "end": 426855.0,
+  "label": "Hwy 1",
+  "road": "1",
+  "from": "Golden",
+  "to": "End of coverage",
+  "region": "BC",
+  "spans": [
+   [
+    348893.0,
+    426855.0,
+    [
+     "1"
+    ]
+   ]
+  ],
+  "pass": null
+ },
+ {
+  "idx": 5,
+  "start": 426855.0,
+  "end": 519224.8,
+  "label": "Hwy 1",
+  "road": "1",
+  "from": "End of coverage",
+  "to": "near Radium Hot Springs",
+  "region": null,
+  "spans": [
+   [
+    426855.0,
+    519224.8,
+    [
+     "1"
+    ]
+   ]
+  ],
+  "pass": null
+ },
+ {
+  "idx": 6,
+  "start": 519224.8,
+  "end": 629706.3,
+  "label": "Hwy 1",
+  "road": "1",
+  "from": "near Radium Hot Springs",
+  "to": "near Elkford",
+  "region": null,
+  "spans": [
+   [
+    519224.8,
+    602627.5,
+    [
+     "1"
+    ]
+   ],
+   [
+    602627.5,
+    605594.7,
+    []
+   ],
+   [
+    605594.7,
+    627300.1,
+    [
+     "201"
+    ]
+   ],
+   [
+    627300.1,
+    629706.3,
+    []
+   ]
+  ],
+  "pass": null
+ },
+ {
+  "idx": 7,
+  "start": 629706.3,
+  "end": 642658.1,
+  "label": "Hwy 2",
+  "road": "2",
+  "from": "near Elkford",
+  "to": "Airdrie",
+  "region": null,
+  "spans": [
+   [
+    629706.3,
+    638237.8,
+    [
+     "2"
+    ]
+   ],
+   [
+    638237.8,
+    639090.2,
+    []
+   ],
+   [
+    639090.2,
+    639693.3,
+    []
+   ],
+   [
+    639693.3,
+    642658.1,
+    []
+   ]
+  ],
+  "pass": null
+ }
+]

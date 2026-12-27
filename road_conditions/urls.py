@@ -13,4 +13,5 @@ urlpatterns = [
     path("settings/rebuild", settings_views.rebuild, name="road_conditions_rebuild"),
     path("settings/delete", settings_views.delete, name="road_conditions_delete"),
     path("settings/wsdot", settings_views.wsdot_code, name="road_conditions_wsdot"),
+    path("settings/key/<slug:source>", settings_views.provider_key, name="road_conditions_key"),
 ]

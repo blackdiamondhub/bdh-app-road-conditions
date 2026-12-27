@@ -9,6 +9,7 @@ from __future__ import annotations
 import threading
 from datetime import datetime, timezone
 
+from bdh_sdk import is_admin
 from django.core.handlers.asgi import ASGIRequest
 from django.http import Http404, HttpResponse
 from django.template.loader import render_to_string
@@ -61,6 +62,7 @@ def _context(request):
             return ctx
         try:
             ctx.update(present.page(trip, all_trips, direction, now, fmt=fmt))
+            ctx["admin_line"] = present.admin_line(trip) if is_admin(request) else ""
         except store.TripGone:
             continue  # deleted mid-render: pick again (the first remaining trip)
         return ctx

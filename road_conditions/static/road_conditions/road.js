@@ -17,7 +17,7 @@
   // The id and version go in as they are (both checked URL-safe), so the URL is byte for byte
   // the one the server renders: no second fetch of the same picture, and the path the hub signs
   // is the path the app verifies (an escaped ':' would not be).
-  var CAM_ID = /^(?:drivebc|wsdot):[A-Za-z0-9_-]{1,40}$/;
+  var CAM_ID = /^(?:drivebc|wsdot|ab511):[A-Za-z0-9_-]{1,40}$/;
   function camSrc(id, v) {
     if (!CAM_ID.test(String(id || ''))) return '';
     var ver = String(v == null || v === '' ? 0 : v);
@@ -95,6 +95,10 @@
   document.addEventListener('load', function (e) {
     var t = e.target;
     if (t && t.tagName === 'IMG' && t.parentNode && t.parentNode.matches(CAM_FRAMES)) t.parentNode.classList.remove('rc-noimg');
+    if (t && t.classList && t.classList.contains('rc-native') && t.naturalWidth) {
+      t.style.maxWidth = 'min(100%, ' + 2 * t.naturalWidth + 'px)';
+      t.style.maxHeight = 'min(100%, ' + 2 * t.naturalHeight + 'px)';
+    }
   }, true);
 
   // ---- camera viewer ----
@@ -109,7 +113,9 @@
     var src = camSrc(c.dataset.cam, c.dataset.v);
     if (src) img.src = src; else img.removeAttribute('src');
     img.alt = c.dataset.name + ' camera';
-    img.classList.toggle('rc-wsdot', c.dataset.provider === 'WSDOT');
+    // Small native stills (the provider's native_stills flag) never scale past 2x their own size.
+    img.classList.toggle('rc-native', c.dataset.native === '1');
+    img.style.maxWidth = img.style.maxHeight = '';
     img.parentNode.classList.remove('rc-noimg');
     viewer.querySelectorAll('[data-step]').forEach(function (b) {
       var n = b.dataset.step === '-1' ? prev : next;
