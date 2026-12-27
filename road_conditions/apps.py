@@ -15,6 +15,11 @@ class RoadConditionsConfig(AppConfig):
 
         # The feed poller runs only in the app's own server process (never in
         # manage.py commands, tests or the hub process); see worker.should_start.
+        # In the SDK runtime it starts here, before the runtime's migrate, and
+        # waits for this post_migrate before it touches the database.
+        from django.db.models.signals import post_migrate
+
         from . import worker
 
+        post_migrate.connect(worker.migrated, sender=self, dispatch_uid="road_conditions.worker.migrated")
         worker.maybe_start()

@@ -33,7 +33,9 @@ POOL = 4
 CAM_SWEEP = 3600
 
 SCHEMA_POLL = 1.0
+MIGRATE_WAIT = 600        # seconds to wait for this process's migrate before checking the schema
 _wake = threading.Event()
+_migrated = threading.Event()   # set by post_migrate: this process's migrate has finished
 _start_lock = threading.Lock()
 _started_at = None
 _feed_locks = {key: threading.Lock() for key in FEEDS}
@@ -51,8 +53,7 @@ def should_start(argv=None):
     argv = sys.argv if argv is None else argv
     if not argv:
         return False
-    parts = argv[0].replace("\\", "/").split("/")
-    if parts[-3:] == ["bdh_sdk", "runtime", "__main__.py"]:
+    if runs_migrate(argv):
         return True
     if "daphne" in os.path.basename(argv[0]):
         return True
@@ -60,14 +61,28 @@ def should_start(argv=None):
             and (os.environ.get("RUN_MAIN") == "true" or "--noreload" in argv))
 
 
+def runs_migrate(argv=None):
+    """True in the SDK runtime's server process, which runs ``migrate`` itself right after
+    ``django.setup()`` (and so after this poller starts), then serves."""
+    argv = sys.argv if argv is None else argv
+    return bool(argv) and argv[0].replace("\\", "/").split("/")[-3:] == ["bdh_sdk", "runtime", "__main__.py"]
+
+
+def migrated(sender=None, **kwargs):
+    """``post_migrate`` receiver (connected in ``apps.ready``): this process's migrate has finished."""
+    _migrated.set()
+
+
 def maybe_start():
     if should_start():
-        start()
+        start(after_migrate=runs_migrate())
         return True
     return False
 
 
-def start():
+def start(after_migrate=False):
+    """Start the poller. ``after_migrate``: this process runs ``migrate`` after starting us, so the
+    poller touches no database until that migrate has finished (see :func:`wait_until_migrated`)."""
     global _started_at, _pool, _http
     with _start_lock:
         if _started_at is not None:
@@ -75,7 +90,7 @@ def start():
         _started_at = datetime.now(timezone.utc)
         _pool = ThreadPoolExecutor(POOL, thread_name_prefix="rc-feed")
         _http = Http()
-    threading.Thread(target=_loop, name="rc-poller", daemon=True).start()
+    threading.Thread(target=_loop, args=(after_migrate,), name="rc-poller", daemon=True).start()
 
 
 def running():
@@ -111,8 +126,8 @@ def wait_for(keys, timeout):
 def schema_ready():
     """True once this app's migrations are applied.
 
-    The runtime starts the app (and so this poller) before it runs ``migrate``;
-    a tick before that finds no tables.
+    Only for processes that don't run ``migrate`` themselves (runserver, daphne): it opens a
+    database connection, which must never happen while this process's own migrate runs.
     """
     from django.db import connection
     from django.db.migrations.executor import MigrationExecutor
@@ -132,8 +147,27 @@ def wait_for_schema(sleep=time.sleep, ready=None):
         sleep(SCHEMA_POLL)
 
 
-def _loop():
+def wait_until_migrated(after_migrate, timeout=MIGRATE_WAIT):
+    """Block until the database can be used.
+
+    In the SDK runtime the poller starts inside ``django.setup()``, and the runtime then runs
+    ``migrate`` in this process. The poller must not open a connection before that migrate has
+    finished: on a new data volume each new SQLite connection switches the file to WAL
+    (the runtime's ``init_command``), and two connections doing that at once can fail the
+    other one at once with "database is locked", busy timeout or not. That killed the
+    runtime's own migrate (0.3.0b2 image smoke). So wait for ``post_migrate`` without touching
+    the database; only if it never comes (a runtime that migrates elsewhere) fall back to
+    checking the schema.
+    """
+    if after_migrate:
+        if _migrated.wait(timeout):
+            return
+        log.warning("no migrate in this process after %ds; checking the schema", timeout)
     wait_for_schema()
+
+
+def _loop(after_migrate=False):
+    wait_until_migrated(after_migrate)
     try:
         store.upgrade_sections()
     except Exception as exc:  # noqa: BLE001 - a failed re-cut leaves the old sections; polling goes on
