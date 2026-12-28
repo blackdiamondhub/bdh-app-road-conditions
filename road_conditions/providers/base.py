@@ -87,6 +87,10 @@ class Feed:
     needs_key: str | None = None
     corridor: bool = True
     keeps_previous: bool = False       # fetch reads ``ctx.previous``, the last stored snapshot
+    # The parser's version, stamped on every snapshot. Raise it when a parser fix means reads made by
+    # the old parser are wrong: a stored snapshot with another version counts as never read (so it
+    # can't call a section clear) and the feed is read again at once.
+    parser: int = 1
 
 
 @dataclass
@@ -107,11 +111,17 @@ class FetchContext:
 FEEDS: dict[str, Feed] = {}
 
 
-def feed(key, provider, label, interval_s, stale_s, needs_key=None, corridor=True, keeps_previous=False):
+def feed(key, provider, label, interval_s, stale_s, needs_key=None, corridor=True, keeps_previous=False, parser=1):
     def register(fn):
-        FEEDS[key] = Feed(key, provider, label, interval_s, stale_s, fn, needs_key, corridor, keeps_previous)
+        FEEDS[key] = Feed(key, provider, label, interval_s, stale_s, fn, needs_key, corridor, keeps_previous, parser)
         return fn
     return register
+
+
+def parser_version(key):
+    """The current parser version of feed ``key`` (1 for keys no longer registered)."""
+    f = FEEDS.get(key)
+    return f.parser if f else 1
 
 
 class Http:

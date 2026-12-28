@@ -118,5 +118,11 @@
   "captured_at": "2026-12-05T20:38:14Z",
   "sha256": "7c41b898c5da0cfa4aa049b65ef50248bce9a72d24bef4c723786431921b75aa",
   "bytes": 11
+ },
+ "ab511_winterroads_str.json": {
+  "url": "https://511.alberta.ca/api/v2/get/winterroads?key=REDACTED&format=json (live string-shaped EncodedPolyline; trimmed to -117.6,50.5,-113.4,51.7)",
+  "captured_at": "2026-12-27T00:55:04Z",
+  "sha256": "7e2d278e3892341e274c163e3e8138d36e10343e18e1b1413a908185371683e3",
+  "bytes": 124503
  }
 }

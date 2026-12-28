@@ -3,7 +3,8 @@ conditions, cameras and weather stations. Needs a free developer key (app vault)
 
 Docs: https://511.alberta.ca/developers/doc. Limit: 10 calls per 60 s per key; the
 four feeds here make about one call a minute. Measured against the live API
-(2026-12-26): times are Unix seconds, ``EncodedPolyline`` can be ``"None"``, and
+(2026-12-26): times are Unix seconds, ``EncodedPolyline`` is one string (a list of
+strings in older recordings; both are read) and can be ``"None"``, and
 weather station temperatures are degrees Celsius (the docs say Fahrenheit, but
 readings match Environment Canada's nearby stations in °C to within a few degrees).
 """
@@ -95,6 +96,35 @@ def _poly(text):
     return coords if len(coords) >= 2 else None
 
 
+def _polys(value):
+    """``EncodedPolyline`` → its decoded lines, in order, duplicates and blanks dropped.
+
+    The live API sends one string; older recordings (and the docs' sample) have a list of
+    strings. Both shapes are read: iterating a string would walk its characters and decode
+    nothing, which once emptied every winter road report.
+    """
+    texts = [value] if isinstance(value, str) else value if isinstance(value, (list, tuple)) else []
+    lines, seen = [], set()
+    for text in texts:
+        if not isinstance(text, str) or text in seen:
+            continue
+        seen.add(text)
+        pts = _poly(text)
+        if pts:
+            lines.append(pts)
+    return lines
+
+
+def _none_readable(feed_key, total, readable):
+    """The class guard for the 511 Alberta winter roads, cameras and stations parsers: a body with
+    rows of which none has a readable ID and location is a format change, not an empty corridor.
+    Fail the read so the previous good snapshot stays (and ages into the usual stale handling)
+    instead of storing a current, empty one that calls every section clear. Events are exempt: an
+    event without a position is kept and listed as unplaced (``match``), never dropped."""
+    if total and not readable:
+        raise ProviderError(feed_key, "no report has a readable location")
+
+
 def iter_array(feed_key, body):
     """Each element of a top-level JSON array, decoded one at a time.
 
@@ -160,7 +190,9 @@ def fetch_events(ctx):
 
 def parse_events(body, bbox):
     """Like the other event parsers nothing is dropped silently: a non-object fails the read,
-    a missing ID gets a synthetic one, and an event without a usable position is kept unplaced."""
+    a missing ID gets a synthetic one, and an event without a usable position is kept unplaced
+    (``match`` lists it with the unplaced events; a feed of only such events is still a good read).
+    An event with several polylines keeps them all (a MultiLineString)."""
     out = []
     for e in body:
         if not isinstance(e, dict):
@@ -168,11 +200,13 @@ def parse_events(body, bbox):
         eid = e.get("ID")
         if eid is None or str(eid).strip() == "":
             eid = synthetic_id(e)
-        line = _poly(e.get("EncodedPolyline"))
+        lines = _polys(e.get("EncodedPolyline"))
         lat, lon = number(e.get("Latitude")), number(e.get("Longitude"))
         lat2, lon2 = number(e.get("LatitudeSecondary")), number(e.get("LongitudeSecondary"))
-        if line:
-            geom = {"type": "LineString", "coordinates": line}
+        if len(lines) > 1:
+            geom = {"type": "MultiLineString", "coordinates": lines}
+        elif lines:
+            geom = {"type": "LineString", "coordinates": lines[0]}
         elif lat and lon and lat2 and lon2 and (lat, lon) != (lat2, lon2):
             geom = {"type": "LineString", "coordinates": [[lon, lat], [lon2, lat2]], "endpoints": True}
         elif lat and lon:
@@ -180,8 +214,9 @@ def parse_events(body, bbox):
         else:
             geom = None
         if geom and bbox:
-            pts = geom["coordinates"] if geom["type"] == "LineString" else [geom["coordinates"]]
-            if not line_in_bbox(pts, bbox):
+            parts = (geom["coordinates"] if geom["type"] == "MultiLineString"
+                     else [geom["coordinates"]] if geom["type"] == "LineString" else [[geom["coordinates"]]])
+            if not any(line_in_bbox(pts, bbox) for pts in parts):
                 continue
         etype = str(e.get("EventType") or "")
         sub = str(e.get("EventSubType") or "")
@@ -241,7 +276,8 @@ def condition_kind(text):
     return kind
 
 
-@feed("ab511.winterroads", PROVIDER, "511 Alberta winter roads", interval_s=600, stale_s=None, needs_key=KEY)
+@feed("ab511.winterroads", PROVIDER, "511 Alberta winter roads", interval_s=600, stale_s=None, needs_key=KEY,
+      parser=2)   # 2: reads the live string-shaped EncodedPolyline (1 stored every live read empty)
 def fetch_winterroads(ctx):
     key = ctx.secrets.get(KEY)
     if not key:
@@ -252,20 +288,15 @@ def fetch_winterroads(ctx):
 def parse_winterroads(body, bbox):
     """``body`` is the raw response (bytes/str) or an already-decoded list (tests)."""
     items = body if isinstance(body, list) else iter_array("ab511.winterroads", body)
-    out = []
+    out, total, readable = [], 0, 0
     for w in items:
         if not isinstance(w, dict):
             raise ProviderError("ab511.winterroads", "report is not an object")
-        lines, seen = [], set()
-        for text in w.get("EncodedPolyline") or []:
-            if text in seen:
-                continue
-            seen.add(text)
-            pts = _poly(text)
-            if pts:
-                lines.append(pts)
+        total += 1
+        lines = _polys(w.get("EncodedPolyline"))
         if not lines:
             continue
+        readable += 1
         if bbox and not any(line_in_bbox(pts, bbox) for pts in lines):
             continue
         reported = unix(w.get("LastUpdated"))
@@ -286,6 +317,7 @@ def parse_winterroads(body, bbox):
             "visibility": VISIBILITY.get(str(w.get("Visibility") or "").strip().lower()),
             "reported_at": iso(reported),
         })
+    _none_readable("ab511.winterroads", total, readable)
     return {"records": out}
 
 
@@ -304,11 +336,13 @@ def parse_cameras(body, bbox):
     """One record per enabled view; a camera's views share its group (one site)."""
     from urllib.parse import urlsplit
 
-    out = []
+    out, total, readable = [], 0, 0
     for c in body:
+        total += 1
         if not isinstance(c, dict) or c.get("Id") is None:
             continue
         lat, lon = number(c.get("Latitude")), number(c.get("Longitude"))
+        readable += bool(lat and lon)
         if not lat or not lon or (bbox and not in_bbox(lon, lat, bbox)):
             continue
         name = " ".join(str(c.get("Location") or "").split())
@@ -338,6 +372,7 @@ def parse_cameras(body, bbox):
                 "stale": False,
                 "group": f"ab511:{c['Id']}",
             })
+    _none_readable("ab511.cameras", total, readable)
     return {"records": out}
 
 
@@ -383,11 +418,13 @@ def _celsius(value, unit):
 
 
 def parse_stations(body, bbox):
-    out = []
+    out, total, readable = [], 0, 0
     for s in body:
+        total += 1
         if not isinstance(s, dict) or s.get("Id") is None:
             continue
         lat, lon = number(s.get("Latitude")), number(s.get("Longitude"))
+        readable += bool(lat and lon)
         if not lat or not lon or (bbox and not in_bbox(lon, lat, bbox)):
             continue
         reported = unix(s.get("LastUpdated"))
@@ -407,4 +444,5 @@ def parse_stations(body, bbox):
             "reported_at": iso(reported),
             "forecast": [],
         })
+    _none_readable("ab511.stations", total, readable)
     return {"records": out}

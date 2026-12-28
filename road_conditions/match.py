@@ -76,6 +76,13 @@ def place_event(ev, line, sections):
     if not geom:
         return None
     keys = ev.get("roads") or []
+    if geom["type"] == "MultiLineString":
+        # Several separate lines (511 Alberta): each is placed like a line event; the event covers
+        # the span of the lines that land on the route, like a winter road report.
+        hits = [place_event({"geom": {"type": "LineString", "coordinates": pts}, "roads": keys}, line, sections)
+                for pts in geom["coordinates"]]
+        hits = [h for h in hits if h]
+        return (min(h[0] for h in hits), max(h[1] for h in hits)) if hits else None
     if geom["type"] == "Point":
         lon, lat = geom["coordinates"]
         hit = line.project(lat, lon, EVENT_POINT_REACH)
@@ -148,8 +155,9 @@ def _start_is_low(ev, rng, line):
     high end (or the reverse). Uses on-route projections when both ends project,
     otherwise straight-line distance to the range's ends (endpoints off the route).
     """
-    coords = (ev.get("geom") or {}).get("coordinates") or []
-    if len(coords) < 2:
+    geom = ev.get("geom") or {}
+    coords = geom.get("coordinates") or []
+    if geom.get("type") == "MultiLineString" or len(coords) < 2:
         return None
     (s_lon, s_lat), (e_lon, e_lat) = coords[0], coords[-1]
     hs = line.project(s_lat, s_lon, EVENT_POINT_REACH)

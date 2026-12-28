@@ -20,6 +20,7 @@ state and voice, in both directions:
 5. A current caution elsewhere may lead the banner, but it says which region isn't reporting.
 6. Station temperatures: °C as sent, unless the station names a unit; exact in both unit systems.
 7. Stored trips are re-cut when the section rules or data change (``store.upgrade_sections``).
+8. A snapshot stored by an older parser version is no read, and the feed is read again at once.
 """
 from __future__ import annotations
 
@@ -27,7 +28,7 @@ import copy
 import dataclasses
 import json
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -231,6 +232,193 @@ class MissingWinterRoadEvidenceTests(_Trip):
                                   self.page(data, meta, direction))   # the page as shown now
                     self.assertIn(state.NO_RECENT_REPORT, html)
                     self.assertNotIn(state.CLOSURE_NOTE, html)
+
+
+class UnreadableWinterRoadReadTests(_Trip):
+    """A winter roads read whose reports all fail to decode (0.3.0b1 read the live string-shaped
+    ``EncodedPolyline`` as a list) fails: it is never stored as a current, empty snapshot. The
+    previous good snapshot stays, Settings says the feed isn't answering, and once that snapshot is
+    past its live limit the stretch shows the usual gap with no estimate."""
+
+    def _http(self, records):
+        body = json.dumps(records).encode()
+        http = mock.Mock()
+        http.fetch.return_value = (200, body)
+        return http
+
+    def test_the_previous_snapshot_stays_and_lapses_as_usual(self):
+        limit = state.feed_live_limit(WR)
+        good_at, bad_at = NOW - limit - timedelta(minutes=1), NOW - timedelta(minutes=5)
+        live = H.load("ab511_winterroads_str.json")
+        stamp = int((good_at - timedelta(minutes=30)).timestamp())
+        live = [dict(w, LastUpdated=stamp, **{"Primary Condition": "Bare Dry"}) for w in live]
+        rev, bbox = store.corridor()
+        for k, d in self.data.items():
+            if k != WR and k in FEEDS and self.meta[k]["checked_at"] is not None:
+                store.save_snapshot(k, d, self.meta[k]["checked_at"], rev, bbox if FEEDS[k].corridor else None)
+        with mock.patch("road_conditions.store.provider_key", return_value="x"):
+            self.assertTrue(worker.run_feed(WR, self._http(live), now=good_at))
+            stored = store._snapshot(WR)
+            self.assertTrue(stored[2]["records"])
+            # Each unread shape: the string garbled into an object, a renamed field, a number.
+            for name, bad in {
+                    "object": [dict(w, EncodedPolyline={"points": w["EncodedPolyline"]}) for w in live],
+                    "renamed": [{("Polyline" if k == "EncodedPolyline" else k): v for k, v in w.items()} for w in live],
+                    "number": [dict(w, EncodedPolyline=1) for w in live]}.items():
+                with self.subTest(shape=name):
+                    self.assertFalse(worker.run_feed(WR, self._http(bad), now=bad_at))
+                    self.assertEqual(store._snapshot(WR), stored)          # the good read is kept
+                    chk = ProviderCheck.objects.get(key=WR)
+                    self.assertEqual((chk.ok, chk.error), (False, "no report has a readable location"))
+            data, meta, outdated = store.load_feeds()
+        self.assertEqual(outdated, [])
+        self.assertEqual(meta[WR]["checked_at"], good_at)
+
+        # Settings: the usual "Not answering" line, with the last good read.
+        fm = text.Fmt(False, ZoneInfo("America/Vancouver"))
+        checks = {c.key: c for c in ProviderCheck.objects.all()}
+        snaps = dict(FeedSnapshot.objects.values_list("key", "checked_at"))
+        status = settings_views.source_status(AB_FEEDS, checks, snaps, fm, NOW, dict(REGIONS["AB"], region="AB"),
+                                              {AB_KEY}, [])
+        self.assertEqual(status["cls"], "amb", status)
+        self.assertRegex(status["text"], r"^Not answering: 511 Alberta winter roads · tried .+ · last read ")
+        self.assertFalse(status["rejected"])
+
+        reps = self.ab_reports(data)
+        self.assertTrue(reps, "the kept snapshot should cover the Alberta sections")
+        # Control: the same snapshot, still live, is evidence.
+        fresh = dict(copy.deepcopy(meta), **{WR: dict(meta[WR], checked_at=NOW - timedelta(minutes=1))})
+        st = self.st(data, fresh)
+        self.assertTrue(all(self.row(st, i)["closure_sources"]["road_report"] for i in reps))
+        # Past its live limit it is not: the usual gap and no estimate, both directions.
+        for direction in ("fwd", "rev"):
+            with self.subTest(direction=direction):
+                st = self.st(data, meta, direction)
+                for idx in reps:
+                    row = self.row(st, idx)
+                    self.assertEqual((row["state"], row["note"]), ("unknown", state.NO_RECENT_REPORT), idx)
+                    self.assertIs(row["closure_sources"]["road_report"], False)
+                self.assert_withheld(st, data, meta, direction)
+
+
+class ParserUpgradeTests(_Trip):
+    """0.3.0b1 read the live string-shaped ``EncodedPolyline`` as a list and stored an empty winter
+    roads snapshot as a current read. A snapshot stamped by an older parser version is no read at all:
+    after the upgrade the Alberta stretches are a gap with no estimate (page and voice), the worker
+    reads the feed again at once, and only a good read by the current parser clears it. A failed
+    first read leaves it withheld."""
+
+    def _save_old(self):
+        rev, bbox = store.corridor()
+        for k, d in self.data.items():
+            checked = self.meta[k]["checked_at"]
+            if checked is None or k not in FEEDS or k == WR:
+                continue
+            store.save_snapshot(k, d, checked, rev, bbox if FEEDS[k].corridor else None)
+        # What 0.3.0b1 left behind: an empty read a minute old, stamped parser 1.
+        store.save_snapshot(WR, {"records": []}, NOW - timedelta(minutes=1), rev, bbox)
+        FeedSnapshot.objects.filter(key=WR).update(parser=1)
+        store._snap_cache.clear()
+        return rev, bbox
+
+    def _load(self):
+        store._snap_cache.clear()
+        with mock.patch("road_conditions.store.provider_key", return_value="x"):
+            return store.load_feeds()
+
+    def assert_gap_everywhere(self, data, meta, outdated):
+        for direction in ("fwd", "rev"):
+            with self.subTest(direction=direction):
+                st = self.st(data, meta, direction, outdated=outdated)
+                for r in self.rows(st):
+                    self.assertEqual((r["state"], r["note"]), ("unknown", state.NO_RECENT_REPORT), r["idx"])
+                    self.assertIs(r["closure_sources"]["road_report"], False)
+                self.assert_withheld(st, data, meta, direction, outdated=outdated)
+
+    def test_the_winter_roads_parser_is_newer_than_0_3_0b1(self):
+        from road_conditions.providers.base import parser_version
+
+        self.assertGreaterEqual(parser_version(WR), 2)
+
+    def test_an_empty_0_3_0b1_snapshot_is_no_read(self):
+        self._save_old()
+        self.assertEqual(store.outdated_parsers(), {WR})
+        self.assertIsNone(store._snapshot(WR))
+        data, meta, outdated = self._load()
+        self.assertIsNone(meta[WR]["checked_at"])
+        self.assertIsNotNone(meta["ab511.events"]["checked_at"])
+        self.assert_gap_everywhere(data, meta, outdated)
+        # Control: the same row read as current (what 0.3.0b1's stamp-less read did) calls Alberta
+        # open with a number, which is the bug.
+        FeedSnapshot.objects.filter(key=WR).update(parser=FEEDS[WR].parser)
+        data, meta, outdated = self._load()
+        self.assertEqual(meta[WR]["checked_at"], NOW - timedelta(minutes=1))
+        self.assertTrue(self.st(data, meta, outdated=outdated)["estimate"]["ok"])
+
+    def test_the_worker_reads_an_outdated_feed_now_unless_backing_off(self):
+        self._save_old()
+        later = datetime.now(timezone.utc) + timedelta(hours=1)
+        for k in FEEDS:
+            ProviderCheck.objects.update_or_create(key=k, defaults={"ok": True, "next_at": later})
+
+        def tick():
+            pool = mock.Mock()
+            with mock.patch.object(worker, "_pool", pool), \
+                    mock.patch("road_conditions.store.key_ok", return_value=True):
+                worker._tick()
+            keys = [c.args[1] for c in pool.submit.call_args_list]
+            for k in keys:
+                worker._feed_locks[k].release()
+            return keys
+
+        self.assertEqual(tick(), [WR])                      # due now, though its next poll is an hour away
+        ProviderCheck.objects.filter(key=WR).update(ok=False)
+        self.assertEqual(tick(), [])                        # a failing feed keeps its backoff
+        ProviderCheck.objects.filter(key=WR).update(ok=True)
+        rev, bbox = store.corridor()
+        store.save_snapshot(WR, self.data[WR], NOW - timedelta(minutes=30), rev, bbox)
+        self.assertEqual(store.outdated_parsers(), set())
+        self.assertEqual(tick(), [])                        # read by this parser: back on its schedule
+
+    def test_a_failed_first_read_stays_withheld_and_a_good_one_clears_it(self):
+        rev, bbox = self._save_old()
+        bad = json.dumps([dict(w, EncodedPolyline=7) for w in H.load("ab511_winterroads_str.json")]).encode()
+        http = mock.Mock()
+        http.fetch.return_value = (200, bad)
+        with mock.patch("road_conditions.store.provider_key", return_value="x"):
+            self.assertFalse(worker.run_feed(WR, http, now=NOW - timedelta(seconds=30)))
+        self.assertEqual(store.outdated_parsers(), {WR})     # the old row stays, and stays no read
+        data, meta, outdated = self._load()
+        self.assertIsNone(meta[WR]["checked_at"])
+        self.assert_gap_everywhere(data, meta, outdated)
+
+        # A good read by this parser replaces the old row, even though the old row is newer.
+        self.assertTrue(store.save_snapshot(WR, self.data[WR], NOW - timedelta(minutes=5), rev, bbox))
+        self.assertEqual(FeedSnapshot.objects.get(key=WR).parser, FEEDS[WR].parser)
+        data, meta, outdated = self._load()
+        self.assertEqual(meta[WR]["checked_at"], NOW - timedelta(minutes=5))
+        for direction in ("fwd", "rev"):
+            with self.subTest(direction=direction):
+                st = self.st(data, meta, direction, outdated=outdated)
+                self.assertTrue(all(r["closure_current"] for r in self.rows(st)))
+                self.assertTrue(st["estimate"]["ok"], st["estimate"])
+                self.assertRegex(_banner_html(self.page(data, meta, direction)), r"About \d")
+                self.assertIsNotNone(self.say(data, meta, direction)["estimate_min"])
+
+    def test_the_worker_stamps_its_read_with_the_current_parser(self):
+        self._save_old()
+        live = H.load("ab511_winterroads_str.json")
+        stamp = int((NOW - timedelta(hours=1)).timestamp())
+        live = [dict(w, LastUpdated=stamp, **{"Primary Condition": "Bare Dry"}) for w in live]
+        http = mock.Mock()
+        http.fetch.return_value = (200, json.dumps(live).encode())
+        with mock.patch("road_conditions.store.provider_key", return_value="x"):
+            self.assertTrue(worker.run_feed(WR, http, now=NOW - timedelta(minutes=10)))
+        self.assertEqual(FeedSnapshot.objects.get(key=WR).parser, FEEDS[WR].parser)
+        self.assertEqual(store.outdated_parsers(), set())
+        data, meta, _ = self._load()
+        self.assertEqual(meta[WR]["checked_at"], NOW - timedelta(minutes=10))
+        self.assertTrue(data[WR]["records"])
 
 
 # ── 2. a current Closed / Travel Not Recommended speaks while events are down or stale ──

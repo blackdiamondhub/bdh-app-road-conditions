@@ -68,6 +68,7 @@ class FeedSnapshot(models.Model):
     bbox = models.JSONField(null=True)
     payload = models.BinaryField()
     size = models.PositiveIntegerField(default=0)
+    parser = models.PositiveIntegerField(default=1)     # Feed.parser of the read (providers.base)
 
 
 class ProviderCheck(models.Model):

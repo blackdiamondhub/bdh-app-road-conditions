@@ -193,7 +193,7 @@ class SharedCacheTests(SimpleTestCase):
         calls = []
 
         def values_list(*fields):
-            row = (H.CAPTURED, 1, blob) if "payload" in fields else (H.CAPTURED, 1)
+            row = (H.CAPTURED, 1, blob) if "payload" in fields else (H.CAPTURED, 1, 1)   # parser 1
             return mock.Mock(first=mock.Mock(return_value=row))
 
         fs = mock.Mock()
