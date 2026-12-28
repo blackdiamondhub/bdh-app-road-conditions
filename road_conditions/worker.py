@@ -33,7 +33,7 @@ POOL = 4
 CAM_SWEEP = 3600
 
 SCHEMA_POLL = 1.0
-MIGRATE_WAIT = 600        # seconds to wait for this process's migrate before checking the schema
+MIGRATE_WAIT = 600        # seconds between "still waiting for migrate" warnings
 _wake = threading.Event()
 _migrated = threading.Event()   # set by post_migrate: this process's migrate has finished
 _start_lock = threading.Lock()
@@ -147,7 +147,7 @@ def wait_for_schema(sleep=time.sleep, ready=None):
         sleep(SCHEMA_POLL)
 
 
-def wait_until_migrated(after_migrate, timeout=MIGRATE_WAIT):
+def wait_until_migrated(after_migrate, warn_every=None):
     """Block until the database can be used.
 
     In the SDK runtime the poller starts inside ``django.setup()``, and the runtime then runs
@@ -156,14 +156,17 @@ def wait_until_migrated(after_migrate, timeout=MIGRATE_WAIT):
     (the runtime's ``init_command``), and two connections doing that at once can fail the
     other one at once with "database is locked", busy timeout or not. That killed the
     runtime's own migrate (0.3.0b2 image smoke). So wait for ``post_migrate`` without touching
-    the database; only if it never comes (a runtime that migrates elsewhere) fall back to
-    checking the schema.
+    the database, however long it takes: a slow migrate is still a migrate, and only its signal
+    proves it has finished. A warning is logged every ``warn_every`` seconds meanwhile.
     """
-    if after_migrate:
-        if _migrated.wait(timeout):
-            return
-        log.warning("no migrate in this process after %ds; checking the schema", timeout)
-    wait_for_schema()
+    if not after_migrate:
+        wait_for_schema()
+        return
+    warn_every = warn_every or MIGRATE_WAIT
+    waited = 0
+    while not _migrated.wait(warn_every):
+        waited += warn_every
+        log.warning("still waiting for this process's migrate to finish (%gs); not polling yet", waited)
 
 
 def _loop(after_migrate=False):

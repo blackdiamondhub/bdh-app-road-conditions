@@ -116,7 +116,7 @@ class MigrateGateTests(unittest.TestCase):
         done = threading.Event()
         with mock.patch.object(W, "schema_ready", side_effect=AssertionError("touched the database")), \
                 mock.patch.object(W, "close_old_connections", side_effect=AssertionError("touched the database")):
-            t = threading.Thread(target=lambda: (W.wait_until_migrated(True, timeout=30), done.set()))
+            t = threading.Thread(target=lambda: (W.wait_until_migrated(True), done.set()))
             t.start()
             time.sleep(0.2)
             self.assertFalse(done.is_set(), "went on before migrate finished")
@@ -124,11 +124,57 @@ class MigrateGateTests(unittest.TestCase):
             t.join(5)
         self.assertTrue(done.is_set())
 
-    def test_falls_back_to_the_schema_check_if_migrate_never_comes(self):
+    def test_a_slow_migrate_is_waited_for_with_warnings_and_no_connection(self):
+        """post_migrate comes well after the warning threshold: the poller warns, keeps waiting and
+        opens no connection; after the signal it goes on and does use the database."""
+        from django.db import connection
+        from django.db.backends.base.base import BaseDatabaseWrapper
+
         W = self.W
-        with mock.patch.object(W, "wait_for_schema") as schema, self.assertLogs("road_conditions", "WARNING"):
-            W.wait_until_migrated(True, timeout=0.05)
-        schema.assert_called_once_with()
+        signalled = threading.Event()
+        uses, proceeded = [], threading.Event()
+        real_ensure = BaseDatabaseWrapper.ensure_connection
+
+        def ensure(db):
+            if threading.current_thread().name == "rc-poller-test":
+                uses.append(signalled.is_set())
+            return real_ensure(db)
+
+        def upgrade():                       # the poller's first step after the gate touches the DB
+            connection.ensure_connection()
+            proceeded.set()
+            return []
+
+        class Stop(BaseException):
+            pass
+
+        wake = types.SimpleNamespace(clear=mock.Mock(side_effect=Stop), wait=mock.Mock(), set=mock.Mock())
+
+        def run():
+            try:
+                W._loop(after_migrate=True)
+            except Stop:
+                pass
+            finally:
+                connection.close()
+
+        with mock.patch.object(W, "MIGRATE_WAIT", 0.05), mock.patch.object(W, "_wake", wake), \
+                mock.patch.object(BaseDatabaseWrapper, "ensure_connection", ensure), \
+                mock.patch("road_conditions.store.upgrade_sections", upgrade), \
+                self.assertLogs("road_conditions.worker", "WARNING") as logs:
+            t = threading.Thread(target=run, name="rc-poller-test", daemon=True)
+            t.start()
+            time.sleep(0.4)                  # eight thresholds go by without the signal
+            self.assertTrue(t.is_alive(), "the poller gave up waiting")
+            self.assertFalse(proceeded.is_set(), "went on before migrate finished")
+            self.assertEqual(uses, [], "opened a connection before post_migrate")
+            signalled.set()
+            W.migrated()
+            t.join(5)
+        self.assertFalse(t.is_alive())
+        self.assertTrue(proceeded.is_set(), "never went on after post_migrate")
+        self.assertTrue(uses and all(uses), uses)                  # the detector saw the real use
+        self.assertGreaterEqual(sum("still waiting" in m for m in logs.output), 2, logs.output)
 
     def test_other_servers_check_the_schema(self):
         W = self.W
