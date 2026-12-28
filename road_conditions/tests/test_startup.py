@@ -202,26 +202,73 @@ class MigrateGateTests(unittest.TestCase):
         self.assertTrue(self.W._migrated.is_set())
 
 
+def runtime_steps(source):
+    """The order of the start-up steps in the SDK runtime's ``main()``, read from its source.
+
+    Steps: "setup" (``setup()``), "migrate" (``call_command("migrate", ...)``) and "serve"
+    (``uvicorn.run(...)``), each at its first call. Static on purpose: it never imports or runs
+    the runtime, so it reads any SDK the app is tested with, whatever that SDK's runtime imports.
+    """
+    import ast
+
+    tree = ast.parse(source)
+    main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
+    found = {}
+    for node in ast.walk(main):
+        if not isinstance(node, ast.Call):
+            continue
+        f, step = node.func, None
+        if isinstance(f, ast.Name) and f.id == "setup":
+            step = "setup"
+        elif (isinstance(f, ast.Name) and f.id == "call_command" and node.args
+              and isinstance(node.args[0], ast.Constant) and node.args[0].value == "migrate"):
+            step = "migrate"
+        elif (isinstance(f, ast.Attribute) and f.attr == "run" and isinstance(f.value, ast.Name)
+              and f.value.id == "uvicorn"):
+            step = "serve"
+        if step:
+            pos = (node.lineno, node.col_offset)
+            found[step] = min(found.get(step, pos), pos)
+    return [s for s, _ in sorted(found.items(), key=lambda kv: kv[1])]
+
+
+def runtime_source():
+    """The installed SDK runtime's ``__init__.py`` source, found without importing the runtime."""
+    import importlib.util
+
+    spec = importlib.util.find_spec("bdh_sdk")      # the package only; bdh_sdk.runtime isn't imported
+    if spec is None or not spec.origin:
+        return None
+    path = Path(spec.origin).parent / "runtime" / "__init__.py"
+    return path.read_text(encoding="utf-8") if path.exists() else None
+
+
 class RuntimeContractTests(unittest.TestCase):
-    """The gate relies on the SDK runtime running setup, then migrate, in this process, before serving."""
+    """The gate relies on the SDK runtime running setup, then migrate, in this process, before serving.
+
+    Read from the source, not run: in hub mode CI installs the SDK the hub pins (0.64.0 at the
+    pinned hub_ref), whose runtime and its imports differ from the app runtime's; running main()
+    would make this test depend on them."""
 
     def test_runtime_main_sets_up_then_migrates_then_serves(self):
-        try:
-            import bdh_sdk.runtime as rt
-        except ImportError:  # pragma: no cover - the SDK is always installed next to the app
-            self.skipTest("bdh_sdk.runtime not installed")
-        calls = []
-        uv = types.SimpleNamespace(run=lambda *a, **k: calls.append("serve"))
-        from bdh_sdk import logredact
+        src = runtime_source()
+        if src is None:  # pragma: no cover - the SDK is always installed next to the app
+            self.skipTest("bdh_sdk is installed without its runtime")
+        self.assertEqual(runtime_steps(src), ["setup", "migrate", "serve"])
 
-        with mock.patch.object(rt, "app_spec", return_value=types.SimpleNamespace(headless=False)), \
-                mock.patch.object(rt, "setup", side_effect=lambda: calls.append("setup")), \
-                mock.patch.object(logredact, "uvicorn_log_config", return_value={}), \
-                mock.patch("django.core.management.call_command",
-                           side_effect=lambda name, *a, **k: calls.append(name)), \
-                mock.patch.dict(sys.modules, {"uvicorn": uv}):
-            rt.main()
-        self.assertEqual(calls, ["setup", "migrate", "serve"])
+    def test_the_check_catches_a_reordered_runtime(self):
+        body = {"setup": "    setup()\n", "migrate": "    call_command(\"migrate\", interactive=False)\n",
+                "serve": "    uvicorn.run(\"x:app\", workers=1)\n"}
+        for order in (["setup", "migrate", "serve"], ["setup", "serve", "migrate"], ["migrate", "setup", "serve"],
+                      ["serve", "setup", "migrate"]):
+            src = "def main(argv=None):\n" + "".join(body[s] for s in order)
+            self.assertEqual(runtime_steps(src), order)
+        # A missing step shows up too.
+        self.assertEqual(runtime_steps("def main():\n    setup()\n    uvicorn.run('x')\n"), ["setup", "serve"])
+        # Inside try/except, as the SDK writes it, the order still comes through.
+        src = ("def main():\n    try:\n        setup()\n        call_command('migrate')\n"
+               "    except Exception:\n        raise\n    uvicorn.run('x')\n")
+        self.assertEqual(runtime_steps(src), ["setup", "migrate", "serve"])
 
 
 if __name__ == "__main__":
